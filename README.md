@@ -3,10 +3,14 @@
 A driving-first, offline-first navigation app. Search for a place, pick a route,
 follow turn-by-turn guidance, all from a downloaded state pack with no signal.
 
-Status: early and in daily use by its author (version 0.1.24, Android). Pennsylvania state packs are
+Status: early and in daily use by its author (version 0.1.43, Android). Pennsylvania state packs are
 built every week and published at [beamline-packs](https://github.com/SpysyWeeb/beamline-packs); the
-app downloads them from there, or installs one from a file. No app store release; APK releases and
-in-app updates are being set up.
+app downloads them from there, or installs one from a file. No app store release: the APK is published
+in this repository's [releases](https://github.com/SpysyWeeb/beamline/releases), and the app updates
+itself from there.
+
+**What is done and what is left:** see [ROADMAP.md](ROADMAP.md) and the
+[open issues](https://github.com/SpysyWeeb/beamline/issues), each with a checklist.
 
 ## Scope
 
