@@ -547,7 +547,11 @@ class InstalledLibrary(
    In addition the session closes its engine as soon as a new generation arrives while it is
    IDLE (it reopens lazily), and closes it without replacement when `InstalledSet.routing`
    becomes null, so a replaced tile set (about 1.3 GB for PA+OH) is not held open while the app
-   idles.
+   idles. Since 0.1.43 (audit F54) the app's door hub (`AppGraph.doorHub`) lets every handle go
+   (`SearchHub.release()`, on the search thread, only when the hub exists) on each new generation and
+   when the app goes to the background with no trip, and the search screen's hub does the same on a
+   new generation (`PackSearcher.installedChanged`); they reopen lazily. A pack that failed to open or
+   to search is asked again after `SearchHub.OPEN_RETRY_MS` (30 s), not refused for the generation.
 4. While the session is GUIDING, REROUTING or ARRIVED it holds `holdChanges("Not while guiding")`:
    installs and removals are refused with that text, so the routing set cannot change under a
    trip. `holdChanges` returns null while an install or removal is already running; the session
@@ -1108,6 +1112,8 @@ data class GuidanceRules(
     val laneWarning: LaneWarningRules = LaneWarningRules(),
     /** lead: rule G8 (2026-11-24). */
     val lead: LeadRules = LeadRules(),
+    /** arrival.auto_end_s: rule A3 (audit F83, 0.1.43): ARRIVED ends by itself this long after the arrival; 0: never. */
+    val arriveAutoEndS: Double = 300.0,
 ) {
     companion object {
         fun parse(text: String): GuidanceRules = GuidanceRulesFile.parse(text)
@@ -2318,6 +2324,11 @@ data class BannerUi(
      * maneuver. Null: no bar.
      */
     val laneDistanceM: Double? = null,
+    /**
+     * Audit F35 (0.1.43): the maneuver's index in the route (all legs flattened, BannerView.maneuverIndex), so two
+     * maneuvers in a row with the same words are told apart (the lane strip starts again at each). Null: not known.
+     */
+    val maneuverIndex: Int? = null,
 )
 
 sealed interface GuidanceStatusUi {
@@ -2335,8 +2346,10 @@ sealed interface GuidanceStatusUi {
      * [saved] (play test P31, audit F34): the destination is one of the saved places (the app sets it): Save reads "Saved" with a check.
      * [question] (0.1.41, docs/online-design.md 4.8): the one question about the place once the car is parked there; the app
      * sets it (the presenter never does) and the card shows it above Done, which stays in view.
+     * [skipped] (0.1.43, rule A4 review 7): the trip ended at the destination with stops not reached: "Skipped: Library"
+     * (their names in trip order); null when every stop was reached.
      */
-    data class Arrived(val name: String, val sideText: String?, val awayText: String? = null, val saved: Boolean = false, val question: ArrivalQuestionUi? = null) : GuidanceStatusUi
+    data class Arrived(val name: String, val sideText: String?, val awayText: String? = null, val saved: Boolean = false, val question: ArrivalQuestionUi? = null, val skipped: String? = null) : GuidanceStatusUi
 }
 
 /**
@@ -2363,6 +2376,11 @@ data class TripBarUi(
      * belong to the old route.
      */
     val noRouteText: String? = null,
+    /**
+     * Audit F35 (0.1.43): the steps still ahead, from the banner's maneuver to the arrival, in the preview's words
+     * (as RouteSheetUi.steps); a tap on the bar shows them above it. Empty: none known (no banner yet, REROUTING).
+     */
+    val steps: List<StepUi> = emptyList(),
 )
 
 /** [banner] is null in REROUTING: the status card takes its place (rule D7). */
@@ -2401,8 +2419,12 @@ data class GuidanceUi(
     val currentRoad: String? = null,
 )
 
-/** [simulated] (play test P27): the trip offered was a simulated drive ("Continue the simulated drive to …?"). */
-data class ResumeUi(val destinationName: String, val stopsLeft: Int, val simulated: Boolean = false)
+/**
+ * [simulated] (play test P27): the trip offered was a simulated drive ("Continue the simulated drive to …?").
+ * Audit F12 (0.1.43): [busyText] while Continue works ("Waiting for GPS…", "Planning the route…"; Continue is off
+ * meanwhile), null otherwise; [problem] why the last Continue did not start guidance, null when none.
+ */
+data class ResumeUi(val destinationName: String, val stopsLeft: Int, val simulated: Boolean = false, val busyText: String? = null, val problem: String? = null)
 
 /** Everything the drive feature draws. */
 data class DriveUi(
@@ -3260,7 +3282,7 @@ the phone test, not a measurement.
   "reroute": {"min_interval_s": 10, "retry_s": 15, "max_attempts": 5, "heading_min_speed_mps": 2,
               "origin_radius_m": 60, "start_far_from_route_m": 200},
   "arrival": {"within_m": 30, "passed_m": 40, "reach_m": 50, "reach_route_m": 200, "reach_off_route_max_mps": 10,
-              "leave_m": 300, "stop_card_s": 8},
+              "leave_m": 300, "stop_card_s": 8, "auto_end_s": 300},
   "banner": {"distance_hold_m": 30, "lanes_within_m": {"highway": 1609.344, "other": 482.8032}},
   "motion": {"stopped_below_mps": 0.5, "stopped_after_s": 1.0, "moving_above_mps": 1.0},
   "planning": {"origin_max_age_s": 30, "origin_max_accuracy_m": 100, "wait_for_fix_s": 15,
@@ -3501,8 +3523,11 @@ Every rule id below needs at least one JVM test in `:nav:session` (N's definitio
   `StopReached`, guidance continues on the next leg (*U* moves past the arrival and the departure
   maneuvers); D shows the card for `stop_card_s` (8 s, through `EventCards`).
 - **A3** Destination: phase ARRIVED, event `Arrived`, `trip.json` deleted.
-  ARRIVED ends on Done or when a deciding fix is more than `leave_m` (300 m) from the destination;
-  then IDLE: the pack-change hold is released and position collection stops. While ARRIVED the app may show one
+  ARRIVED ends on Done, when a deciding fix is more than `leave_m` (300 m) from the destination, or by
+  itself `arrival.auto_end_s` (300 s) after the arrival (audit F83, 0.1.43; 0 never); then IDLE: the
+  pack-change hold is released and position collection stops, and so the guidance service, its
+  notification and keep-screen-on, which follow `AppGraph.driving()`, end with it (no timer of their
+  own). While ARRIVED the app may show one
   question about the place in the arrival card once the car has stood still for 15 s at the stop (0.1.41,
   `docs/online-design.md` 4.8, AP3: within 30 m of the route's end or off the route's line since 0.1.42); the
   session does not change for it.
@@ -3534,7 +3559,9 @@ Every rule id below needs at least one JVM test in `:nav:session` (N's definitio
   (`offRouteSuspected` false). A stop skipped: off the route and STOPPED (M2) within reach of the
   destination's end, once some fix since Start (or Resume) was more than `leave_m` (300 m) from it,
   the trip ends ARRIVED there, the skipped stops left unreached (not a round trip's driveway at its
-  start, not a slow pass by the destination on the way to a stop beyond it). On the route the
+  start, not a slow pass by the destination on the way to a stop beyond it); the arrival card says
+  "Skipped: <names>" under the place's name (0.1.43, review 7: the stops not reached, in trip order; a
+  stop with no name is "Stop <n>"), never a dialog. On the route the
   arrival comes about 50 m before the end instead of 30: a car waiting at a red light 40 m before
   the end arrives (accepted by the owner's rule; the arrival question waits for the car to stand at
   the stop, AP3). Not on a dead-reckoned tick (G3), so not in a GPS gap; nor in a simulated drive,
@@ -3543,9 +3570,10 @@ Every rule id below needs at least one JVM test in `:nav:session` (N's definitio
 - **C1** Stops can be added, removed and moved in PLANNING, CHOOSING, GUIDING and REROUTING;
   reached stops cannot be changed. Whatever stop ends up last is the destination: moving the
   destination up makes the stop before it the destination (`canMoveDown` is false on the last
-  row, `canMoveUp` true). A trip has at most `planning.max_stops` (9) stops: one more is refused
-  with `problem` TOO_MANY_STOPS ("A trip can have up to 9 stops."), so the origin and the stops
-  always fit `StopOrderer`'s 10 points.
+  row, `canMoveUp` true). A trip has at most `planning.max_stops` (9) stops not yet reached (audit
+  F38, 0.1.43: the reached ones do not count): one more is refused with `problem` TOO_MANY_STOPS ("A
+  trip can have up to 9 stops."), so the origin and the stops still to drive always fit
+  `StopOrderer`'s 10 points.
 - **C2** Before guidance a change re-plans every offered type (PLANNING, then CHOOSING), after
   `planning.coalesce_ms` (300 ms) without a further change; queued work for an older revision is
   skipped before it starts (an engine call already running finishes and its answer is dropped).
@@ -3553,6 +3581,14 @@ Every rule id below needs at least one JVM test in `:nav:session` (N's definitio
   new stops not reached; `replanning` = true until the answer. Until then guidance continues on the
   old route. OK: swap (`RouteReplaced(STOPS_CHANGED)`), save `trip.json`. Failed: the change is
   undone (old stops back), `problem` set for `planning.problem_hold_s` (8 s), event `RerouteFailed`.
+  Audit F38 (0.1.43): such a held notice (a refused change, too many stops) also goes after
+  `problem_hold_s` in REROUTING, and the re-route's own problem it covered shows again ("Finding a new
+  route..." when it had none); a re-route answer that set or cleared the problem meanwhile wins.
+  Audit F37: every job the session launches (plan, start, resume, re-route, change, order, estimate,
+  detours, preview) has a recovery when it fails unexpectedly (a plan or a start back to CHOOSING with
+  a retryable engine problem, a resume offered again, a re-route counted as a failed attempt, a change
+  undone), so nothing stays "Planning" or "Rerouting"; audit F82: the session's settings writes are
+  guarded (a failed write is counted, the trip goes on, the stored value stays).
 - **C4** Route type and options can be changed before guidance (re-plan, C2) and during guidance
   (re-plan from the car as C3, `RouteReplaced(OPTIONS_CHANGED)`); the choice is written to settings.
 - **C5** A new `InstalledSet` generation in PLANNING or CHOOSING re-plans (choices from an older
@@ -3692,7 +3728,14 @@ Every rule id below needs at least one JVM test in `:nav:session` (N's definitio
   fills the whole screen, behind the status bar and the navigation bar (0.1.29). Browsing's own moves (a picked place) keep the
   bearing browsing has. A new phase group (a route choice, guidance, arrival, back to browsing) starts
   north up with the compass not leading. Without a compass reading the second tap keeps following
-  north up. The constants are `Director`'s COMPASS_STEP_DEG and `CompassFilter`'s.
+  north up. The constants are `Director`'s COMPASS_STEP_DEG and `CompassFilter`'s. Audit F85 (0.1.43):
+  headings are true north only: no heading is sent (to the puck's cone or the turned map) until the
+  magnetic declination is known (from a fix, else the phone's last known position, looked up again at
+  most every 5 s while there is none), nor while the compass's accuracy is below medium (`HeadingGate`).
+  That accuracy is the magnetometer's, read beside the rotation vector at a low rate
+  (`CompassAccuracy`): Android reports every rotation vector event as HIGH. While the map turns with the
+  compass and its accuracy is low the map says "Compass accuracy is low. Move the phone in a figure 8 to
+  calibrate it." (it goes when the accuracy recovers or the compass is turned off).
 - **K1b** A place tapped on the map (a POI label, a saved place's marker, a dropped pin;
   `CameraDirector.onPlaceTapped`; P8 of the 0.1.39 play test, 0.1.40) is on screen already: the camera
   does not go to it. While browsing it wins over following (0.1.41, docs/next-round.md item 54a; the owner,
@@ -3808,7 +3851,10 @@ Every rule id below needs at least one JVM test in `:nav:session` (N's definitio
   fallback) " · no position yet" follows ("Near Howard · no position yet"). While the rows answer words
   that name a place ("coffee in corry", "walmart meadville"), that place: "Near Corry". The results
   window on the map says the same after its count when its list is not ranked from the user's position
-  ("20 places · Near Corry", `ResultsUi.nearText`).
+  ("20 places · Near Corry", `ResultsUi.nearText`). Since 0.1.43 (S4, next-round item 29) words that
+  name a place whose rows are none of them in it say so in both places: "None in Corry. Nearest
+  shown." (the engine's `inPlace` flag: the row's municipality or county is a place the words name, or
+  the row is that place; not while adding a stop along a route).
 - **S2** Typing: each change is queued on `beamline-search` after `typing.debounce_ms` (120); only
   the newest pending query runs; answers for an older query are dropped. Empty text shows
   shortcuts and recents. A place looked at is a recent (S7, S11; 0.1.40 decision). "Clear" empties the
@@ -3819,6 +3865,11 @@ Every rule id below needs at least one JVM test in `:nav:session` (N's definitio
   "Add a state" (0.1.40, P47).
 - **S3** Packs asked: every pack with a usable search part whose bounds grown by
   `merge.pack_margin_km` (50 km) contain the ranking position; with none, the pack nearest to it.
+  Audit F9 (0.1.43): each asked pack answers on its own; one that fails (a broken or replaced file)
+  is left out of that answer, its handle closed, and refused until it is tried again after 30 s
+  (`SearchHub.OPEN_RETRY_MS`, also for a pack that failed to open; F54), so the other pack's rows
+  still show; only when every asked pack failed the search says "Search could not read the map data.
+  Try again." (not "No places found"), and the next keystroke or Enter searches again.
 - **S4** Merge: if all asked packs have the same `searchRankingSha256`, results are merged by
   score; otherwise the pack containing the position first, then the others. Duplicates (same kind,
   same folded title, within `merge.dedupe_m` = 100 m) keep the higher score. Limit `merge.limit` (10).
@@ -4001,7 +4052,8 @@ Every rule id below needs at least one JVM test in `:nav:session` (N's definitio
   places first, P2; the window's line names the area, "Near Millcreek", P6). They
   replace the pins and the list (none selected, an open place sheet closes; the rows' distances stay
   from the user); the camera stays where the user put it. None there: "Nothing found in this area"
-  and the results stay, until the map moves again. Other results, or none, end the offer
+  and the results stay, until the map moves again. No answer (a pack could not be read; audit F9,
+  0.1.43): "Could not search this area · Try again", and a tap searches the area again. Other results, or none, end the offer
   (`SearchFeature.searchArea`, `AppFlows.areaSearch`).
 - **S12** Adding a stop on the map (item 51, 0.1.40; the owner: "'Add a stop during a trip' should show the
   map so the user knows where the stop is, and on the list, it should be sorted by what takes the least
@@ -4063,7 +4115,13 @@ Every rule id below needs at least one JVM test in `:nav:session` (N's definitio
 - **D3** Trip bar: arrival clock = now + `remainingS`; remaining time and distance; next stop
   "Stop *n* · distance" when a stop is not the destination; "Simulated" badge when simulated.
   Outside the installed maps (O8) the bar says "No route from here" instead of the old route's times
-  (play test P5, 0.1.40).
+  (play test P5, 0.1.40). Audit F35 (0.1.43): with steps ahead the bar sits on the drive's sheet look
+  (a handle, "Steps ahead"); a tap on its texts ("Show the steps ahead" / "Hide the steps" for
+  TalkBack), on the handle, or a drag opens the steps still ahead (`TripBarUi.steps`: from the
+  banner's maneuver to the arrival, in the preview's words) above the bar, at most half the screen,
+  scrolling, rows not buttons; it closes on a second tap or by itself 15 s after it opened or was last
+  scrolled (`STEPS_OPEN_MS`). The stops and End buttons stay as they are; Back keeps its meaning.
+  Without steps (no banner yet, REROUTING, ARRIVED) the bar keeps the same height with no actions.
 - **D4** Route cards in choice order, labels joined with " · ", notes "Tolls" / "Highways" from the
   choice flags; `canStart` when a choice is selected, the phase is CHOOSING, nothing is
   `replanning`, and precise location is allowed. Without precise location `startBlockedText` =
@@ -4106,7 +4164,10 @@ Every rule id below needs at least one JVM test in `:nav:session` (N's definitio
   others at 40 % (`DriveIcons.laneSplit`). Under the lanes a bar fills from where they appeared to
   the maneuver (`BannerUi.laneDistanceM`, the largest distance seen for that maneuver is the start).
   No car is drawn in a lane: the phone cannot tell its lane. No lane to choose: the small row as
-  before. The banner grows and shrinks without a jump (`animateContentSize`). B9's line stays under it.
+  before. Since 0.1.43 (audit F35) the strip is keyed by the maneuver's index in the route
+  (`BannerUi.maneuverIndex`) with its words, so two maneuvers in a row with the same words each start
+  empty, and a live distance that grows by more than 1 m (a U-turn) starts the bar again from it and
+  replays the glow. The banner grows and shrinks without a jump (`animateContentSize`). B9's line stays under it.
   Since 0.1.35 (the owner: "simply pulse the light of the arrow") the arrow the route uses in the best
   lanes glows twice (a soft white light, no growing, no rings) when the strip appears and twice more
   when the bar is four-fifths full, then rests; the bar glides between distances.
@@ -4202,6 +4263,14 @@ Every rule id below needs at least one JVM test in `:nav:session` (N's definitio
   only ever shown in the visible app: when the process died with the app in the background, the
   user sees "Continue to …?" the next time the app is opened (a background start of the
   foreground service is not allowed, so there is no notification action for it).
+  Audit F12 (0.1.43): while Continue works the card says "Waiting for GPS…" or "Planning the route…"
+  with a small spinner and Continue is off (`ResumeUi.busyText`); a Resume or Retry while one runs
+  is ignored by the session (a second tap no longer restarts the 15 s wait for a fix); when it did
+  not start guidance the card says why ("No GPS position yet. Tap Continue to try again.", or the
+  problem's own words, `ResumeUi.problem`). The app sends Resume only with location on ("Location is
+  turned off on this phone. Turn it on to continue the trip." with "Location settings") and precise
+  location (else it asks for precise location again), as for Start (audit F87: "Location is turned
+  off on this phone. Turn it on to start guidance."); a simulated drive needs neither.
   Back while a trip is driven, arrived or offered: the first press says "Press Back again to leave
   Beamline." (with "Guidance keeps running." while driven), a second within 2 s leaves, also when a reroute
   came between the two (play test P28, 0.1.40).
@@ -4213,8 +4282,14 @@ Every rule id below needs at least one JVM test in `:nav:session` (N's definitio
   and guides again (`GuidanceStarted`, no `RouteReplaced`; a simulated drive is simulated again,
   from the new route's start); the session stays IDLE while it plans. When that plan fails the
   trip is offered as after a restart (RESUME_OFFERED with the problem: Resume retries, Discard
-  drops it). After the bar is gone, or after any other intent, the End is final. End from ARRIVED,
-  and End from the notification's action, offer no Undo. While the session plans after Undo, the
+  drops it). After the bar is gone, or after any other intent, the End is final. End from ARRIVED
+  offers no Undo. Audit F84 (0.1.43): the notification's "End trip" ends the trip only on a second
+  tap within 5 s (it reads "Tap again to end" meanwhile, then "End trip" again); that End is the
+  trip bar's (`AppFlows.endFromNotification`), and when the app is in front within `END_UNDO_MS` of
+  it the "Trip ended" bar with Undo shows for the rest of those 10 s. Directions while a trip is
+  guided or offered (SP18) asks "End this trip and go to <place>? You cannot undo this." with "End
+  trip" (or "Drop your trip to <destination> and go to <place>? You cannot undo this." with "Drop
+  trip") and offers no Undo (audit F32: the next trip plans at once). While the session plans after Undo, the
   bar reads "Continuing the trip..." (no action) until the phase leaves IDLE (part 1's review:
   without it nothing showed for up to 15 s without a fix). Tests: `UndoEndTest` (`:nav:session`),
   `AppRulesTest` (`AppRules.endBar`).
@@ -4318,7 +4393,10 @@ includes it. Downloads have their own foreground service (type `dataSync`, G's).
   phase leaves those three. A simulated drive with no location grant (Android 14+ refuses a
   location-type service without one) starts it as a plain service that only posts the
   notification, without foreground priority (integration review, 2026-11-16). Started again on Resume after a process restart (the user taps Resume
-  in the visible app, rule R3).
+  in the visible app, rule R3). Audit F84b (0.1.43): a start Android refuses (in the activity or the
+  service's own `startForeground`) is told to the app, which says once per trip "Android did not let
+  guidance run in the background. Keep Beamline open while you drive." and tries again each time its
+  activity starts while the trip is driven and the service is not running.
 - Downloads run in `DownloadService` (`:feature:states`, G; `docs/architecture-downloads.md`
   section 5), type `dataSync`, started only from a tap or from the visible app, separate from
   `GuidanceService`. Both may run at once (a download during a trip); the install of a download
@@ -4441,26 +4519,44 @@ includes it. Downloads have their own foreground service (type `dataSync`, G's).
   - **PV8 the keyboard.** The search, save and rename fields ask the keyboard not to learn what is
     typed (`IME_FLAG_NO_PERSONALIZED_LEARNING`, no autocorrect or suggestions).
 - Permissions in context: location is asked when the user taps my-location, Directions or a saved
-  place's one-tap route (SP12) without a start point; `POST_NOTIFICATIONS` (Android 13+) once, right
-  after the first Download has started or the first time Start is tapped, whichever comes first.
-  Refused notifications: guidance and downloads still run (their notifications are just not visible;
-  the download's progress view says so). Location refused, **or granted as approximate only**: Start
+  place's one-tap route (SP12) without a start point; `POST_NOTIFICATIONS` (Android 13+) right after
+  the first Download has started, and (audit F84d, 0.1.43) at Start and Resume while it is not granted
+  and Android still shows its question (never asked, or refused once), never more; a refusal says
+  "Notifications are off for Beamline, so turn alerts cannot show while you use other apps. You can
+  allow them in the app's settings." with "App settings". Settings has a "Notifications" row ("On",
+  or "Off: guidance and turn alerts show only inside Beamline. Tap to allow them.", opening the app's
+  notification settings; read again whenever the app resumes). Refused notifications: guidance and
+  downloads still run (their notifications are just not visible; the download's progress view says
+  so). Location turned off on the phone (audit F87, 0.1.43; `AndroidPositionSource.locationOn`, from
+  Android's location-mode broadcasts): Start and Resume say so with "Location settings" and are not
+  sent; while a trip is guided "Location is turned off on this phone, so guidance has no GPS. Turn it
+  on to go on." shows until it is back on (the drive's status still says "GPS signal lost");
+  my-location's line has "Location settings", and goes, with my-location running, once location is
+  on. A message's button comes from its kind (`LocationMessage`), never from its words. First run:
+  "<State> is ready." offers "Show my location" while location is not allowed yet (asked in context,
+  then the map follows). Location refused, **or granted as approximate only**: Start
   is off with the reason (D4) and the app offers to ask for precise location again (the reason on the
 route sheet is a button that asks; when Android no longer shows the question, a message points to
-the app's settings); the browsing
+the app's settings; since 0.1.43 a refusal while Android will still ask says "Guidance needs precise
+location. Tap Allow precise location to be asked again."); the browsing
   puck still works with an approximate fix, and a simulated drive still works. (Guidance uses only
   `gps` fixes, G1, which an approximate-only grant never delivers.)
 - Notification: channel "Guidance", low importance, silent, ongoing; text from
   `DrivePresenter.notification` (updated on maneuver change and at most every
-  `notification.min_interval_s`); action "End trip" (sends `NavIntent.End`); tap opens the app.
+  `notification.min_interval_s`); action "End trip" (a second tap within 5 s ends the trip, R4); tap
+  opens the app. Audit F84c (0.1.43): channel "Turn alerts" (high importance, vibration, no sound):
+  at the session's `Announce(NOW)` while no activity of the app is started and the phase is GUIDING,
+  one heads-up per maneuver (id 4311) with the guidance notification's title and text; it goes after
+  8 s, when the app comes to the front or the service stops (`TurnAlerts`; log "turn alert posted",
+  no place).
   Downloads use their own channel "Downloads" (`docs/architecture-downloads.md` 1.1 step 7).
 - Screen: while the drive overlay is visible and guiding, the window keeps the screen on. While a
   state is being installed **from a file**, the States screen keeps the screen on and says "Keep
   Beamline open until the install has finished" (downloads and their installs run in
   `DownloadService`; running file installs there is a later option).
 - Later (not this round): Android Auto (same session), voice and chime on the Announce events,
-  heads-up turn notifications, Android 16 live-update notifications, a "stop guidance after N minutes
-  stationary" rule.
+  Android 16 live-update notifications. (Heads-up turn alerts came in 0.1.43; ARRIVED ends by itself
+  after `arrival.auto_end_s`, rule A3.)
 
 ## 5. Ownership, collisions and definitions of done
 

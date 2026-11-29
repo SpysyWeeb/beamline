@@ -1,10 +1,10 @@
 {
   "source": "packbuilder/map/style-bundle",
-  "content_sha256": "ea983f89f9f83c7042652139e75c78e2df5deaedd1a19bcf0c2c1fdd9702d90b",
+  "content_sha256": "e4327935c33735d48be1917b6136e95b87a5cf1fedd9141a6ce748842123f27d",
   "files": 781,
-  "bytes": 1664228,
-  "git_commit": "61d411b9f58c40dd1faa0547aabd721aeb355073",
-  "git_commit_date": "2026-11-16T05:45:05-07:00",
+  "bytes": 1664568,
+  "git_commit": "4d29faea9dd42ad2991b60f981638068c0183ef1",
+  "git_commit_date": "2026-11-24T18:34:09-05:00",
   "uncommitted_changes": true,
-  "copied_utc": "2026-11-20T15:44:10Z"
+  "copied_utc": "2026-11-28T23:47:24Z"
 }

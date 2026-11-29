@@ -22,16 +22,27 @@ import io.github.spysyweeb.beamline.api.model.GeoPoint
  *
  * A pack is searched when it has a search file and no [PackInfo.searchProblem]. Never logs (PV2);
  * the problems are fixed texts (no exception message is kept).
+ *
+ * A pack whose file could not be opened, or whose search failed (audit F9: it is left out of that answer, its
+ * handle closed), is refused until [OPEN_RETRY_MS] have passed on [clock] (audit F54: a transient BUSY or IO
+ * error); then the next call opens it again. A pack refused after a failed search still has search data
+ * ([hasSearchData]) and a search that asks it fails as that one did until the retry, so the screen says the map
+ * data could not be read, not that there is none. A fingerprint refusal stays for the generation. [release] closes
+ * every open handle (they open again lazily on the next call).
  */
 class SearchHub(
     private val rules: SearchAppRules = SearchAppRules.bundled(),
     private val expectedFingerprint: String? = AddrKeyFingerprint.app(),
     private val opener: (PackInfo) -> SearchService = { SearchService.open(it.searchFile!!, it.addressesFile) },
     private val warmUp: Boolean = true,
+    /** Milliseconds of a monotonic clock (the retry of [OPEN_RETRY_MS]); tests hand a fake one. */
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
 ) : AutoCloseable {
     @Volatile private var generation: Long? = null
     private val open = LinkedHashMap<String, SearchService>()
     private val refused = LinkedHashMap<String, String>()
+    /** When a refusal that is tried again ([CANNOT_OPEN], [CANNOT_READ]) was made, by pack id ([clock]). */
+    private val refusedAt = HashMap<String, Long>()
     /** A copy of [refused], replaced whenever it changes: read from any thread without waiting for a running query. */
     @Volatile private var refusedSnapshot: Map<String, String> = emptyMap()
     private val maxQueryChars by lazy { Ranking.load().maxQueryChars }
@@ -55,11 +66,14 @@ class SearchHub(
         for (p in candidates(set)) service(p)
     }
 
-    /** True when at least one pack of [set] can be searched (opens the packs it needs to know). */
+    /**
+     * True when at least one pack of [set] can be searched (opens the packs it needs to know); a pack whose search
+     * failed counts until its retry ([CANNOT_READ]: it has search data, it cannot be read now).
+     */
     @Synchronized
     fun hasSearchData(set: InstalledSet): Boolean {
         switchTo(set)
-        return candidates(set).any { service(it) != null }
+        return candidates(set).any { service(it) != null || readFailed(it) }
     }
 
     /**
@@ -70,15 +84,34 @@ class SearchHub(
     fun search(set: InstalledSet, text: String, near: GeoPoint?, limit: Int = rules.mergeLimit): MultiSearchResponse {
         val t0 = System.nanoTime()
         switchTo(set)
-        val usable = candidates(set).filter { service(it) != null }
+        val usable = candidates(set).filter { service(it) != null || readFailed(it) }
         val asked = MultiPackSearch.packsToAsk(usable, near, rules.packMarginKm)
-        val answers = asked.map { p -> p to open.getValue(p.packId).search(text, near?.lat, near?.lon, limit) }
+        // audit F9: each pack on its own; one that throws is left out of this answer (its handle closed, refused
+        // until the retry of F54, and failing as it did until then); the call throws only when every asked pack failed
+        val answers = ArrayList<Pair<PackInfo, SearchResponse>>()
+        var failure: Exception? = null
+        for (p in asked) {
+            val s = open[p.packId]
+            if (s == null) {
+                failure = failure ?: IllegalStateException(CANNOT_READ)
+                continue
+            }
+            try {
+                answers += p to s.search(text, near?.lat, near?.lon, limit)
+            } catch (e: Exception) {
+                failure = e
+                open.remove(p.packId)
+                runCatching { s.close() }
+                refuse(p.packId, CANNOT_READ, retry = true)
+            }
+        }
+        if (answers.isEmpty() && failure != null) throw failure
         val (rows, byScore) = MultiPackSearch.merge(answers, rules.dedupeM, limit)
         val cover = answers.map { it.second.outOfCoverage }
         return MultiSearchResponse(
             query = answers.firstOrNull()?.second?.query ?: SearchEngine.capCodePoints(text, maxQueryChars),
             results = rows,
-            packsAsked = asked.map { it.packId },
+            packsAsked = answers.map { it.first.packId },
             mergedByScore = byScore,
             houseNumber = answers.firstNotNullOfOrNull { it.second.houseNumber },
             outOfCoverage = when {
@@ -223,6 +256,16 @@ class SearchHub(
         return emptyList()
     }
 
+    /**
+     * Audit F54: closes every open handle (a replaced or removed pack's file is no longer held open); the packs
+     * open again lazily on the next call. The generation and the refusals stay.
+     */
+    @Synchronized
+    fun release() {
+        for (s in open.values) runCatching { s.close() }
+        open.clear()
+    }
+
     @Synchronized
     override fun close() {
         closeAll()
@@ -239,22 +282,34 @@ class SearchHub(
         for (s in open.values) runCatching { s.close() }
         open.clear()
         refused.clear()
+        refusedAt.clear()
         refusedSnapshot = emptyMap()
     }
 
-    private fun refuse(packId: String, why: String) {
+    /** Audit F9: [pack]'s search failed and it is refused until the retry ([CANNOT_READ]). */
+    private fun readFailed(pack: PackInfo): Boolean = refused[pack.packId] == CANNOT_READ
+
+    /** [retry]: tried again [OPEN_RETRY_MS] later (F54); else refused for the generation (a fingerprint). */
+    private fun refuse(packId: String, why: String, retry: Boolean = false) {
         refused[packId] = why
+        if (retry) refusedAt[packId] = clock() else refusedAt.remove(packId)
         refusedSnapshot = LinkedHashMap(refused)
     }
 
     /** The open handle of [pack] in this generation, opening it now; null when refused. */
     private fun service(pack: PackInfo): SearchService? {
         open[pack.packId]?.let { return it }
-        if (pack.packId in refused) return null
+        if (pack.packId in refused) {
+            val at = refusedAt[pack.packId] ?: return null
+            if (clock() - at < OPEN_RETRY_MS) return null
+            refused.remove(pack.packId)   // F54: a while later, the file is opened again
+            refusedAt.remove(pack.packId)
+            refusedSnapshot = LinkedHashMap(refused)
+        }
         val s = try {
             opener(pack)
         } catch (_: Exception) {
-            refuse(pack.packId, CANNOT_OPEN)
+            refuse(pack.packId, CANNOT_OPEN, retry = true)
             return null
         }
         val why = fingerprintProblem(s)
@@ -284,5 +339,9 @@ class SearchHub(
         const val OTHER_NORMALISER = "built with another address normaliser"
         const val NO_FINGERPRINT = "built without the address normaliser's fingerprint; rebuild the pack"
         const val CANNOT_OPEN = "the search file could not be opened"
+        /** Audit F9: a search of the pack failed; tried again like [CANNOT_OPEN]. */
+        const val CANNOT_READ = "the search file could not be read"
+        /** Audit F54: how long a pack that could not be opened or read is left out before it is opened again. */
+        const val OPEN_RETRY_MS = 30_000L
     }
 }

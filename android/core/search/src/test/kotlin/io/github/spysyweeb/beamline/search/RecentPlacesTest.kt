@@ -134,4 +134,23 @@ class RecentPlacesTest {
         file.delete()
         assertNull(RecentPlaces(file).places.value.firstOrNull())
     }
+
+    /** Audit F56: one place that cannot be read is skipped, the others stay, and the file is kept aside before the next write. */
+    @Test
+    fun oneBadPlaceIsSkippedAndTheFileKeptAside() {
+        val text = """{"format":"beamline-recents/1","places":[{"name":"Erie Maritime Museum","lat":42.13646,"lon":-80.08718},""" +
+            """{"name":"x","lat":91,"lon":0},{"name":5,"lat":42,"lon":-80},"not a place",{"name":"Millcreek Mall","lat":42.06875,"lon":-80.09813}]}"""
+        file.writeText(text)
+        val r = RecentPlaces(file)
+        assertEquals(listOf("Erie Maritime Museum", "Millcreek Mall"), r.places.value.map { it.name })   // today: empty
+        val broken = File(dir, "recents.json.broken")
+        assertEquals(text, broken.readText())                                                          // today: no copy
+        r.add(zoo)
+        assertEquals(listOf("Erie Zoo", "Erie Maritime Museum", "Millcreek Mall"), reopen(r).places.value.map { it.name })
+        assertEquals(text, broken.readText())
+        // a good file keeps nothing aside
+        broken.delete()
+        RecentPlaces(file).places.value
+        assertFalse(broken.exists())
+    }
 }

@@ -450,7 +450,7 @@ class RoutePlanner(
         if (legs.size != locs.size - 1) return keep
         // a stop that already says its side (a lot stop, preferred_side "either"; batch E) is not asked
         val left = legs.indices.filter {
-            legs[it].maneuvers.last().type == ManeuverType.DESTINATION_LEFT && "preferred_side" !in locs[it + 1].jsonObject &&
+            legs[it].maneuvers.lastOrNull()?.type == ManeuverType.DESTINATION_LEFT && "preferred_side" !in locs[it + 1].jsonObject &&
                 (only == null || it + 1 in only)
         }.map { it + 1 }
         if (left.isEmpty()) return keep
@@ -460,7 +460,7 @@ class RoutePlanner(
         val checked = checkRoute(calls, picked, sideReq) ?: return asked
         val side = checked.route
         val ok = side.legs.size == legs.size &&
-            left.all { side.legs[it - 1].maneuvers.last().type == ManeuverType.DESTINATION_RIGHT } &&
+            left.all { side.legs[it - 1].maneuvers.lastOrNull()?.type == ManeuverType.DESTINATION_RIGHT } &&
             uturns(side) <= uturns(picked.route) &&
             side.timeS <= picked.route.timeS + rule.maxExtraS &&
             (rule.maxExtraManeuvers == null || side.turnCount <= picked.route.turnCount + rule.maxExtraManeuvers)

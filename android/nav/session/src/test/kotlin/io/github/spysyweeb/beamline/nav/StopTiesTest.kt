@@ -155,4 +155,106 @@ class StopTiesTest {
             h.close()
         }
     }
+
+    /**
+     * Audit F56: a door read that fails (a search pack busy or broken for a moment) is not kept as "no door" for the
+     * installed generation: the next plan asks again and ends by the door. The same Walmart Supercenter as above.
+     */
+    @Test
+    fun `a door read that failed is asked again on the next plan`() = kotlinx.coroutines.test.runTest {
+        val store = Place("Walmart Supercenter", GeoPoint(42.0520658, -80.0798629), PlaceSource.SEARCH, subtitle = "1825 Downs Drive, Erie",
+            categoryId = "grocery")
+        val door = GeoPoint(42.0518263, -80.0804005)
+        val from = Place("West 26th Street", GeoPoint(42.1050, -80.1080), PlaceSource.MAP_PIN)
+        var reads = 0
+        fun dest(q: kotlinx.serialization.json.JsonObject) = q["locations"]!!.jsonArray.last().jsonObject
+        fun toDoorM(q: kotlinx.serialization.json.JsonObject) = io.github.spysyweeb.beamline.routing.model.Geo.distanceM(
+            io.github.spysyweeb.beamline.routing.model.LatLon(dest(q)["lat"]!!.jsonPrimitive.content.toDouble(), dest(q)["lon"]!!.jsonPrimitive.content.toDouble()),
+            io.github.spysyweeb.beamline.routing.model.LatLon(door.lat, door.lon))
+        val h = Harness(this, doorOf = { p, _ ->
+            if (p != store) null else if (++reads == 1) throw IllegalStateException("search pack busy") else door
+        })
+        try {
+            // the first plan, without the door, is not one of the recordings: the engine fails it
+            h.engine.failWhen = { io.github.spysyweeb.beamline.routing.engine.EngineException(442, "No path could be found for input") }
+            h.send(NavIntent.PlanTo(store))
+            h.send(NavIntent.SetOrigin(Origin.FromPlace(from, null)))
+            h.advance(1_000)
+            assertEquals(Phase.CHOOSING, h.phase())
+            assertEquals(1, reads)
+            h.engine.failWhen = null
+            h.send(NavIntent.SetOrigin(Origin.FromPlace(from, null)))
+            h.advance(1_000)
+            assertEquals(2, reads, "the failed read is asked again")
+            h.assertAllRecorded()
+            assertEquals(Phase.CHOOSING, h.phase(), "${h.state.problem}")
+            val planned = h.engine.routeRequests.filter { "format" !in it }
+            assertTrue(toDoorM(planned.last()) < 20.0, "${toDoorM(planned.last())} m from the door")
+            // a door read once is kept: planning again does not read it again
+            h.send(NavIntent.SetOrigin(Origin.FromPlace(from, null)))
+            h.advance(1_000)
+            assertEquals(2, reads)
+            h.assertAllRecorded()
+        } finally {
+            h.close()
+        }
+    }
+
+    /**
+     * Audit F56, the half the 0.1.43 review found: while a search pack is refused for a moment (a failed open is
+     * tried again after 30 s, audit F54) the door hub answers "no door" without failing. That answer is kept only
+     * for that while, not for the installed generation: a plan after it asks again and ends by the door. The same
+     * Walmart Supercenter as above.
+     */
+    @Test
+    fun `a no-door answer is asked again after a while`() = kotlinx.coroutines.test.runTest {
+        val store = Place("Walmart Supercenter", GeoPoint(42.0520658, -80.0798629), PlaceSource.SEARCH, subtitle = "1825 Downs Drive, Erie",
+            categoryId = "grocery")
+        val door = GeoPoint(42.0518263, -80.0804005)
+        val from = Place("West 26th Street", GeoPoint(42.1050, -80.1080), PlaceSource.MAP_PIN)
+        var refusing = true
+        var reads = 0
+        fun dest(q: kotlinx.serialization.json.JsonObject) = q["locations"]!!.jsonArray.last().jsonObject
+        fun toDoorM(q: kotlinx.serialization.json.JsonObject) = io.github.spysyweeb.beamline.routing.model.Geo.distanceM(
+            io.github.spysyweeb.beamline.routing.model.LatLon(dest(q)["lat"]!!.jsonPrimitive.content.toDouble(), dest(q)["lon"]!!.jsonPrimitive.content.toDouble()),
+            io.github.spysyweeb.beamline.routing.model.LatLon(door.lat, door.lon))
+        val h = Harness(this, doorOf = { p, _ ->
+            if (p != store) null else {
+                reads++
+                if (refusing) null else door
+            }
+        })
+        try {
+            // the plans without the door are not among the recordings: the engine fails them
+            h.engine.failWhen = { io.github.spysyweeb.beamline.routing.engine.EngineException(442, "No path could be found for input") }
+            h.send(NavIntent.PlanTo(store))
+            h.send(NavIntent.SetOrigin(Origin.FromPlace(from, null)))
+            h.advance(1_000)
+            assertEquals(Phase.CHOOSING, h.phase())
+            assertEquals(1, reads)
+            refusing = false
+            // a moment later the answer is kept (the pack would still be refused)
+            h.send(NavIntent.SetOrigin(Origin.FromPlace(from, null)))
+            h.advance(1_000)
+            assertEquals(1, reads, "no door is kept for a moment")
+            // after that while the next plan asks again and ends by the door
+            h.engine.failWhen = null
+            h.advance(SessionCore.NO_DOOR_KEEP_MS)
+            h.send(NavIntent.SetOrigin(Origin.FromPlace(from, null)))
+            h.advance(1_000)
+            assertEquals(2, reads, "no door is asked again after a while")
+            h.assertAllRecorded()
+            assertEquals(Phase.CHOOSING, h.phase(), "${h.state.problem}")
+            assertTrue(toDoorM(h.engine.routeRequests.last { "format" !in it }) < 20.0,
+                "${toDoorM(h.engine.routeRequests.last { "format" !in it })} m from the door")
+            // a door found is kept for the generation: planning again later does not read it again
+            h.advance(SessionCore.NO_DOOR_KEEP_MS)
+            h.send(NavIntent.SetOrigin(Origin.FromPlace(from, null)))
+            h.advance(1_000)
+            assertEquals(2, reads)
+            h.assertAllRecorded()
+        } finally {
+            h.close()
+        }
+    }
 }

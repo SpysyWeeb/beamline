@@ -15,6 +15,7 @@ import java.net.URLEncoder
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
+import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
@@ -140,13 +141,35 @@ data class OsmAccount(val token: String, val name: String) {
  * (`osm-account.bin`, `osm-signin.bin`): AES-GCM with a key of the Android Keystore ([box]); never
  * plain text on disk, never logged, never in a backup (PV1-PV8). A file that cannot be opened (the
  * key was lost, the file broken) reads as signed out and is deleted. Sign-out deletes the account file.
+ *
+ * 0.1.43 (audit F78): only a box that does not open (`AEADBadTagException`: the key was lost or the file broken; a file
+ * too short to be a box) or a text that is not the account is deleted. Any other failure (the Keystore or its provider
+ * not ready, the file not readable now) keeps the file and reads as signed out for now; [load] reads it again. With
+ * [readNow] false nothing is read until [load] (the app calls it off the main thread).
  */
-class OsmAccountStore(private val dir: File, private val box: SecretBox) {
+class OsmAccountStore(private val dir: File, private val box: SecretBox, readNow: Boolean = true) {
     private val accountFile = File(dir, ACCOUNT_FILE)
     private val signInFile = File(dir, SIGN_IN_FILE)
-    private val _account = MutableStateFlow(readAccount())
+    private val _account = MutableStateFlow(if (readNow) readAccount() else null)
     /** The signed-in account, or null. */
     val account: StateFlow<OsmAccount?> = _account.asStateFlow()
+
+    /** Reads the account file (again): after a start with readNow false, or after a read the Keystore could not serve. */
+    @Synchronized
+    fun load() {
+        _account.value = readAccount()
+    }
+
+    /**
+     * 0.1.43 (audit F5): OSM refused the account's token (401: revoked or expired). The sealed account is deleted and the
+     * app reads as signed out; with [token], only while that token is still the account's (a sign-in made since stays).
+     */
+    @Synchronized
+    fun dropRejected(token: String? = null) {
+        if (token != null && _account.value?.token != token) return
+        accountFile.delete()
+        _account.value = null
+    }
 
     @Synchronized
     fun save(a: OsmAccount) {
@@ -188,14 +211,32 @@ class OsmAccountStore(private val dir: File, private val box: SecretBox) {
         return OsmAccount(token, name)
     }
 
+    /** 0.1.43 (F78): deleted only when it is broken; null for now (the file kept) when it cannot be read at the moment. */
     private fun read(f: File): JsonObject? {
         if (!f.isFile) return null
-        return try {
-            Json.parseToJsonElement(box.open(f.readBytes()).toString(Charsets.UTF_8)) as JsonObject
+        val sealed = try {
+            f.readBytes()
         } catch (_: Exception) {
-            f.delete()
-            null
+            return null   // not readable now: kept
         }
+        if (sealed.size <= SecretBox.IV_BYTES) return broken(f)
+        val plain = try {
+            box.open(sealed)
+        } catch (_: AEADBadTagException) {
+            return broken(f)   // the key that sealed it is gone, or the file was damaged
+        } catch (_: Exception) {
+            return null   // the Keystore or its provider could not do it now: kept, read again later
+        }
+        return try {
+            Json.parseToJsonElement(plain.toString(Charsets.UTF_8)) as JsonObject
+        } catch (_: Exception) {
+            broken(f)   // opened, but not the account's text
+        }
+    }
+
+    private fun broken(f: File): JsonObject? {
+        f.delete()
+        return null
     }
 
     private fun write(f: File, text: String) {

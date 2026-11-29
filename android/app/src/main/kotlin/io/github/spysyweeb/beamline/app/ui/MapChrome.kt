@@ -197,6 +197,20 @@ internal fun ChipButton(chip: MapChip, night: Boolean, onClick: () -> Unit) {
     }
 }
 
+/** Audit F16 (0.1.43): a chip that only says something (not a button): "Installing Beamline 0.1.43…". */
+@Composable
+internal fun ChipLabel(chip: MapChip, night: Boolean) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = panel(night),
+        contentColor = panelText(night),
+        modifier = Modifier.semantics { contentDescription = chip.description; liveRegion = LiveRegionMode.Polite },
+    ) {
+        Text(chip.text, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp))
+    }
+}
+
 /** Installed folders that are not on the map: say so instead of leaving them out silently. */
 @Composable
 internal fun ProblemNotice(issues: List<PackIssue>, night: Boolean) {

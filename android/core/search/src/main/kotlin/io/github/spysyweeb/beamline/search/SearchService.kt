@@ -68,7 +68,14 @@ class SearchService(
 
     fun search(text: String, lat: Double? = null, lon: Double? = null, limit: Int? = null): SearchResponse {
         val lim = engine.resolveLimit(limit)
-        return withAddress(engine.search(text, lat, lon, lim), lat, lon, lim)
+        val r = engine.search(text, lat, lon, lim)
+        // audit F53: the address step never throws the engine's answer away (a row the file lacks, a transient
+        // SQLite error): on any failure the engine's answer is returned as it was (the exception is dropped, PV2)
+        return try {
+            withAddress(r, lat, lon, lim)
+        } catch (_: Exception) {
+            r
+        }
     }
 
     /** The rule of the class comment applied to the engine's answer [r] for the same position and [lim] (tests hand it one). */
@@ -316,8 +323,23 @@ class SearchService(
     /** P6 (0.1.40): the town nearest a point within [withinKm], or null ([SearchEngine.placeNear]). */
     fun placeNear(lat: Double, lon: Double, withinKm: Double): String? = engine.placeNear(lat, lon, withinKm)
 
-    /** Item 31: the street at a point (a dropped pin), or null ([SearchEngine.nearStreet]). */
-    fun nearStreet(lat: Double, lon: Double): NearStreet? = engine.nearStreet(lat, lon)
+    /**
+     * Item 31: the street at a point (a dropped pin), or null ([SearchEngine.nearStreet]). S3 (0.1.43): when no address
+     * point is near enough to give its number, an estimate from the ranges along that street
+     * ([AddressIndex.estimateHouse], [NearStreet.houseEstimated]); none when no range is near (or the estimate fails:
+     * the street as the engine gives it).
+     */
+    fun nearStreet(lat: Double, lon: Double): NearStreet? {
+        val s = engine.nearStreet(lat, lon) ?: return null
+        if (s.house != null) return s
+        val idx = addresses ?: return s
+        val est = try {
+            engine.addrKeyOf(s.id)?.let { idx.estimateHouse(it, lat, lon, engine.rk.nearStreetWithinM) }
+        } catch (_: Exception) {
+            null
+        } ?: return s
+        return s.copy(house = est, houseEstimated = true)
+    }
 
     /** Batch G: whether entry [id] is still the place named [name] near the point ([SearchEngine.isNamedNear]). */
     fun isNamedNear(id: Long, name: String, lat: Double, lon: Double, withinM: Double): Boolean = engine.isNamedNear(id, name, lat, lon, withinM)

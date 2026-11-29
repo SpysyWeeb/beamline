@@ -144,7 +144,7 @@ def search_reference(args, out_dir, fp):
                "position_ignored": r["position_ignored"], "parse": r["parse"],
                "results": [{k: x.get(k) for k in ("id", "kind", "title", "subtitle", "category", "type", "lat", "lon",
                                                    "distance_km", "brand_id", "score", "how", "tier", "house_number",
-                                                   "street_name", "house_located")} for x in r["results"]]}
+                                                   "street_name", "house_located", "in_place")} for x in r["results"]]}
         if "expect" in q:
             exp = q["expect"]
             anchor = (lat, lon) if lat is not None else None

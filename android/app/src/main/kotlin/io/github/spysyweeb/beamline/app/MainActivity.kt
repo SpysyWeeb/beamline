@@ -51,6 +51,14 @@ import io.github.spysyweeb.beamline.app.ui.AppFlows
 import io.github.spysyweeb.beamline.app.ui.AppRoot
 import io.github.spysyweeb.beamline.app.ui.BarIconsAfterRotation
 import io.github.spysyweeb.beamline.app.ui.Host
+import io.github.spysyweeb.beamline.app.ui.LocationMessage
+import io.github.spysyweeb.beamline.app.ui.TripGates
+import io.github.spysyweeb.beamline.app.guidance.NotificationAsk
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
+import androidx.core.app.NotificationManagerCompat
+import io.github.spysyweeb.beamline.app.ui.PreciseAnswer
 import io.github.spysyweeb.beamline.app.ui.RootActions
 import io.github.spysyweeb.beamline.feature.about.FIRST_RUN_NOTICE_VERSION
 import io.github.spysyweeb.beamline.feature.about.Splash
@@ -79,6 +87,9 @@ class MainActivity : ComponentActivity(), Host {
 
     private var locationThen: ((Boolean) -> Unit)? = null
     private var askingPrecise = false
+    /** The review of audit F87 (0.1.43): the precise question was asked by the Resume card's Continue; [preciseThen] goes on with it. */
+    private var preciseFromResume = false
+    private var preciseThen: (() -> Unit)? = null
     private val askLocation = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
         val any = result.values.any { it }
         refreshPermissions()
@@ -86,15 +97,21 @@ class MainActivity : ComponentActivity(), Host {
             askingPrecise = false
             // Asked from the route sheet: when Android no longer shows the question (refused before),
             // the answer comes at once without a dialog; then say where precise location is allowed.
-            if (!graph.positions.hasFinePermission() && !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION)) {
-                flows.locationMessage = "Precise location is off for this app. You can allow it in the app's settings."
-            }
+            // Audit F87 (0.1.43): a refusal while Android will still ask says so too (it said nothing); the review:
+            // asked by the Resume card, the line names its Continue, and a grant goes on with the Resume
+            val fine = graph.positions.hasFinePermission()
+            val answer = PreciseAnswer.of(fine, !fine && shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION), preciseFromResume)
+            val then = preciseThen
+            preciseThen = null
+            preciseFromResume = false
+            answer.message?.let { flows.locationMessage = it }
+            if (answer.goOn) then?.invoke()
         } else if (!any) {
             // No rationale after a refusal: Android will not show the dialog again.
             flows.locationMessage = if (!shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION)) {
-                "Location is turned off for this app. You can allow it in the app's settings."
+                LocationMessage.locationOff()
             } else {
-                "Location is not allowed, so your position cannot be shown or used as the start."
+                LocationMessage.notAllowed()
             }
         }
         locationThen?.let {
@@ -103,9 +120,18 @@ class MainActivity : ComponentActivity(), Host {
         }
     }
     private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        // Asked at the first Start while guidance begins: the service's first text was not shown.
-        if (granted) GuidanceService.refresh(this)
+        // Asked at Start or Resume while guidance begins: the service's first text was not shown.
+        refreshNotifications()
+        if (granted) GuidanceService.refresh(this) else flows.locationMessage = LocationMessage.notificationsOff()   // audit F84d
     }
+
+    /** Audit F86 (0.1.43): the phone's 12/24-hour setting followed while the app is in front (not only at a start). */
+    private val clockFormat = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) {
+            graph.clock24h.value = DateFormat.is24HourFormat(this@MainActivity)
+        }
+    }
+    private var clockFormatWatched = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         Splash.install(this) { false } // keep it short: the reveal does the waiting for the map
@@ -155,7 +181,9 @@ class MainActivity : ComponentActivity(), Host {
                 graph.session.state.map { graph.driving(it.phase) }.distinctUntilChanged().collect { driving ->
                     if (driving) {
                         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                        GuidanceService.start(this@MainActivity)
+                        // audit F84b (0.1.43): a refused start is said once for the trip; each start of the activity
+                        // (this collector runs again) tries again while the service is not running
+                        if (!GuidanceService.start(this@MainActivity)) graph.guidanceRefused.value = true
                     } else {
                         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     }
@@ -198,6 +226,8 @@ class MainActivity : ComponentActivity(), Host {
                 openAppSettings = {
                     startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
                 },
+                openLocationSettings = ::openLocationSettings,
+                openNotificationSettings = ::openNotificationSettings,
             )
         }
         AppRoot(graph, flows, FrameRateRequest(plan.mapMaxFps, plan.surfaceFrameRate), modes.first.maxOfOrNull { it.refreshRate } ?: 60f, actions)
@@ -213,7 +243,19 @@ class MainActivity : ComponentActivity(), Host {
     override fun onStart() {
         super.onStart()
         graph.appUpdates.foreground = true
+        graph.visible.value = true
         graph.clock24h.value = DateFormat.is24HourFormat(this)
+        // F86: and while the activity is started, whenever the phone's setting changes
+        try {
+            contentResolver.registerContentObserver(Settings.System.getUriFor(Settings.System.TIME_12_24), false, clockFormat)
+            clockFormatWatched = true
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "clock format not watched: ${e.javaClass.simpleName}") // log-ok: an exception's class name
+        }
+        graph.positions.refreshLocationOn()
+        refreshNotifications()
+        // audit F84a: an End from the notification a moment ago offers its Undo now
+        flows.onAppVisible()
         refreshPermissions()
         if (graph.positions.hasPermission()) graph.puck.start(graph.scope) // foreground only
         // Nothing touches the network before the driver notice is accepted (item 3).
@@ -251,10 +293,18 @@ class MainActivity : ComponentActivity(), Host {
             }
         }
         graph.puck.stop()
+        graph.visible.value = false
+        if (clockFormatWatched) {
+            clockFormatWatched = false
+            contentResolver.unregisterContentObserver(clockFormat)
+        }
         // Item 41: leaving the app installs a downloaded update when Android lets it be silent; audit F7:
-        // only at a quiet moment (no trip in any phase, no state download or install running)
+        // only at a quiet moment (no trip in any phase, no state download or install running); audit F18
+        // (0.1.43): and only while "Check for app updates" is on
         graph.appUpdates.foreground = false
-        graph.appUpdates.install(null, !graph.quietForUpdate())
+        if (TripGates.installOnLeave(graph.online.state.value.appUpdatesAllowed, graph.quietForUpdate())) graph.appUpdates.install(null, guiding = false)
+        // audit F54 (0.1.43): no trip: the door hub lets its open packs go (they open again on the next use)
+        if (graph.session.state.value.phase == io.github.spysyweeb.beamline.api.nav.Phase.IDLE) graph.releaseDoorHub()
         super.onStop()
     }
 
@@ -283,6 +333,34 @@ class MainActivity : ComponentActivity(), Host {
     override fun onResume() {
         super.onResume()
         refreshPermissions()
+        // F86: read again here too (a change made in the quick settings while the app was paused)
+        graph.clock24h.value = DateFormat.is24HourFormat(this)
+        refreshNotifications()
+        // audit F16 (0.1.43): back from "Install unknown apps" with the permission: the install goes on
+        graph.appUpdates.onResume(this, graph.guiding())
+    }
+
+    /** Audit F84d (0.1.43): Settings' Notifications row, read again whenever the activity comes to the front. */
+    private fun refreshNotifications() {
+        graph.notificationsOn.value = NotificationManagerCompat.from(this).areNotificationsEnabled()
+    }
+
+    private fun openLocationSettings() {
+        try {
+            startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+        } catch (_: android.content.ActivityNotFoundException) {
+            flows.snackbar = "Open Android's settings to turn location on"
+        }
+    }
+
+    private fun openNotificationSettings() {
+        val intent = if (Build.VERSION.SDK_INT >= 26) Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+        else Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
+        try {
+            startActivity(intent)
+        } catch (_: android.content.ActivityNotFoundException) {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+        }
     }
 
     // ------------------------------------------------------------------ permissions in context (section 4)
@@ -310,24 +388,28 @@ class MainActivity : ComponentActivity(), Host {
         }
     }
 
-    override fun requestPreciseLocation() {
+    override fun requestPreciseLocation(fromResume: Boolean, then: () -> Unit) {
         refreshPermissions()
         if (graph.positions.hasFinePermission()) return
         askingPrecise = true
+        preciseFromResume = fromResume
+        preciseThen = then
         locationThen = null
         askLocation.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
     }
 
-    override fun requestNotificationsOnce() {
+    override fun requestNotifications() {
         if (Build.VERSION.SDK_INT < 33) return
-        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return
-        // Refused once already: G asked it after the first Download (5.4 item 9: not asked again here).
-        if (shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)) return
+        val granted = checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
         val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
-        if (prefs.getBoolean(KEY_NOTIFICATIONS_ASKED, false)) return
+        // audit F84d (0.1.43): asked while Android still shows its question (never asked, or refused once), never more
+        if (!NotificationAsk.shouldAsk(granted, prefs.getBoolean(KEY_NOTIFICATIONS_ASKED, false),
+                shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS))) return
         prefs.edit().putBoolean(KEY_NOTIFICATIONS_ASKED, true).apply()
         askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
+
+    override fun showMyLocation() = myLocation()
 
     /** Play test P28: the second Back of a pair while a trip is driven or offered: what Back on a root activity does since Android 12. */
     override fun leaveApp() {
@@ -338,7 +420,8 @@ class MainActivity : ComponentActivity(), Host {
     private fun myLocation() {
         val follow = {
             if (!graph.positions.locationEnabled()) {
-                flows.locationMessage = "Location is turned off on this phone. Turn it on in the quick settings to see your position."
+                // audit F87: with "Location settings"; it goes and my-location runs when location comes on
+                flows.locationMessage = LocationMessage.myLocationOff()
             } else {
                 graph.puck.start(graph.scope)
                 graph.director.onMyLocation()

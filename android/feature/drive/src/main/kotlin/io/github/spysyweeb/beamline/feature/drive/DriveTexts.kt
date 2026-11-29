@@ -50,7 +50,16 @@ object DriveTexts {
     const val ARRIVE = "Arrive "
 
     /** TripBarUi.nextStopText: "Stop 2 · 4.1 mi" (rule D3). */
-    fun nextStop(number: Int, distanceText: String) = "Stop $number$LABEL_SEPARATOR$distanceText"
+    fun nextStop(number: Int, distanceText: String) = "${stopNumber(number)}$LABEL_SEPARATOR$distanceText"
+
+    /** A stop by its number in the trip, reached ones counted ("Stop 2"). */
+    fun stopNumber(number: Int) = "Stop $number"
+
+    /**
+     * S1 (0.1.43, rule A4 review 7): the arrival card's line when the trip ended at the destination with stops not
+     * reached, their names in trip order ("Skipped: Library, Sheetz"); null when there are none.
+     */
+    fun skipped(names: List<String>): String? = if (names.isEmpty()) null else "Skipped: " + names.joinToString(", ")
 
     /** Status texts (GuidanceStatusUi; "Finding a new route..." and "GPS signal lost" are the contract's). */
     const val REROUTING = "Finding a new route..."
@@ -127,6 +136,11 @@ object DriveTexts {
     }
     fun stopsLeft(n: Int): String? = if (n > 1) "$n stops left" else null
 
+    /** Audit F12 (0.1.43): the resume card while Continue works (ResumeUi.busyText), and after a Continue with no position. */
+    const val RESUME_WAITING_FOR_GPS = "Waiting for GPS…"
+    const val RESUME_PLANNING = "Planning the route…"
+    const val RESUME_NO_POSITION = "No GPS position yet. Tap Continue to try again."
+
     // ---- what a screen reader says (the sketch's aria labels) ----
 
     fun maneuverName(kind: ManeuverKind): String = when (kind) {
@@ -195,6 +209,11 @@ object DriveTexts {
 
     /** The steps preview (item 47). */
     const val STEPS = "Steps"
+
+    /** Audit F35 (0.1.43): the trip bar's steps ahead: what a screen reader calls its handle, and what a tap on the bar does. */
+    const val STEPS_AHEAD = "Steps ahead"
+    const val SHOW_STEPS_AHEAD = "Show the steps ahead"
+    const val HIDE_STEPS = "Hide the steps"
     fun showAllSteps(n: Int): String = "Show all $n steps"
 
     /** P21: the step view at the middle height ("Step 3 of 12"), its buttons and what a screen reader calls them. */

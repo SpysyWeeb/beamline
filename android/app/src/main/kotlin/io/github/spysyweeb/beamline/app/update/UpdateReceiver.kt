@@ -31,14 +31,15 @@ class UpdateReceiver : BroadcastReceiver() {
                 if (!opened) {
                     val id = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1)
                     if (id >= 0) try { context.packageManager.packageInstaller.abandonSession(id) } catch (_: Exception) {}
-                    updates?.installEnded(success = false, aborted = true)
+                    // audit F17: not tried silently again for this version in this process (the chip and Settings still install)
+                    updates?.installEnded(status, background = true)
                 }
             }
-            PackageInstaller.STATUS_SUCCESS -> updates?.installEnded(success = true, aborted = false)
-            PackageInstaller.STATUS_FAILURE_ABORTED -> updates?.installEnded(success = false, aborted = true)
+            PackageInstaller.STATUS_SUCCESS -> updates?.installEnded(status)
             else -> {
                 Log.w("Beamline.update", "install status $status") // log-ok: a PackageInstaller status number
-                updates?.installEnded(success = false, aborted = false)
+                // audit F13: InstallOutcome says what it means (only a file Android cannot use refuses the version)
+                updates?.installEnded(status)
             }
         }
     }

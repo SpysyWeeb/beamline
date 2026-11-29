@@ -8,8 +8,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Where "Add a missing place" is (batch O3). DUPLICATES: the duplicate warning before the summary. */
-enum class AddPhase { FORM, CHECKING, DUPLICATES, SUMMARY, UPLOADING, DONE, WAITING, REFUSED }
+/**
+ * Where "Add a missing place" is (batch O3). DUPLICATES: the duplicate warning before the summary. 0.1.43: the WAITING_*
+ * phases say why the upload waits, as [EditPhase]'s do.
+ */
+enum class AddPhase { FORM, CHECKING, DUPLICATES, SUMMARY, UPLOADING, DONE, WAITING, WAITING_SIGN_IN, WAITING_BUSY, WAITING_NOT_SAVED, REFUSED }
 
 /** The three answers to "Already on the map here" (docs/next-round.md item 25 b). */
 enum class HereChoice { REPLACED, BOTH, SAME }
@@ -69,6 +72,25 @@ class AddSession(
     var already by mutableStateOf(false)
         private set
 
+    /** 0.1.43 (audit F74): OSM answered the map request with an error (busy), not "No connection". */
+    var osmBusy by mutableStateOf(false)
+        private set
+
+    /** The line about the spot check: checking, offline, OSM busy (0.1.43, F74), or null once OSM's map was read. */
+    val spotNotice: String? get() = when {
+        checking -> OnlineTexts.ADD_CHECKING
+        !osmRead && osmBusy -> OnlineTexts.ADD_BUSY
+        !osmRead -> OnlineTexts.ADD_OFFLINE
+        else -> null
+    }
+    /** 0.1.43 (audit F72c): Upload could not save the item ([OnlineTexts.OUTBOX_NOT_SAVED]); the summary stays. */
+    var saveProblem by mutableStateOf<String?>(null)
+        private set
+    /**
+     * 0.1.43 (audit F80): the screen was closed while the new place uploaded (AppFlows.closeAdd; main thread). One that
+     * comes back then is not checked against OSM's map again for a form nobody sees: it lands on FORM.
+     */
+    var left = false
     private var places: List<NearbyPlace> = emptyList()
     private var decided: Set<String> = emptySet()
     private val id: String = itemId ?: java.util.UUID.randomUUID().toString()
@@ -86,8 +108,12 @@ class AddSession(
         scope.launch {
             val pack = try { packNear(SpotCheck.BOX_M) } catch (_: Exception) { emptyList() }
             update(pack, null)
+            osmBusy = false
             val osm = try {
-                withContext(io) { SpotCheck.fromMap(http.map(SpotCheck.box(lat, lon)), lat, lon) }
+                withContext(io) { SpotCheck.fromMap(http.map(box), lat, lon) }
+            } catch (_: OsmError) {
+                osmBusy = true   // 0.1.43 (F74): OSM answered with an error: busy, the pack alone for now
+                null
             } catch (_: Exception) {
                 null   // offline or refused: the pack alone (the outbox checks again before it goes)
             }
@@ -97,8 +123,11 @@ class AddSession(
         }
     }
 
+    /** The box OSM's map of the spot is read for (0.1.43, F75: a pack node in it that OSM did not return is gone). */
+    private val box: DoubleArray get() = SpotCheck.box(lat, lon)
+
     private fun update(pack: List<NearbyPlace>, osm: List<NearbyPlace>?) {
-        places = SpotCheck.merge(pack, osm)
+        places = SpotCheck.merge(pack, osm, box)
         here = SpotCheck.here(places)
         bare = if (here.isEmpty()) SpotCheck.bareAddress(places) else null
         // the answer stays about the same place when OSM's version of it arrives
@@ -111,10 +140,13 @@ class AddSession(
         problem = when {
             type == null -> OnlineTexts.TYPE_NEEDED
             type.named && f.name.isBlank() -> OnlineTexts.NAME_NEEDED
+            // 0.1.43 (F77): nothing longer than OSM takes
+            f.nameProblem != null -> f.nameProblem
             f.phoneProblem != null -> f.phoneProblem
             f.websiteProblem != null -> f.websiteProblem
             f.hoursChanged && !f.hours.check() -> OnlineTexts.HOURS_CANNOT_WRITE
             EditSession.moreProblem(f) -> OnlineTexts.HOURS_CANNOT_WRITE
+            f.hoursTooLong -> OnlineTexts.HOURS_CANNOT_WRITE
             here.isNotEmpty() && (choice == null || (choice != HereChoice.BOTH && hereFor == null)) -> OnlineTexts.HERE_NEEDED
             else -> null
         }
@@ -220,11 +252,17 @@ class AddSession(
                 add = AddData(type.code, tags, OnlineTexts.addComment(type, tags["name"]), decided), atPlace = atPlace,
             )
         }
-        outbox.add(item)
+        // 0.1.43 (F72c): a file that cannot be written leaves the summary as it is, and says so
+        if (outbox.put(item) == PutResult.NOT_SAVED) {
+            saveProblem = OnlineTexts.OUTBOX_NOT_SAVED
+            return
+        }
+        saveProblem = null
         already = false
         phase = AddPhase.UPLOADING
         scope.launch {
-            sender.sendWaiting()
+            // 0.1.43 (the fixer's review of F5, F72): the pass's result says why the new place still waits
+            val r = sender.sendWaiting()
             val now = outbox.byId(id)
             when (now?.state) {
                 OutboxState.SENT -> {
@@ -233,17 +271,24 @@ class AddSession(
                     phase = AddPhase.DONE
                 }
                 OutboxState.REVIEW -> {
-                    // a duplicate appeared on OSM meanwhile (or the place changed): look again
+                    // a duplicate appeared on OSM meanwhile (or the place changed): look again (F80: not for a closed screen)
                     phase = AddPhase.FORM
-                    checking = true
                     problem = OnlineTexts.ADD_REVIEW
-                    load()
+                    if (!left) {
+                        checking = true
+                        load()
+                    }
                 }
                 OutboxState.REFUSED -> {
                     status = now.status
                     phase = AddPhase.REFUSED
                 }
-                else -> phase = AddPhase.WAITING
+                else -> phase = when (r.waitWhy) {
+                    WaitWhy.SIGN_IN -> AddPhase.WAITING_SIGN_IN
+                    WaitWhy.BUSY -> AddPhase.WAITING_BUSY
+                    WaitWhy.NOT_SAVED -> AddPhase.WAITING_NOT_SAVED
+                    WaitWhy.OFFLINE -> AddPhase.WAITING
+                }
             }
         }
     }

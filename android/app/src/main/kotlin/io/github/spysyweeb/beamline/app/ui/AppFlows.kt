@@ -104,22 +104,32 @@ data class ReportTarget(val lat: Double, val lon: Double, val placeName: String?
     override fun toString(): String = "ReportTarget"
 }
 
-/** The two dialogs of rule SP18 ("Drop your trip ...", "End this trip ..."): Cancel / Go. */
-data class ConfirmUi(val text: String, val onGo: () -> Unit)
+/**
+ * The two dialogs of rule SP18 ("Drop your trip ...", "End this trip ..."): Cancel and [confirmLabel], which names the
+ * act ("End trip", "Drop trip"; audit F32, 0.1.43).
+ */
+data class ConfirmUi(val text: String, val confirmLabel: String, val onGo: () -> Unit)
 
 /** What only the activity can do: ask for permissions. */
 interface Host {
     /** Asks for location (fine and coarse) unless precise location is granted already, then runs [then]. */
     fun requestLocation(then: (granted: Boolean) -> Unit)
 
-    /** POST_NOTIFICATIONS at the first Start, unless granted or asked already (5.4 item 9). */
-    fun requestNotificationsOnce()
+    /**
+     * POST_NOTIFICATIONS at Start and Resume while it is not granted and Android still shows its question (audit F84d,
+     * 0.1.43: never asked, or refused once); a refusal says where to allow it.
+     */
+    fun requestNotifications()
+
+    /** Audit F87 (0.1.43): my-location (asks for location in context, then follows the puck). */
+    fun showMyLocation()
 
     /**
      * The route sheet's "Allow precise location to start guidance" (section 4, D4): asks for precise
-     * location again, or says where to allow it when Android no longer shows the question.
+     * location again, or says where to allow it when Android no longer shows the question. The review of audit F87
+     * (0.1.43): asked by the Resume card's Continue ([fromResume]), a refusal names Continue and a grant runs [then].
      */
-    fun requestPreciseLocation()
+    fun requestPreciseLocation(fromResume: Boolean = false, then: () -> Unit = {})
 
     /**
      * The place sheet's Call and Website (rule S10): the phone's dialer with [value] (ACTION_DIAL, no
@@ -188,8 +198,8 @@ class AppFlows(private val g: AppGraph) {
     var edit by mutableStateOf<EditSession?>(null)
     /** Signed out, "Edit on OpenStreetMap" was tapped: the sign-in dialog for this place (answer 6). */
     var signInFor by mutableStateOf<EditTarget?>(null)
-    /** The edit to open once the sign-in it waited for has come back. */
-    private var afterSignIn: EditTarget? = null
+    /** Audits F25, F4 (0.1.43): the one edit, new place or speed limit fix to open once a sign-in comes back. */
+    private val pendingSignIn = PendingSignIn()
 
     /** Batch O3: the sprite icon of the map label tapped last (its tile kind; poi_icons.json map_kinds). */
     private var tappedIcon: String? = null
@@ -203,7 +213,6 @@ class AppFlows(private val g: AppGraph) {
     /** Item 32: the speed limit fix being made (Layer.SpeedLimit), and the picker a tap on the speed sign opened. */
     var speed by mutableStateOf<SpeedSession?>(null)
     var speedPicking by mutableStateOf(false)
-    private var afterSignInAdd: GeoPoint? = null
 
     /**
      * Rule R4: the "Trip ended" bar with Undo, shown for END_UNDO_MS after the trip bar's End ended
@@ -235,8 +244,20 @@ class AppFlows(private val g: AppGraph) {
     /** A camera move asked for by the test extras `--ef lat/lon/zoom`; the map applies it once. */
     var cameraRequest by mutableStateOf<CameraTarget?>(null)
 
-    /** A plain-words line about location (refused, off) with OK. */
-    var locationMessage by mutableStateOf<String?>(null)
+    /** A plain-words line about location (refused, off) with OK, and the button its kind brings (audit F87). */
+    var locationMessage by mutableStateOf<LocationMessage?>(null)
+
+    /** Audit F61 (0.1.43): MapLibre could not show the style, also without the own-changes layer: the failed-map card. */
+    var mapLoadFailed by mutableStateOf(false)
+
+    /** Audit F25 (0.1.43): the OSM object the open place window edits (AppRoot sets it), for the edit waiting for a sign-in. */
+    @Volatile var openSheetOsm: String? = null
+
+    /** Audit F84a (0.1.43): how long the "Trip ended" bar shows (the rest of END_UNDO_MS after an End from the notification). */
+    var endBarMs = io.github.spysyweeb.beamline.api.nav.END_UNDO_MS
+
+    /** Audit F84a: when the notification's End trip ended the trip (monotonic ms), until the app comes back; null: none. */
+    private var notificationEndAtMs: Long? = null
 
     /** The space the drive overlay covers (DriveOverlay.onInsets). */
     var overlayInsets by mutableStateOf(EdgeInsetsDp())
@@ -271,8 +292,11 @@ class AppFlows(private val g: AppGraph) {
     var noMapHere by mutableStateOf(false)
         private set
 
-    /** S11b: "Search this area" below the search bar while results show: offered, searching, or found nothing there. */
-    enum class AreaSearch { OFFERED, SEARCHING, NONE_HERE }
+    /**
+     * S11b: "Search this area" below the search bar while results show: offered, searching, found nothing there, or (audit
+     * F9, 0.1.43) the area could not be searched (a pack could not be read): a tap tries again.
+     */
+    enum class AreaSearch { OFFERED, SEARCHING, NONE_HERE, FAILED }
 
     /** S11b: null while not offered (no results, or the map not moved by the user since they showed). */
     var areaSearch by mutableStateOf<AreaSearch?>(null)
@@ -305,11 +329,12 @@ class AppFlows(private val g: AppGraph) {
 
     /** S11b: the tap on "Search this area": the results' words in the window as it rests now; the camera stays. */
     fun onSearchArea() {
-        if (areaSearch != AreaSearch.OFFERED) return
+        if (areaSearch != AreaSearch.OFFERED && areaSearch != AreaSearch.FAILED) return
         val center = cameraCenter ?: return
         val area = cameraBounds ?: return
         areaSearch = AreaSearch.SEARCHING
         movedOverResults = false
+        val before = g.search.results.value?.places
         g.scope.launch {
             val found = g.search.searchArea(center, area)
             if (found != null && found > 0 && g.sheetPlace.value != null) {
@@ -317,7 +342,8 @@ class AppFlows(private val g: AppGraph) {
                 g.director.onPlaceLeft()
                 g.sheetPlace.value = null
             }
-            areaSearch = if (found == 0) AreaSearch.NONE_HERE else null
+            // audit F9 (0.1.43): no answer while the same results show: "Could not search this area · Try again"
+            areaSearch = TripGates.areaAfter(found, sameResults = g.search.results.value?.places.let { it != null && it === before })
         }
     }
 
@@ -329,6 +355,9 @@ class AppFlows(private val g: AppGraph) {
     }
 
     var host: Host? = null
+
+    /** The review of F87: my-location asked for while location was off, waiting for the app to come to the front. */
+    private val pendingFollow = PendingFollow()
 
     private var nextSearchId = 1
 
@@ -375,6 +404,38 @@ class AppFlows(private val g: AppGraph) {
                     if (HandoverRules.guidedTo(lr, s.phase, s.stops.lastOrNull()?.place?.point)) g.recents.add(lr)
                 }
                 prev = s.phase
+            }
+        }
+        // audit F87 (0.1.43): the location switch. Off while a trip is guided: the line says why there is no GPS (the drive
+        // status still says "GPS signal lost"); back on: a line about it goes, and my-location runs when it asked for it
+        g.scope.launch {
+            combine(g.positions.locationOn, g.session.state.map { (it.phase == Phase.GUIDING || it.phase == Phase.REROUTING) && it.guidance?.simulated != true }
+                .distinctUntilChanged()) { on, guided -> on to guided }.collect { (on, guided) ->
+                val m = locationMessage
+                if (on) {
+                    if (m != null && m.kind.goesWhenOn) {
+                        locationMessage = null
+                        // the review of F87: the puck is foreground only: in the background my-location waits for onStart
+                        if (pendingFollow.onLocationOn(m.kind.followWhenOn, g.visible.value)) host?.showMyLocation()
+                    }
+                } else if (guided) {
+                    locationMessage = LocationMessage.guidingOff()
+                } else if (m?.kind == LocationMessage.Kind.GUIDING_OFF) {
+                    locationMessage = null
+                }
+            }
+        }
+        // audit F84b (0.1.43): Android refused the guidance service: said once per trip (the activity tries again at each start)
+        g.scope.launch {
+            var said = false
+            combine(g.guidanceRefused, g.session.state.map { g.driving(it.phase) }.distinctUntilChanged()) { r, d -> r to d }.collect { (refused, driving) ->
+                if (!driving) {
+                    said = false
+                    g.guidanceRefused.value = false
+                } else if (refused && !said) {
+                    said = true
+                    snackbar = io.github.spysyweeb.beamline.app.guidance.NotificationAsk.SERVICE_REFUSED
+                }
             }
         }
         // item 51 (rule S12): the session's detours and the looked-at stop's route, for the stop results
@@ -457,6 +518,9 @@ class AppFlows(private val g: AppGraph) {
     private val phase: Phase get() = g.session.state.value.phase
 
     // ------------------------------------------------------------------ search
+
+    /** S7: [fix] is fresh enough to measure the place window's distance from (searchContext's rule). */
+    fun fresh(fix: io.github.spysyweeb.beamline.location.Fix): Boolean = g.clock.elapsedMs() - fix.elapsedMs <= fixMaxAgeMs
 
     /** S1: a fresh fix (search_app.json near.fix_max_age_s) when there is one, else the map centre. */
     fun searchContext(): SearchContext {
@@ -802,7 +866,7 @@ class AppFlows(private val g: AppGraph) {
     private fun lookUpStreet(point: GeoPoint, then: (String) -> Unit) {
         g.scope.launch {
             val s = runCatching { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { g.streetAt(point) } }.getOrNull() ?: return@launch
-            then(nearStreetText(s.name, s.subtitle, s.house))
+            then(nearStreetText(s.name, s.subtitle, s.house, s.houseEstimated))
         }
     }
 
@@ -895,16 +959,22 @@ class AppFlows(private val g: AppGraph) {
                 preview.planned(way)   // P46: null for a trip planned another way: Back closes it with Undo
                 send(NavIntent.PlanTo(place))
             }
+            // audit F32 (0.1.43): the button names the act, and the question says it cannot be undone (decision 7: the next trip
+            // plans at once, so the session's UndoEnd could not bring this one back)
             Phase.RESUME_OFFERED -> {
                 val destination = trip.stops.lastOrNull()?.place?.name ?: ""
-                confirm = ConfirmUi("Drop your trip to $destination and go to ${place.name}?") {
+                val c = TripGates.directionsConfirm(trip.phase, destination, place.name)!!
+                confirm = ConfirmUi(c.text, c.label) {
                     send(NavIntent.DiscardResume)
                     send(NavIntent.PlanTo(place))
                 }
             }
-            Phase.GUIDING, Phase.REROUTING -> confirm = ConfirmUi("End this trip and go to ${place.name}?") {
-                send(NavIntent.End)
-                send(NavIntent.PlanTo(place))
+            Phase.GUIDING, Phase.REROUTING -> {
+                val c = TripGates.directionsConfirm(trip.phase, "", place.name)!!
+                confirm = ConfirmUi(c.text, c.label) {
+                    send(NavIntent.End)
+                    send(NavIntent.PlanTo(place))
+                }
             }
             Phase.ARRIVED -> {
                 send(NavIntent.Done)
@@ -976,7 +1046,29 @@ class AppFlows(private val g: AppGraph) {
             is DriveEvent.Nav -> {
                 // P21: a route chosen or closed lets the step shown go (a Choose recenters below anyway)
                 if (e.intent is NavIntent.Choose || e.intent is NavIntent.End) clearStep(recenter = false)
-                if (e.intent is NavIntent.Start || e.intent is NavIntent.Resume) host?.requestNotificationsOnce()
+                // audits F12, F87 (0.1.43): Start and Resume go only with location on and precise location (a simulated drive
+                // needs neither); a Resume while one runs is the session's to ignore
+                if (e.intent is NavIntent.Start || e.intent is NavIntent.Resume) {
+                    val simulated = (e.intent as? NavIntent.Start)?.simulation != null ||
+                        (e.intent is NavIntent.Resume && g.session.state.value.resumeSimulated)
+                    if (!simulated) {
+                        g.positions.refreshLocationOn()
+                        when (TripGates.driveGate(g.preciseLocation.value, g.positions.locationOn.value)) {
+                            TripGates.DriveGate.LOCATION_OFF -> {
+                                locationMessage = if (e.intent is NavIntent.Resume) LocationMessage.resumeOff() else LocationMessage.startOff()
+                                return
+                            }
+                            TripGates.DriveGate.NEED_PRECISE -> {
+                                // the review of F87: from the Resume card a refusal names Continue, and a grant goes on with it
+                                if (e.intent is NavIntent.Resume) host?.requestPreciseLocation(fromResume = true) { onDriveEvent(e) }
+                                else host?.requestPreciseLocation()
+                                return
+                            }
+                            TripGates.DriveGate.GO -> Unit
+                        }
+                    }
+                    host?.requestNotifications()
+                }
                 val endsGuidance = e.intent is NavIntent.End && (phase == Phase.GUIDING || phase == Phase.REROUTING)
                 val closesRoute = e.intent is NavIntent.End && (phase == Phase.PLANNING || phase == Phase.CHOOSING)
                 if (e.intent is NavIntent.End) stopsEditorOpen = false
@@ -1064,42 +1156,91 @@ class AppFlows(private val g: AppGraph) {
             snackbar = OnlineTexts.SPEED_NO_FIX
             return
         }
-        g.outbox.add(
-            OutboxItem(
-                id = java.util.UUID.randomUUID().toString(), lat = fix.lat, lon = fix.lon, text = OnlineTexts.speedPicked(mph),
-                placeName = g.session.state.value.guidance?.currentRoad, createdMs = System.currentTimeMillis(),
-                // 53e: a limit picked while driving was picked at the road: made at the place
-                state = OutboxState.REVIEW, speedMph = mph, atPlace = true,
-            ),
+        val item = OutboxItem(
+            id = java.util.UUID.randomUUID().toString(), lat = fix.lat, lon = fix.lon, text = OnlineTexts.speedPicked(mph),
+            placeName = g.session.state.value.guidance?.currentRoad, createdMs = System.currentTimeMillis(),
+            // 53e: a limit picked while driving was picked at the road: made at the place
+            state = OutboxState.REVIEW, speedMph = mph, atPlace = true,
+            // S5 (0.1.43): the way the car was going tells a divided road's carriageways apart (a bearing at walking pace is noise)
+            headingDeg = fix.bearingDeg?.takeIf { (fix.speedMps ?: 0f) >= HEADING_MIN_MPS }?.let { Math.round(it) % 360 },
         )
-        snackbar = OnlineTexts.SPEED_SAVED
+        // F79 (0.1.43): a pick within 10 min and 200 m of the last one takes its place; Undo puts it back (F72: never thrown)
+        val replaced = try {
+            g.outbox.putPick(item)
+        } catch (_: io.github.spysyweeb.beamline.app.online.OutboxWriteFailed) {
+            snackbar = OnlineTexts.OUTBOX_NOT_SAVED
+            return
+        }
+        // F4: signed out, the pick is kept and the line says it needs a sign-in to go
+        val text = if (g.accounts.account.value == null) OnlineTexts.SPEED_SAVED_SIGN_IN else OnlineTexts.SPEED_SAVED
+        offerUndo(text) {
+            try {
+                g.outbox.delete(item.id)
+                replaced?.let { g.outbox.restore(it) }
+            } catch (_: io.github.spysyweeb.beamline.app.online.OutboxWriteFailed) {
+                snackbar = OnlineTexts.OUTBOX_NOT_SAVED
+            }
+        }
+    }
+
+    /** Audit F4 (0.1.43): signed out, a speed limit fix asks to sign in first; the report form stays until the fix opens. */
+    var signInForSpeed by mutableStateOf<PendingSignIn.Then.Speed?>(null)
+        private set
+
+    /** The answers of the speed limit's sign-in dialog (Sign in or Cancel; Cancel goes back to what was open). */
+    fun answerSignInForSpeed(signIn: Boolean) {
+        val t = signInForSpeed ?: return
+        signInForSpeed = null
+        if (signIn) signIn(t)
     }
 
     /** The speed limit screen for the road at a point, or for an item of My reports ([picked]: the limit chosen before). */
-    fun openSpeed(lat: Double, lon: Double, roadName: String?, picked: Int?, itemId: String?) {
+    fun openSpeed(lat: Double, lon: Double, roadName: String?, picked: Int?, itemId: String?, headingDeg: Int? = null, fromReport: Boolean = false) {
         if (!g.online.state.value.osmAllowed) {
             snackbar = NOTE_SWITCH_OFF
             return
         }
         if (g.accounts.account.value == null) {
-            snackbar = OnlineTexts.SPEED_SIGN_IN
+            // audit F4 (0.1.43): the sign-in dialog; after the sign-in the fix opens (PendingSignIn)
+            signInForSpeed = PendingSignIn.Then.Speed(lat, lon, roadName, picked, itemId, headingDeg, fromReport)
             return
         }
-        speed = SpeedSession(lat, lon, roadName, picked, itemId, g.osm, g.outbox, g.outboxSender, g.scope, kotlinx.coroutines.Dispatchers.IO).also { it.load() }
+        // F4: the report form it came from closes only now, as the fix opens
+        if (fromReport) stack.removeAll { it is Layer.Report }
+        speed = SpeedSession(lat, lon, roadName, picked, itemId, g.osm, g.outbox, g.outboxSender, g.scope, kotlinx.coroutines.Dispatchers.IO,
+            headingDeg = headingDeg).also { it.load() }
         push(Layer.SpeedLimit)
     }
 
-    fun openSpeedItem(item: OutboxItem) = openSpeed(item.lat, item.lon, item.placeName, item.speedMph, item.id)
+    /** S5 (0.1.43): a limit picked while driving opens with the heading it was picked at. */
+    fun openSpeedItem(item: OutboxItem) = openSpeed(item.lat, item.lon, item.placeName, item.speedMph, item.id, item.headingDeg)
 
-    /** "Fix the speed limit of this road" on the report form of a point on the map: the form closes, the fix opens. */
+    /** "Fix the speed limit of this road" on the report form of a point on the map: the fix opens, then the form closes (F4). */
     fun speedFromReport(target: ReportTarget) {
-        stack.removeAll { it is Layer.Report }
-        openSpeed(target.lat, target.lon, null, null, null)
+        openSpeed(target.lat, target.lon, null, null, null, fromReport = true)
     }
 
     fun closeSpeed() {
+        val s = speed
         speed = null
         pop(Layer.SpeedLimit)
+        // audit F80 (0.1.43): closed while it uploads: the upload goes on and its outcome comes as a line when it lands
+        // (a fix that comes back is not read from OSM again: [SpeedSession.left])
+        if (s?.phase == io.github.spysyweeb.beamline.app.online.SpeedPhase.UPLOADING) {
+            s.left = true
+            watchUpload({ UploadOutcomes.landed(s.phase) }) { UploadOutcomes.closed(s.phase) }
+        }
+    }
+
+    /**
+     * F80: waits (in the app's scope) until the session has [landed] (the review: not at its first phase after
+     * "Uploading...": an edit that came back reads OSM again first), then shows [outcome] when it has words.
+     */
+    private fun watchUpload(landed: () -> Boolean, outcome: () -> String?) {
+        g.scope.launch {
+            withTimeoutOrNull(UPLOAD_WATCH_MS) { androidx.compose.runtime.snapshotFlow { landed() }.first { it } } ?: return@launch
+            outcome()?.let { snackbar = it }
+        }
     }
 
     /** "Upload" on the speed limit's summary: 53e's asks first ([beginUpload]). */
@@ -1116,9 +1257,35 @@ class AppFlows(private val g: AppGraph) {
         send(NavIntent.UndoEnd)
     }
 
+    /**
+     * Audit F84a (0.1.43): the notification's End trip was tapped twice: the trip ends as the trip bar's End does; the
+     * "Trip ended" bar with Undo shows now when the app is in front, else when it comes back within END_UNDO_MS
+     * ([onAppVisible]) for the rest of that time.
+     */
+    fun endFromNotification() {
+        val p = phase
+        if (!g.driving(p)) return
+        val endsGuidance = p == Phase.GUIDING || p == Phase.REROUTING
+        stopsEditorOpen = false
+        clearStep(recenter = false)
+        send(NavIntent.End)
+        if (!endsGuidance) return
+        if (g.visible.value) offerEndUndo(TRIP_ENDED) else notificationEndAtMs = g.clock.elapsedMs()
+    }
+
+    /** MainActivity.onStart: an End from the notification a moment ago offers its Undo for the rest of its time (F84a). */
+    fun onAppVisible() {
+        val left = io.github.spysyweeb.beamline.app.guidance.EndConfirm.undoLeftMs(notificationEndAtMs, g.clock.elapsedMs())
+        notificationEndAtMs = null
+        if (left != null && phase == Phase.IDLE) offerEndUndo(TRIP_ENDED, left)
+        // the review of F87: location came on while the app was in the background: my-location runs now
+        if (pendingFollow.onVisible()) host?.showMyLocation()
+    }
+
     /** R4 and audit F31: the End bar ("Trip ended" or "Directions closed") with Undo; the newest bar wins (W4). */
-    private fun offerEndUndo(text: String) {
+    private fun offerEndUndo(text: String, forMs: Long = io.github.spysyweeb.beamline.api.nav.END_UNDO_MS) {
         endedText = text
+        endBarMs = forMs
         tripEnded = (tripEnded ?: 0L) + 1
         continuing = false
         undoOffer = null
@@ -1217,8 +1384,15 @@ class AppFlows(private val g: AppGraph) {
     }
 
     fun closeEdit() {
+        val s = edit
         edit = null
         pop(Layer.EditPlace)
+        // audit F80 (0.1.43): closed while it uploads: the outcome comes as a line when it lands (an edit that comes back
+        // is not read from OSM again: [EditSession.left])
+        if (s?.phase == io.github.spysyweeb.beamline.app.online.EditPhase.UPLOADING) {
+            s.left = true
+            watchUpload({ UploadOutcomes.landed(s.phase) }) { UploadOutcomes.closed(s.phase) }
+        }
     }
 
     /** "Upload" on the summary: 53e's asks first ([beginUpload]); a form opened from a question at the place counts as made there (AP-7). */
@@ -1303,8 +1477,13 @@ class AppFlows(private val g: AppGraph) {
             if (guiding() || !g.online.state.value.osmAllowed) return@beginUpload
             if (!HoursCheck.due(t.hours, g.outbox.items.value, t.osm, t.packOsm, System.currentTimeMillis())) return@beginUpload
             val item = HoursCheck.item(t, java.util.UUID.randomUUID().toString(), System.currentTimeMillis(), ZoneId.systemDefault(), atPlace)
-            g.outbox.add(item)
-            g.sendOutbox { snackbar = OnlineTexts.confirmResult(g.outbox.byId(item.id)) }
+            // audit F72c (0.1.43): a full phone is said, never thrown
+            if (g.outbox.put(item) == io.github.spysyweeb.beamline.app.online.PutResult.NOT_SAVED) {
+                snackbar = OnlineTexts.OUTBOX_NOT_SAVED
+                return@beginUpload
+            }
+            // the review of F5/F72: the pass's own reason first (signed out by OSM, busy, not saved), not "No connection"
+            g.sendOutbox { r -> snackbar = SendLines.confirm(r, g.outbox.byId(item.id)) }
         }
     }
 
@@ -1327,8 +1506,11 @@ class AppFlows(private val g: AppGraph) {
         val now = System.currentTimeMillis()
         if (!Undo.offered(item, g.outbox.items.value, now)) return
         val u = Undo.item(item, java.util.UUID.randomUUID().toString(), now) ?: return
-        g.outbox.add(u)
-        g.sendOutbox { snackbar = OnlineTexts.undoResult(g.outbox.byId(u.id), signedIn = g.accounts.account.value != null) }
+        if (g.outbox.put(u) == io.github.spysyweeb.beamline.app.online.PutResult.NOT_SAVED) {
+            snackbar = OnlineTexts.OUTBOX_NOT_SAVED
+            return
+        }
+        g.sendOutbox { r -> snackbar = SendLines.undo(r, g.outbox.byId(u.id), signedIn = g.accounts.account.value != null) }
     }
 
     // ---- 0.1.41 (docs/online-design.md 4.8, AP2-AP7): one question on arrival
@@ -1399,8 +1581,14 @@ class AppFlows(private val g: AppGraph) {
     fun openAddItem(item: OutboxItem) = openAdd(item.lat, item.lon, item.id)
 
     fun closeAdd() {
+        val s = add
         add = null
         pop(Layer.AddPlace)
+        // audit F80 (0.1.43): as closeEdit ([AddSession.left])
+        if (s?.phase == io.github.spysyweeb.beamline.app.online.AddPhase.UPLOADING) {
+            s.left = true
+            watchUpload({ UploadOutcomes.landed(s.phase) }) { UploadOutcomes.closed(s.phase) }
+        }
     }
 
     /** "Upload" on the add summary: 53e's asks first ([beginUpload]). */
@@ -1428,22 +1616,22 @@ class AppFlows(private val g: AppGraph) {
         val p = signInToAdd ?: return
         signInToAdd = null
         when {
-            signIn -> {
-                afterSignInAdd = p
-                signIn(null)
-            }
+            signIn -> signIn(PendingSignIn.Then.Add(p))
             note -> push(Layer.Report(ReportTarget(p.lat, p.lon, null, startText = OnlineTexts.MISSING_PLACE)))
         }
     }
 
-    /** "Sign in to OpenStreetMap" (Settings, or the dialog of an edit): OSM's own page in the browser. */
-    fun signIn(then: EditTarget? = null) {
+    /**
+     * "Sign in to OpenStreetMap" (Settings, or the dialog of an edit, an add or a speed limit fix): OSM's own page in the
+     * browser. [then] replaces any older continuation; Settings' sign-in (null) leaves none (audit F25).
+     */
+    fun signIn(then: PendingSignIn.Then? = null) {
         val url = g.startSignIn()
         if (url == null) {
             snackbar = SIGN_IN_SWITCH_OFF
             return
         }
-        afterSignIn = then
+        pendingSignIn.signIn(then, System.currentTimeMillis())
         host?.openOutside(PlaceAction.WEBSITE, url)
     }
 
@@ -1452,7 +1640,7 @@ class AppFlows(private val g: AppGraph) {
         val t = signInFor ?: return
         signInFor = null
         when {
-            signIn -> signIn(t)
+            signIn -> signIn(PendingSignIn.Then.Edit(t))
             note -> push(Layer.Report(ReportTarget(t.lat, t.lon, t.name, startChoice = NoteText.CHOICES.first())))
         }
     }
@@ -1464,18 +1652,19 @@ class AppFlows(private val g: AppGraph) {
                 null -> {}
                 true -> {
                     snackbar = SIGNED_IN
-                    afterSignIn?.let { t ->
-                        afterSignIn = null
-                        if (g.sheetPlace.value != null) openEdit(t, null)
-                    }
-                    afterSignInAdd?.let { p ->
-                        afterSignInAdd = null
-                        openAdd(p.lat, p.lon, null)
+                    // audit F25 (0.1.43): what waited for this sign-in, once, within 15 minutes; an edit only over its own place
+                    when (val act = pendingSignIn.signedIn(System.currentTimeMillis(), g.sheetPlace.value?.point, openSheetOsm.takeIf { g.sheetPlace.value != null })) {
+                        PendingSignIn.Act.Nothing -> Unit
+                        PendingSignIn.Act.TapEditAgain -> snackbar = PendingSignIn.TAP_EDIT_AGAIN
+                        is PendingSignIn.Act.Open -> when (val t = act.then) {
+                            is PendingSignIn.Then.Edit -> openEdit(t.target, null)
+                            is PendingSignIn.Then.Add -> openAdd(t.point.lat, t.point.lon, null)
+                            is PendingSignIn.Then.Speed -> openSpeed(t.lat, t.lon, t.roadName, t.picked, t.itemId, t.headingDeg, t.fromReport)
+                        }
                     }
                 }
                 false -> {
-                    afterSignIn = null
-                    afterSignInAdd = null
+                    pendingSignIn.clear()
                     snackbar = SIGN_IN_FAILED
                 }
             }
@@ -1503,12 +1692,19 @@ class AppFlows(private val g: AppGraph) {
 
     /** Confirmed: into the outbox, then sent at once when it can be (4.5). */
     private fun commitNote(item: OutboxItem) {
-        val added = g.outbox.add(item)
-        stack.removeAll { it is Layer.Report }
-        if (!added) {
-            // the same words at the same point are in My reports already (waiting, or sent minutes ago)
-            snackbar = NOTE_ALREADY
-            return
+        // audit F72c (0.1.43): a file that cannot be written is said and the form stays, with its words
+        when (g.outbox.put(item)) {
+            io.github.spysyweeb.beamline.app.online.PutResult.NOT_SAVED -> {
+                snackbar = OnlineTexts.OUTBOX_NOT_SAVED
+                return
+            }
+            io.github.spysyweeb.beamline.app.online.PutResult.SAME_NOTE -> {
+                // the same words at the same point are in My reports already (waiting, or sent minutes ago)
+                stack.removeAll { it is Layer.Report }
+                snackbar = NOTE_ALREADY
+                return
+            }
+            io.github.spysyweeb.beamline.app.online.PutResult.ADDED -> stack.removeAll { it is Layer.Report }
         }
         snackbar = NOTE_SENDING
         sendOutboxNow()
@@ -1521,14 +1717,39 @@ class AppFlows(private val g: AppGraph) {
             snackbar = NOTE_SWITCH_OFF
             return
         }
-        g.sendOutbox { r ->
-            snackbar = when {
-                r.review > 0 -> EDIT_REVIEW
-                r.sent > 0 && r.left == 0 -> if (r.sent == 1) NOTE_SENT else "${r.sent} sent to OpenStreetMap"
-                r.offline -> NOTE_WAITING
-                r.refused > 0 -> NOTE_REFUSED
-                else -> snackbar
-            }
+        // audit F72 (0.1.43): also a busy OSM, a sign-out by OSM and an outbox that could not be written are said
+        g.sendOutbox { r -> snackbar = TripGates.sendResultText(r, snackbar) }
+    }
+
+    /**
+     * The review of F72b (0.1.43): Delete on an edit, a speed limit fix or a new place looked at again: a file that cannot
+     * be written is said and the screen stays open. True when deleted (the caller closes the screen).
+     */
+    fun formDelete(delete: () -> Unit): Boolean {
+        val problem = SendLines.formDelete(delete) ?: return true
+        snackbar = problem
+        return false
+    }
+
+    /** Audit F81 (0.1.43): Remove in My reports, with Undo that puts the item back in its place. */
+    fun removeReport(item: OutboxItem) {
+        try {
+            g.outbox.delete(item.id)
+        } catch (_: io.github.spysyweeb.beamline.app.online.OutboxWriteFailed) {
+            snackbar = OnlineTexts.OUTBOX_NOT_SAVED
+            return
+        }
+        offerUndo(REPORT_REMOVED) {
+            if (g.outbox.restore(item) == io.github.spysyweeb.beamline.app.online.PutResult.NOT_SAVED) snackbar = OnlineTexts.OUTBOX_NOT_SAVED
+        }
+    }
+
+    /** A My reports item changed or deleted from its form (F72b: a file that cannot be written is said, never thrown). */
+    fun changeReport(id: String, text: String?) {
+        try {
+            if (text == null) g.outbox.delete(id) else g.outbox.change(id, text)
+        } catch (_: io.github.spysyweeb.beamline.app.online.OutboxWriteFailed) {
+            snackbar = OnlineTexts.OUTBOX_NOT_SAVED
         }
     }
 
@@ -1711,6 +1932,7 @@ class AppFlows(private val g: AppGraph) {
         confirm = null
         signInFor = null
         signInToAdd = null
+        signInForSpeed = null
         speedPicking = false
         handoverNote = null
         closeSearchAndList()
@@ -1748,7 +1970,7 @@ class AppFlows(private val g: AppGraph) {
             val street = runCatching { withContext(Dispatchers.Default) { g.streetAt(l.point) } }.getOrNull()
             if (!linkTickets.live(p.seq)) return@launch   // a newer link came meanwhile
             if (linkBusy()) return@launch requeue(p)
-            val line = street?.let { nearStreetText(it.name, it.subtitle, it.house) }
+            val line = street?.let { nearStreetText(it.name, it.subtitle, it.house, it.houseEstimated) }
             openLinkPlace(HandoverRules.pointPlace(l.point, l.label, pois, line))
         }
     }
@@ -1883,15 +2105,25 @@ class AppFlows(private val g: AppGraph) {
 
         const val DROPPED_PIN = "Dropped pin"
 
+        /** S5: below this speed a fix's bearing is not the way the car goes. */
+        const val HEADING_MIN_MPS = 2f
+
+        /** F80: how long a closed screen's upload is watched for its outcome. */
+        const val UPLOAD_WATCH_MS = 120_000L
+
+        /** F81: the Undo bar after Remove in My reports. */
+        const val REPORT_REMOVED = "Removed from My reports"
+
         /**
          * A dropped pin's line once its street is known: "Near West 8th Street, Erie", with the nearest
          * [house] number of that street when the pack knows one close by: "Near 10 North Park Row, Erie"
          * ([town]: the street's municipality and county as the pack writes them, "Erie, Erie County"; its
          * first part is said).
          */
-        fun nearStreetText(street: String, town: String, house: String? = null): String {
+        fun nearStreetText(street: String, town: String, house: String? = null, estimated: Boolean = false): String {
             val first = town.substringBefore(',').trim()
-            val where = if (house.isNullOrBlank()) street else "${house.trim()} $street"
+            // S3 (0.1.43): a number estimated from the census ranges along the street says so
+            val where = if (house.isNullOrBlank()) street else if (estimated) "about ${house.trim()} $street" else "${house.trim()} $street"
             return if (first.isEmpty()) "Near $where" else "Near $where, $first"
         }
 

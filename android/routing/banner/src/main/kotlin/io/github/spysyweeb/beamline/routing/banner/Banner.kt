@@ -19,8 +19,8 @@ enum class ManeuverIcon {
  * "Keep right"), [roads] the road(s) the maneuver leads onto (route numbers first for exits),
  * display-ready: the last word abbreviated by banner.json road_abbreviations ("Peach St").
  * [towards] the sign's destinations. [approachM] is the length of the stretch before the maneuver
- * (from the previous maneuver); the live distance comes from guidance and is formatted by
- * :core:units UnitFormatter, not here.
+ * (from the previous maneuver of its leg; 0 for the first maneuver of each leg, which starts at its
+ * stop); the live distance comes from guidance and is formatted by :core:units UnitFormatter, not here.
  */
 data class MainInstruction(
     val icon: ManeuverIcon,
@@ -72,8 +72,10 @@ object BannerModel {
     fun build(route: Route, rules: BannerRules = BannerRules.bundled()): List<Banner> {
         val out = ArrayList<Banner>()
         var index = 0
-        var previous: Maneuver? = null
         for (leg in route.legs) {
+            // audit F90: a leg starts at its stop, so its first maneuver has no stretch before it (as the route's
+            // first), not the previous leg's last one
+            var previous: Maneuver? = null
             leg.maneuvers.forEachIndexed { i, m ->
                 val next = leg.maneuvers.getOrNull(i + 1)
                 val following = followingTurn(m, next, rules)

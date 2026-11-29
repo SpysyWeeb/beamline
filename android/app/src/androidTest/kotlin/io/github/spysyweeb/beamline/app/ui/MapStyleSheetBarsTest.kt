@@ -1,6 +1,5 @@
 package io.github.spysyweeb.beamline.app.ui
 
-import android.graphics.Color
 import android.os.Build
 import android.os.SystemClock
 import android.view.WindowInsetsController
@@ -21,7 +20,6 @@ import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import kotlin.math.abs
 
 /**
  * P41 (0.1.40, map-look.md): the map style sheet (a Material modal sheet in its own dialog window) shows itself
@@ -31,6 +29,11 @@ import kotlin.math.abs
  */
 @RunWith(AndroidJUnit4::class)
 class MapStyleSheetBarsTest {
+    private companion object {
+        /** S9: how long the pixels may take to settle (a long-running emulator draws the scrim's fade slowly). */
+        const val POLL_MS = 8_000L
+    }
+
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
 
@@ -48,13 +51,16 @@ class MapStyleSheetBarsTest {
         compose.onNodeWithTag("map-style-sheet").assertExists()
     }
 
-    private fun near(a: Int, b: Int, tol: Int = 4) =
-        abs(Color.red(a) - Color.red(b)) <= tol && abs(Color.green(a) - Color.green(b)) <= tol && abs(Color.blue(a) - Color.blue(b)) <= tol
-
     private fun hex(c: Int) = String.format("#%06X", c and 0xFFFFFF)
 
-    /** The navigation bar's pixel beside the Back button and the sheet's empty bottom padding just above the bar. */
-    private fun barAndSheet(): Pair<Int, Int> {
+    /**
+     * S9 (0.1.43): polls until the navigation bar's pixels beside the Back button show the sheet's empty bottom padding
+     * just above the bar AND that sheet is [surface] (SheetBarCheck.settled, the same tolerance as before), each sample the
+     * median of 3 pixels across the bar, for at most [POLL_MS]. A frame in the middle of a change (the scrim fading, the
+     * sheet sliding in, the theme switching) where bar and sheet agree but are not yet the surface no longer ends the poll.
+     * Returns the last sample and whether it settled.
+     */
+    private fun barAndSheet(surface: Int): Triple<Int, Int, Boolean> {
         assumeTrue("the navigation bar's insets type", Build.VERSION.SDK_INT >= 30)
         val density = compose.activity.resources.displayMetrics.density
         var bottom = 0
@@ -64,25 +70,27 @@ class MapStyleSheetBarsTest {
         assumeTrue("3-button navigation", bottom >= 40 * density)
         compose.waitForIdle()
         val ua = InstrumentationRegistry.getInstrumentation().uiAutomation
-        val until = SystemClock.uptimeMillis() + 3_000
+        val until = SystemClock.uptimeMillis() + POLL_MS
         var bar: Int
         var sheet: Int
         while (true) {
             val shot = ua.takeScreenshot()
-            val x = shot.width / 20
-            bar = shot.getPixel(x, shot.height - bottom / 2)
-            sheet = shot.getPixel(x, shot.height - bottom - (8 * density).toInt())
+            val xs = listOf(shot.width / 20, shot.width / 10, shot.width * 3 / 20)
+            bar = SheetBarCheck.median(xs.map { shot.getPixel(it, shot.height - bottom / 2) and 0xFFFFFF })
+            sheet = SheetBarCheck.median(xs.map { shot.getPixel(it, shot.height - bottom - (8 * density).toInt()) and 0xFFFFFF })
             shot.recycle()
-            if (near(bar, sheet) || SystemClock.uptimeMillis() > until) break
+            if (SheetBarCheck.settled(bar, sheet, surface)) return Triple(bar, sheet, true)
+            if (SystemClock.uptimeMillis() > until) return Triple(bar, sheet, false)
             Thread.sleep(100)
         }
-        return bar to sheet
     }
 
     private fun assertBarShowsSheet(surface: Int) {
-        val (bar, sheet) = barAndSheet()
-        assertTrue("the bar ${hex(bar)} shows the sheet ${hex(sheet)}", near(bar, sheet))
-        assertTrue("the sheet ${hex(sheet)} is the app's surface ${hex(surface)}", near(sheet, surface))
+        val (bar, sheet, settled) = barAndSheet(surface)
+        if (settled) return
+        // the asserted colours are as before: the bar shows the sheet, and the sheet is the app's surface
+        assertTrue("after ${POLL_MS / 1000} s the bar ${hex(bar)} shows the sheet ${hex(sheet)}", SheetBarCheck.near(bar, sheet))
+        assertTrue("after ${POLL_MS / 1000} s the sheet ${hex(sheet)} is the app's surface ${hex(surface)} (bar ${hex(bar)})", SheetBarCheck.near(sheet, surface))
     }
 
     @Test

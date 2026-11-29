@@ -5,8 +5,10 @@
   "source 'beamline': assets/shields/beamline/<name>.svg, drawn by packbuilder/map/style/draw_shields.py (MIT).",
   "source 'upstream': assets/shields/upstream/<name>.svg, extracted from Protomaps' refill.svg (tangrams/icons derivative, MIT).",
   "Colours: the SVGs use template colours (#000 outline, #fff fill; the upstream ones greys). build_sprites.py maps them with the flavor pair named in 'color' (see assets/icons/icons.json for the rule).",
-  "networks: the first rule whose 'networks' list contains the road's network wins; roads with any other network get 'fallback'. Network values as written by the Protomaps profile from OSM route relations (measured in the PA pack, see docs/experiments/06-map-art.md)."
+  "network_prefix: only roads whose network starts with it (the US route numbering) get a shield. Others get none: the Lake Erie Circle Tour (network GLCT, ref LECT) once showed 'LECT' on the generic shield. Every 'networks' entry must start with it (generate_style.mjs checks).",
+  "networks: the first rule whose 'networks' list contains the road's network wins; other networks of the US numbering (other states, the PA Turnpike, county routes) get 'fallback'. Network values as written by the Protomaps profile from OSM route relations (measured in the PA pack, see docs/experiments/06-map-art.md)."
  ],
+ "network_prefix": "US:",
  "flavors": {
   "light": {"shield_white": ["#1a1a1a", "#ffffff"]},
   "dark": {"shield_white": ["#0d0d0d", "#d2d2d2"]}

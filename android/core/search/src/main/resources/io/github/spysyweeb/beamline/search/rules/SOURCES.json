@@ -8,7 +8,7 @@
     },
     "ranking.json": {
       "source": "packbuilder/search/ranking.json",
-      "sha256_lf": "162b3725cf2410f22ce186919ddb19519fe1b36f605aa95109e1763186c82b5d",
+      "sha256_lf": "93a102aab15bd6926b653839f0ab985961f9741b0c67c2d822e709e81d7f6c28",
       "used_by": "search engine: every ranking weight and search limit, the house-number join config"
     },
     "us_street_norm.json": {

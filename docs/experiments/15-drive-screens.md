@@ -80,6 +80,13 @@ notification before the first maneuver and while re-routing), "Stop reached", "F
 sketch's labels: "Then left, In 0.3 mi" and "Lanes, left to right: left (allowed), left or straight on
 (best), right".
 
+Since 0.1.43: "Skipped: Library, Post Office" (the arrival card, the stops not reached, in trip order;
+a stop with no name is "Stop 2"; rule A4); "Waiting for GPS…" and "Planning the route…" (the resume card
+while Continue works) and "No GPS position yet. Tap Continue to try again." (rule R3, audit F12); "Steps
+ahead" (the trip bar's handle), "Show the steps ahead" and "Hide the steps" (its screen-reader actions;
+the list closes by itself after 15 s; rule D3, audit F35). The notification's action reads "Tap again to
+end" for 5 s after a first tap on "End trip" (rule R4, audit F84).
+
 Notification (D6): GUIDING → title "Exit 24 · 0.5 mi" (primary and the banner's distance), text the
 roads as the banner writes them ("US 19 / Peach St", "onto Downs Dr"), or the status text when the
 status is not on route ("GPS signal lost", "Weak GPS signal", "Waiting for GPS", a failed change's

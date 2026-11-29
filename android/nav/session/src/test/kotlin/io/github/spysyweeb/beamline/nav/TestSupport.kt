@@ -210,6 +210,8 @@ class Harness(
     tripFile: File = File(dir, "trip.json"),
     /** Item 28: the front door of a place, as the app reads it from the search packs (none by default). */
     doorOf: (Place, InstalledSet) -> GeoPoint? = { _, _ -> null },
+    /** Audit F37: the banner rules the session builds its cards and banners with (RobustnessTest breaks them). */
+    bannerRules: BannerRules = BannerRules.bundled(),
 ) {
     val scheduler = test.testScheduler
     val clock = Clock { scheduler.currentTime }
@@ -218,6 +220,8 @@ class Harness(
     val positions = SharedPositionSource(pushed, test.backgroundScope)
     val installed = MutableStateFlow(InstalledSet(generation = 1, scanned = true, routing = paOh()))
     var holdBusy = false
+    /** Audit F37: the pack-change hold fails with an exception (a stand-in for any unexpected failure in a job's own step). */
+    var holdThrows = false
     var holds = 0
     var released = 0
     val settings = SettingsStore(File(dir, "settings.json"))
@@ -228,14 +232,17 @@ class Harness(
         clock = clock,
         wallClockMs = { wallStartMs + scheduler.currentTime + wallOffsetMs },
         installed = installed,
-        holdPackChanges = { if (holdBusy) null else { holds++; AutoCloseable { released++ } } },
+        holdPackChanges = {
+            if (holdThrows) throw IllegalStateException("hold failed")
+            if (holdBusy) null else { holds++; AutoCloseable { released++ } }
+        },
         engines = EngineOpener { opens++; engine },
         followers = followers,
         settings = settings,
         store = store,
         rules = rules,
         presets = PresetSet.bundled(),
-        bannerRules = BannerRules.bundled(),
+        bannerRules = bannerRules,
         navDispatcher = StandardTestDispatcher(scheduler, "nav"),
         routingDispatcher = routingGate,
         doorOf = doorOf,

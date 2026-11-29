@@ -118,7 +118,38 @@ class HoursDraftTest {
         assertTrue(g.nameChanged && g.anyChanged)
         g.undoName()
         assertFalse(g.anyChanged)
-        assertEquals("https://example.org", g.websiteText())
+        // 0.1.43 (audit F73): an untouched website is sent as it was (the scheme is added only to one typed)
+        assertEquals("example.org", g.websiteText())
+        g.website = "example.net"
+        assertEquals("https://example.net", g.websiteText())
+    }
+
+    /** 0.1.43 (audit F81): a day chip's tap says what it did when that is not plain; a closing before the opening is questioned. */
+    @Test
+    fun aDayTapSaysWhatHappened() {
+        val d = HoursDraft(listOf(DayGroup(listOf(0, 1, 2, 3, 4), listOf(r("09:00", "17:00"))), DayGroup(listOf(5), listOf(r("10:00", "14:00")))))
+        // the only day of a set: kept, and said
+        val only = d.tapDay(1, 5)
+        assertEquals(d, only.draft)
+        assertEquals("Each set of hours needs at least one day.", only.notice)
+        // a day taken from the other set: said
+        val moved = d.tapDay(1, 0)
+        assertEquals(listOf(listOf(1, 2, 3, 4), listOf(0, 5)), moved.draft.groups.map { it.days })
+        assertEquals("Monday moved here from other hours.", moved.notice)
+        // the other set's last day taken: that set is removed, and said
+        val removed = d.tapDay(0, 5)
+        assertEquals(listOf(listOf(0, 1, 2, 3, 4, 5)), removed.draft.groups.map { it.days })
+        assertEquals("Saturday moved here from other hours. The other hours had no day left and were removed.", removed.notice)
+        // a closed day added, or one day of several taken out: nothing to say
+        val plain = d.tapDay(0, 6)
+        assertEquals(listOf(0, 1, 2, 3, 4, 6), plain.draft.groups[0].days)
+        assertNull(plain.notice)
+        assertEquals(listOf(0, 1, 2, 3), d.tapDay(0, 4).draft.groups[0].days)
+        assertNull(d.tapDay(0, 4).notice)
+        // a closing before the opening is the next day: said under it, no dialog
+        assertEquals("Closes the next day. Check this is right.", OnlineTexts.rangeNote(r("22:00", "02:00")))
+        assertNull(OnlineTexts.rangeNote(r("09:00", "17:00")))
+        assertNull(OnlineTexts.rangeNote(r("18:00", "24:00")), "closing at midnight is the same day")
     }
 
     @Test

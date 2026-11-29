@@ -138,9 +138,16 @@ object ValhallaResponses {
         return RouteResponse(main, alts)
     }
 
+    /**
+     * One trip of a route answer. Audit F90: a trip without legs, or with a leg without maneuvers (a cut-off
+     * answer), is not a route: IllegalArgumentException, which RoutePlanner turns into a failed plan
+     * (RoutingProblem.EngineFailure) like any answer it cannot read. The message names no place.
+     */
     fun parseTrip(trip: JsonObject): Route {
         val toM = unitsToMetres(trip.str("units"))
         val legs = trip.arr("legs").map { parseLeg(it.jsonObject, toM) }
+        require(legs.isNotEmpty()) { "the trip has no legs" }
+        legs.forEachIndexed { i, leg -> require(leg.maneuvers.isNotEmpty()) { "leg ${i + 1} of the trip has no maneuvers" } }
         val summary = trip.obj("summary")!!
         val requested = trip.arr("locations").map { it.jsonObject.let { l -> LatLon(l.dbl("lat")!!, l.dbl("lon")!!) } }
         return Route(

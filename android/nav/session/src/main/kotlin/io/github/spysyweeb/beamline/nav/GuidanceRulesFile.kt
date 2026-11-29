@@ -31,7 +31,8 @@ internal object GuidanceRulesFile {
             "wrong_way_min_speed_mps"),
         "reroute" to setOf("min_interval_s", "retry_s", "max_attempts", "heading_min_speed_mps", "origin_radius_m",
             "start_far_from_route_m"),
-        "arrival" to setOf("within_m", "passed_m", "reach_m", "reach_route_m", "reach_off_route_max_mps", "leave_m", "stop_card_s"),
+        "arrival" to setOf("within_m", "passed_m", "reach_m", "reach_route_m", "reach_off_route_max_mps", "leave_m", "stop_card_s",
+            "auto_end_s"),
         "banner" to setOf("distance_hold_m", "lanes_within_m"),
         "motion" to setOf("stopped_below_mps", "stopped_after_s", "moving_above_mps"),
         "planning" to setOf("origin_max_age_s", "origin_max_accuracy_m", "wait_for_fix_s", "coalesce_ms", "max_stops",
@@ -189,6 +190,8 @@ internal object GuidanceRulesFile {
                 maxM = num("lead", "max_m"),
                 stopAt = maneuverTypes("lead", "stop_at"),
             ),
+            // audit F83 (rule A3): 0 turns the timer off
+            arriveAutoEndS = num("arrival", "auto_end_s"),
         )
         val problems = consistency(r)
         require(problems.isEmpty()) { "guidance.json: " + problems.joinToString("; ") }

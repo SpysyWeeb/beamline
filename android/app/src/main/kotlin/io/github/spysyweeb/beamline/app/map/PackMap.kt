@@ -120,7 +120,12 @@ private class MapHost(context: Context, private val g: AppGraph, private val flo
     private var map: MapLibreMap? = null
     private var controller: MapLibreController? = null
     private var pendingStyle: MapStyleState.Ready? = null
+    /** The composed map whose style loaded (audit F61: only after its load ended well). */
     private var composed: ComposedMap? = null
+    /** Audit F61 (0.1.43): which style loads, and what a failed load does. */
+    private val loads = StyleLoads()
+    /** The style being loaded (for a second try without the own-changes layer). */
+    private var loadingStyle: MapStyleState.Ready? = null
     private var styleLoaded = false
     private var cameraPlaced = false
     private var lastScene: MapScene? = null
@@ -218,7 +223,21 @@ private class MapHost(context: Context, private val g: AppGraph, private val flo
             }
             frames.add((encodingSeconds + renderingSeconds) * 1000.0)
         }
-        view.addOnDidFailLoadingMapListener { Log.e(TAG, "map failed to load") }
+        view.addOnDidFailLoadingMapListener {
+            Log.e(TAG, "map failed to load") // plain literal (MapLibre's message is not logged: it can name a file)
+            // audit F61 (0.1.43): the style once more without the own-changes layer, then the failed-map card
+            val s = loadingStyle ?: return@addOnDidFailLoadingMapListener
+            when (loads.failed()) {
+                StyleLoads.Step.PLAIN -> load(s, withOwn = false)
+                StyleLoads.Step.FAILED -> {
+                    loadingStyle = null
+                    composed = null
+                    flows.mapLoadFailed = true
+                    Log.w(TAG, "style not shown, also without the own-changes layer") // plain literal
+                }
+                else -> Unit
+            }
+        }
     }
 
     /** The map's size and the drive overlay's insets for the camera director. */
@@ -228,13 +247,19 @@ private class MapHost(context: Context, private val g: AppGraph, private val flo
     }
 
     fun setStyle(s: MapStyleState.Ready) {
-        val m = map ?: run {
+        if (map == null) {
             pendingStyle = s
             return
         }
+        if (loads.next(s.map.styleJson) == StyleLoads.Step.SKIP) return
+        load(s, withOwn = true)
+    }
+
+    /** Loads [s]'s style, with the own-changes layer injected or (F61's second try) as composed. */
+    private fun load(s: MapStyleState.Ready, withOwn: Boolean) {
+        val m = map ?: return
         val old = composed
-        if (old != null && old.styleJson == s.map.styleJson) return
-        composed = s.map
+        loadingStyle = s
         // First the zoom limit: with only the overview the map is blank above its last zoom (K1).
         m.setMaxZoomPreference(s.map.maxZoom ?: MapLibreConstants.MAXIMUM_ZOOM.toDouble())
         // MapLibre keeps a camera that is already closer than a new limit: the last state removed
@@ -245,12 +270,17 @@ private class MapHost(context: Context, private val g: AppGraph, private val flo
         val firstState = old != null && old.packIds.isEmpty() && s.map.packIds.isNotEmpty()
         val lastStateGone = old != null && old.packIds.isNotEmpty() && s.map.packIds.isEmpty()
         styleLoaded = false
-        val injected = OwnLayer.inject(s.map.styleJson)
-        m.setStyle(Style.Builder().fromJson(injected.json)) { style ->
+        val injected = if (withOwn) OwnLayer.inject(s.map.styleJson) else null
+        m.setStyle(Style.Builder().fromJson(injected?.json ?: s.map.styleJson)) { style ->
             val c = controller ?: return@setStyle
+            // F61: the map counts as showing this style only now
+            loads.loaded(s.map.styleJson)
+            if (loadingStyle === s) loadingStyle = null
+            composed = s.map
+            flows.mapLoadFailed = false
             c.onStyleLoaded(style, s.theme)
             styleLoaded = true
-            own = OwnLayerHost(injected).also { it.apply(style, g.ownChanges.value) }
+            own = injected?.let { OwnLayerHost(it).also { o -> o.apply(style, g.ownChanges.value) } }
             Log.i(TAG, "style loaded (${s.theme}, generation ${s.generation}): ${style.layers.size} layers") // log-ok: an enum name and counts
             lastScene?.let(c::show)
             // setStyle cancels a camera ease that was running: apply the director's move again.

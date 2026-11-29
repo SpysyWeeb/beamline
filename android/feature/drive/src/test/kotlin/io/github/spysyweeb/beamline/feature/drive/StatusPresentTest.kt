@@ -44,6 +44,37 @@ class StatusPresentTest {
         assertNull((status(guiding(banner = arrived, phase = Phase.ARRIVED, stops = listOf(TripStop(near)))) as GuidanceStatusUi.Arrived).awayText)
     }
 
+    /**
+     * S1 (0.1.43, rule A4 review 7): a trip that ended at the destination with stops not reached says so on the
+     * arrival card ("Skipped: <names>", in trip order), never in a dialog; nothing when every stop was reached.
+     */
+    @Test
+    fun `S1 the arrival card names the stops the trip ended without`() {
+        val arrived = LiveBanner(Exit24.arriveView, 10.0, false)
+        val library = io.github.spysyweeb.beamline.api.model.Place("Library", io.github.spysyweeb.beamline.api.model.GeoPoint(42.11, -80.09),
+            io.github.spysyweeb.beamline.api.model.PlaceSource.SEARCH)
+        fun card(stops: List<TripStop>) = status(guiding(banner = arrived, phase = Phase.ARRIVED, stops = stops)) as GuidanceStatusUi.Arrived
+        // the plan's case: A not reached, B the destination (reached)
+        assertEquals("Skipped: Library", card(listOf(TripStop(library), TripStop(downsDrive, reached = true))).skipped)
+        // the destination's own flag does not count: it is never "skipped"
+        assertEquals("Skipped: Library", card(listOf(TripStop(library), TripStop(downsDrive))).skipped)
+        // two skipped, a reached one between them: the skipped ones in trip order
+        assertEquals(
+            "Skipped: Library, Sheetz",
+            card(listOf(TripStop(library), TripStop(sheetz.copy(name = "Erie Zoo"), reached = true), TripStop(sheetz), TripStop(downsDrive, reached = true))).skipped,
+        )
+        // every stop reached, or no stop before the destination: no line
+        assertNull(card(listOf(TripStop(library, reached = true), TripStop(downsDrive, reached = true))).skipped)
+        assertNull(card(listOf(TripStop(downsDrive))).skipped)
+        // a stop with no name of its own is named by its number, as the stops editor counts them
+        assertEquals("Skipped: Stop 2", card(listOf(TripStop(sheetz, reached = true), TripStop(library.copy(name = " ")), TripStop(downsDrive))).skipped)
+        // the words
+        assertEquals("Skipped: Library, Sheetz", DriveTexts.skipped(listOf("Library", "Sheetz")))
+        assertNull(DriveTexts.skipped(emptyList()))
+        // only in ARRIVED: while guided the trip goes on to them
+        assertFalse(status(guiding(stops = listOf(TripStop(library), TripStop(downsDrive)))) is GuidanceStatusUi.Arrived)
+    }
+
     @Test
     fun `D2 - each status wins over every one after it`() {
         // Arrived > StopReached (card time) > RerouteFailed > Rerouting > GpsLost > WaitingForGps > GpsWeak > OnRoute.

@@ -176,6 +176,29 @@ class BannerPresentTest {
         assertNull(b.lanes)
     }
 
+    /**
+     * Audit F35 (0.1.43): the banner carries its maneuver's index (BannerView.maneuverIndex), so two maneuvers in a row
+     * with the same words are two banners to the lane strip; a lane warning over the lane row keeps it.
+     */
+    @Test
+    fun `F35 the banner carries the maneuver's index`() {
+        assertEquals(1, bannerOf(frame1).maneuverIndex)
+        assertEquals(2, bannerOf(frame2).maneuverIndex)
+        assertEquals(3, bannerOf(frame3).maneuverIndex)
+        // the same words at the next maneuver: told apart by the index alone
+        val again = bannerOf(frame3.copy(view = Exit24.rightView.copy(maneuverIndex = 4)))
+        assertEquals(4, again.maneuverIndex)
+        assertEquals(bannerOf(frame3).copy(maneuverIndex = 4), again)
+        // rule B9: the lane warning's lanes in the lane row, the index kept
+        val warning = io.github.spysyweeb.beamline.api.nav.LaneWarningView(
+            listOf(io.github.spysyweeb.beamline.api.nav.LaneView(setOf(LaneArrow.THROUGH), LaneMark.BEST, LaneArrow.THROUGH)),
+            "Right lane turns right: keep left for Peach St",
+            150.0,
+        )
+        val warned = present(guiding(banner = frame3).let { t -> t.copy(guidance = t.guidance!!.copy(laneWarning = warning)) }).guidance!!.banner!!
+        assertEquals(3, warned.maneuverIndex)
+    }
+
     @Test
     fun `no banner before the first progress`() {
         val ui = present(guiding(banner = null))

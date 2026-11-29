@@ -87,6 +87,61 @@ class OsmAuthTest {
         assertTrue(dir.listFiles()!!.none { it.name.startsWith("osm-account") })
     }
 
+    /**
+     * 0.1.43, audit F78: a key the Keystore cannot give right now (KeyStoreException, a provider error) reads as signed
+     * out for now and keeps the file, so a later read finds the account; only a box that does not open (a bad tag: the key
+     * was lost, the file broken) or a text that is not the account deletes it.
+     */
+    @Test
+    fun aKeystoreErrorKeepsTheFileAndOnlyABrokenBoxDeletesIt(@TempDir dir: File) {
+        val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        val b = SecretBox { key }
+        OsmAccountStore(dir, b).save(OsmAccount("tok_" + "Z9y8".repeat(8), "Mapper Name"))
+        val f = File(dir, OsmAccountStore.ACCOUNT_FILE)
+        var keyFails = true
+        val flaky = SecretBox { if (keyFails) throw java.security.KeyStoreException("not ready") else key }
+        val store = OsmAccountStore(dir, flaky)
+        assertNull(store.account.value, "signed out for now")
+        assertTrue(f.isFile, "the file is kept")
+        assertNull(OsmAccountStore(dir, SecretBox { throw java.security.ProviderException("busy") }).account.value)
+        assertTrue(f.isFile, "a provider error keeps it too")
+        keyFails = false
+        store.load()
+        assertEquals("Mapper Name", store.account.value?.name, "read again later")
+        // built without reading (the app reads it off the main thread): nothing until load()
+        val later = OsmAccountStore(dir, b, readNow = false)
+        assertNull(later.account.value)
+        later.load()
+        assertEquals("Mapper Name", later.account.value?.name)
+        // a bad tag (another key): deleted
+        assertNull(OsmAccountStore(dir, box()).account.value)
+        assertFalse(f.exists())
+        // a box that opens to something that is not the account: deleted
+        f.writeBytes(b.seal("not json".toByteArray()))
+        assertNull(OsmAccountStore(dir, b).account.value)
+        assertFalse(f.exists())
+        // too short to be a box: deleted
+        f.writeBytes(ByteArray(5))
+        assertNull(OsmAccountStore(dir, b).account.value)
+        assertFalse(f.exists())
+    }
+
+    /** 0.1.43, audit F5: OSM refused the token (401): the account is dropped, but only the one that was refused. */
+    @Test
+    fun aRejectedTokenDropsTheAccount(@TempDir dir: File) {
+        val b = box()
+        val store = OsmAccountStore(dir, b)
+        store.save(OsmAccount("old-token", "Mapper Name"))
+        store.dropRejected("another-token")
+        assertEquals("Mapper Name", store.account.value?.name, "a sign-in made since keeps its account")
+        store.dropRejected("old-token")
+        assertNull(store.account.value)
+        assertFalse(File(dir, OsmAccountStore.ACCOUNT_FILE).exists())
+        store.save(OsmAccount("t2", "Mapper Name"))
+        store.dropRejected()
+        assertNull(store.account.value)
+    }
+
     @Test
     fun theOpenSignInIsSealedToo(@TempDir dir: File) {
         val b = box()

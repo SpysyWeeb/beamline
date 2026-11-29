@@ -114,6 +114,11 @@ data class BannerUi(
      * maneuver. Null: no bar.
      */
     val laneDistanceM: Double? = null,
+    /**
+     * Audit F35 (0.1.43): the maneuver's index in the route (all legs flattened, BannerView.maneuverIndex), so two
+     * maneuvers in a row with the same words are told apart (the lane strip starts again at each). Null: not known.
+     */
+    val maneuverIndex: Int? = null,
 )
 
 sealed interface GuidanceStatusUi {
@@ -131,8 +136,10 @@ sealed interface GuidanceStatusUi {
      * [saved] (play test P31, audit F34): the destination is one of the saved places (the app sets it): Save reads "Saved" with a check.
      * [question] (0.1.41, docs/online-design.md 4.8): the one question about the place once the car is parked there; the app
      * sets it (the presenter never does) and the card shows it above Done, which stays in view.
+     * [skipped] (0.1.43, rule A4 review 7): the trip ended at the destination with stops not reached: "Skipped: Library"
+     * (their names in trip order); null when every stop was reached.
      */
-    data class Arrived(val name: String, val sideText: String?, val awayText: String? = null, val saved: Boolean = false, val question: ArrivalQuestionUi? = null) : GuidanceStatusUi
+    data class Arrived(val name: String, val sideText: String?, val awayText: String? = null, val saved: Boolean = false, val question: ArrivalQuestionUi? = null, val skipped: String? = null) : GuidanceStatusUi
 }
 
 /**
@@ -159,6 +166,11 @@ data class TripBarUi(
      * belong to the old route.
      */
     val noRouteText: String? = null,
+    /**
+     * Audit F35 (0.1.43): the steps still ahead, from the banner's maneuver to the arrival, in the preview's words
+     * (as RouteSheetUi.steps); a tap on the bar shows them above it. Empty: none known (no banner yet, REROUTING).
+     */
+    val steps: List<StepUi> = emptyList(),
 )
 
 /** [banner] is null in REROUTING: the status card takes its place (rule D7). */
@@ -197,8 +209,12 @@ data class GuidanceUi(
     val currentRoad: String? = null,
 )
 
-/** [simulated] (play test P27): the trip offered was a simulated drive ("Continue the simulated drive to …?"). */
-data class ResumeUi(val destinationName: String, val stopsLeft: Int, val simulated: Boolean = false)
+/**
+ * [simulated] (play test P27): the trip offered was a simulated drive ("Continue the simulated drive to …?").
+ * Audit F12 (0.1.43): [busyText] while Continue works ("Waiting for GPS…", "Planning the route…"; Continue is off
+ * meanwhile), null otherwise; [problem] why the last Continue did not start guidance, null when none.
+ */
+data class ResumeUi(val destinationName: String, val stopsLeft: Int, val simulated: Boolean = false, val busyText: String? = null, val problem: String? = null)
 
 /** Everything the drive feature draws. */
 data class DriveUi(

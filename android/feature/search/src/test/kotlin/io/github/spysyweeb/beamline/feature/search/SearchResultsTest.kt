@@ -289,6 +289,63 @@ class SearchResultsTest {
         assertEquals("Near your position", f.ui.value.nearText)
     }
 
+    /** S4 (item 29): words that name a town where no row is: the line says so above the nearest; a row in it keeps "Near Corry". */
+    @Test
+    fun aTownWithNoneOfThemSaysSo() {
+        fake.namedPlace = io.github.spysyweeb.beamline.search.NamedPlace("Corry", 41.9203, -79.6403)
+        var inCorry = false
+        fake.answers = {
+            listOf(hit(1, "Union City Coffee", 15.0, "category", at = GeoPoint(41.8995, -79.8453)), hit(2, "Spartansburg Cafe", 18.0, "category", at = GeoPoint(41.8237, -79.6831)))
+                .map { it.copy(result = it.result.copy(inPlace = inCorry && it.result.id == 2L)) }
+        }
+        f.open(SearchMode.GO_TO, SearchFeatureTest.gps)
+        f.onEvent(SearchEvent.QueryChanged("coffee in corry"))
+        settle()
+        assertEquals(2, f.ui.value.results.size)
+        assertEquals("None in Corry. Nearest shown.", f.ui.value.nearText)   // today "Near Corry"
+        f.onEvent(SearchEvent.Submit)
+        settle()
+        assertEquals("None in Corry. Nearest shown.", f.results.value!!.nearText)
+        // one row in Corry: as before
+        inCorry = true
+        f.open(SearchMode.GO_TO, SearchFeatureTest.gps)
+        f.onEvent(SearchEvent.QueryChanged("coffee in corry "))
+        settle()
+        assertEquals("Near Corry", f.ui.value.nearText)
+        // rows without the flag (no entry's: an address answer) never say "None in"
+        fake.answers = { listOf(hit(3, "12 Example Street", 1.0, "address")) }
+        f.onEvent(SearchEvent.QueryChanged("12 example street corry"))
+        settle()
+        assertEquals("Near Corry", f.ui.value.nearText)
+    }
+
+    /**
+     * The review of 0.1.43 (S4): a row the engine cannot place (inPlace null: near a village that has no boundary of its
+     * own, not linked to it) may be in it, so the line keeps "Near <village>"; only rows all known to be outside say none.
+     */
+    @Test
+    fun aRowThatMayBeInTheVillageKeepsNear() {
+        fake.namedPlace = io.github.spysyweeb.beamline.search.NamedPlace("Smallville", 42.0, -80.0)
+        var maybe = true
+        fake.answers = {
+            listOf(hit(1, "Edge Diner", 3.0, "category"), hit(2, "Far Diner", 20.0, "category"))
+                .map { it.copy(result = it.result.copy(inPlace = if (maybe && it.result.id == 1L) null else false)) }
+        }
+        f.open(SearchMode.GO_TO, SearchFeatureTest.gps)
+        f.onEvent(SearchEvent.QueryChanged("diner in smallville"))
+        settle()
+        assertEquals("Near Smallville", f.ui.value.nearText)   // before the fix: "None in Smallville. Nearest shown."
+        f.onEvent(SearchEvent.Submit)
+        settle()
+        assertEquals("Near Smallville", f.results.value!!.nearText)
+        // every row known to be outside: says so
+        maybe = false
+        f.open(SearchMode.GO_TO, SearchFeatureTest.gps)
+        f.onEvent(SearchEvent.QueryChanged("diner in smallville "))
+        settle()
+        assertEquals("None in Smallville. Nearest shown.", f.ui.value.nearText)
+    }
+
     /** P6 (a) and P2: the order helpers. */
     @Test
     fun orderHelpers() {

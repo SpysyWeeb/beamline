@@ -91,11 +91,20 @@ object DriveTags {
     const val SAVE_DESTINATION = "save-destination"
     const val SWAP = "swap-ends"
     const val DESTINATION_AWAY = "destination-away"
+    /** S1 (0.1.43): the arrival card's "Skipped: <names>". */
+    const val SKIPPED = "arrived-skipped"
     const val TRIP_BAR = "trip-bar"
+    /** Audit F35 (0.1.43): the trip bar's texts (a tap opens or closes the steps ahead), the steps' list and one step of it. */
+    const val TRIP_BAR_TEXTS = "trip-bar-texts"
+    const val TRIP_STEPS = "trip-steps"
+    fun tripStep(index: Int) = "trip-step-$index"
     const val SIMULATED = "simulated"
     const val RECENTER = "recenter"
     const val OVERVIEW = "overview"
     const val RESUME_CARD = "resume-card"
+    /** Audit F12 (0.1.43): the resume card's busy line ("Waiting for GPS…") and its problem line. */
+    const val RESUME_BUSY = "resume-busy"
+    const val RESUME_PROBLEM = "resume-problem"
     const val ROUTE_SHEET = "route-sheet"
     const val START_ROW = "start-row"
     const val MORE = "more"
@@ -233,7 +242,8 @@ internal fun DriveOverlayContent(
             shownStops[0] = stops
         }
         // P49: what the bottom block holds; when that changes, the slide left over from the sheet that went is dropped
-        // (TripBar and ResumeCard have no SheetFrame to write it again), so the camera's inset is the new content's height.
+        // (ResumeCard, and the trip bar with no steps ahead, have no SheetFrame to write it again), so the camera's inset is
+        // the new content's height.
         // Reset here, before the insets are read and before the new content's first layout writes its own slide.
         val bottomKind = when {
             stopWindowDp != null -> 6 // item 51: nothing at the bottom

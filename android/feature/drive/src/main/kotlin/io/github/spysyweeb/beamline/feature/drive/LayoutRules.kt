@@ -98,3 +98,46 @@ internal fun laneChoice(lanes: List<LaneUi>): Boolean =
  */
 internal fun bannerShown(banner: BannerUi, side: Boolean, stopWindow: Boolean): BannerUi =
     if (side && stopWindow) banner.copy(lanes = null, laneNote = null, laneDistanceM = null) else banner
+
+/**
+ * The lane strip's key (audit F35, 0.1.43): the maneuver's index with its words, so two maneuvers in a row with the
+ * same words ("Turn left onto Peach St" twice) are two strips; a new key starts the bar and the glow again.
+ */
+internal fun laneStripKey(banner: BannerUi): Any = listOf(banner.maneuverIndex, banner.kind, banner.primary, banner.roadsText)
+
+/** Audit F35: a live distance that grows by more than this over the last one starts the lane strip's bar again. */
+internal const val LANE_RESTART_GROWTH_M = 1.0
+
+/**
+ * The lane strip's bar (pure, no Compose): its fill, 0 where the lanes appeared to 1 at the maneuver, from the live
+ * distance; the largest distance seen since the bar started is its start. A new key starts it again, and so does
+ * (audit F35) a distance that grows by more than [LANE_RESTART_GROWTH_M] over the last one (a U-turn, or a maneuver
+ * whose index is not known): the session holds the live distance against jitter (B3), so it does not grow while the
+ * car drives on. [starts] counts the bar's starts (the glow replays at each).
+ */
+internal class LaneProgress {
+    private var key: Any? = NO_KEY
+    private var start = 0.0
+    private var last = Double.NaN
+
+    var starts = 0
+        private set
+
+    fun update(key: Any, distanceM: Double?): Float? {
+        val grew = distanceM != null && !last.isNaN() && distanceM > last + LANE_RESTART_GROWTH_M
+        if (key != this.key || grew) {
+            this.key = key
+            start = 0.0
+            last = Double.NaN
+            starts++
+        }
+        val d = distanceM ?: return null
+        last = d
+        if (d > start) start = d
+        return if (start <= 0.0) 1f else (1.0 - d / start).toFloat().coerceIn(0f, 1f)
+    }
+
+    private companion object {
+        val NO_KEY = Any()
+    }
+}

@@ -27,6 +27,11 @@ class NamedPlaceTest {
             assertTrue(Geo.haversineKm(named.lat, named.lon, corry.lat, corry.lon) < 1.0, "$named")
             assertEquals("NamedPlace", named.toString())                        // PV2: the place is never printed
             assertNull(e.search("coffee", erie.lat, erie.lon).namedPlace)
+            // S4: the rows say whether they are in the place the words name (null when none is named)
+            val inCorry = e.search("coffee in corry", erie.lat, erie.lon).results
+            assertTrue(inCorry.all { it.inPlace != null } && inCorry.any { it.inPlace == true })
+            assertTrue(inCorry.filter { it.inPlace == true }.all { Geo.haversineKm(corry.lat, corry.lon, it.lat, it.lon) < 15.0 })
+            assertTrue(e.search("coffee", erie.lat, erie.lon).results.all { it.inPlace == null })
             assertEquals("Corry", e.placeNear(corry.lat, corry.lon, 25.0))
             assertEquals("Erie", e.placeNear(42.129, -80.085, 25.0))
             assertNull(e.placeNear(42.45, -80.30, 25.0))                       // Lake Erie: no town within 25 km

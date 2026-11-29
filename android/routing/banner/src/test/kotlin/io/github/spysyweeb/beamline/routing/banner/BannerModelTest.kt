@@ -294,4 +294,23 @@ class BannerModelTest {
         assertEquals(emptyList<String>(), BannerModel.main(ramp, 0.0, null, rules).towards, "nothing after it: nothing to say")
         assertTrue(bare >= 0)
     }
+
+    /**
+     * Audit F90: the first maneuver of every leg starts where its stop was, as the route's first does (approach 0),
+     * not with the length of the stretch before the previous leg's arrival. A made-up two-leg answer whose first leg
+     * ends with a stretch of its own (an arrival Valhalla gives no length is 0 either way).
+     */
+    @Test
+    fun `the first banner of each leg has approach 0`() {
+        fun leg(vararg m: Pair<Int, Double>) = m.joinToString(",", "{\"maneuvers\":[", "],\"summary\":{\"length\":1.0,\"time\":60},\"shape\":\"\"}") { (t, km) ->
+            """{"type":$t,"instruction":"x","length":$km,"time":10,"begin_shape_index":0,"end_shape_index":0,"street_names":["Elm Street"]}"""
+        }
+        val body = """{"trip":{"units":"kilometers","locations":[{"lat":40.0,"lon":-77.0},{"lat":40.01,"lon":-77.0},{"lat":40.02,"lon":-77.0}],
+            "legs":[${leg(1 to 0.4, 10 to 0.3, 4 to 0.25)},${leg(1 to 0.2, 15 to 0.1, 4 to 0.0)}],"summary":{"length":2.0,"time":120}}}"""
+        val route = ValhallaResponses.parseRoute(body).main
+        val b = BannerModel.build(route, rules)
+        assertEquals(6, b.size)
+        assertEquals(listOf(0.0, 400.0, 300.0, 0.0, 200.0, 100.0), b.map { Math.round(it.main.approachM * 1000.0) / 1000.0 },
+            "leg 2's departure: 0, not leg 1's last stretch (250 m)")
+    }
 }

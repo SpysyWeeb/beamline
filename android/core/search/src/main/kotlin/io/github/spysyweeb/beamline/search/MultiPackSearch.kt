@@ -11,7 +11,7 @@ data class MultiSearchResponse(
     /** The text searched: the engine's cut (rule S5). */
     val query: String,
     val results: List<PackResult>,
-    /** The packs asked (rule S3), in merge order: the one containing the position first. */
+    /** The packs asked (rule S3) that answered, in merge order: the one containing the position first (audit F9: one whose search failed is left out). */
     val packsAsked: List<String>,
     /** True when every asked pack has the same ranking_sha256, so the rows are merged by score (S4). */
     val mergedByScore: Boolean,

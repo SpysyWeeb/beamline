@@ -31,8 +31,8 @@ import kotlin.math.hypot
  * Plain Kotlin; nothing here logs.
  */
 object SpeedLimits {
-    /** The limits the picker offers, in miles an hour (the posted limits of the United States). */
-    val CHOICES = listOf(15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70)
+    /** The limits the picker offers, in miles an hour (the posted limits of the United States; 0.1.43, F79: 5 to 85). */
+    val CHOICES = (5..85 step 5).toList()
 
     /** The roads a posted limit belongs to: not service roads, tracks, paths or roads being built. */
     val ROADS = setOf(
@@ -88,7 +88,40 @@ object SpeedLimits {
      * on) a way of that name comes before a nearer one of another name (a side street at a corner).
      * Null: no such road, or an answer that cannot be read.
      */
-    fun roadAt(json: String, lat: Double, lon: Double, name: String?): Road? = try {
+    /** 0.1.43 (S5): a way goes the driver's way when one of its directions of travel is within this of the heading. */
+    const val HEADING_FIT_DEG = 60
+
+    /**
+     * 0.1.43 (S5): the directions of travel (degrees from north) of a way whose segment is drawn at [bearing]: a one-way
+     * way (`oneway` yes/true/1, or a motorway or its link without `oneway=no`, or a roundabout) only along it, `oneway=-1`
+     * against it, any other way both.
+     */
+    fun directions(tags: Map<String, String>, bearing: Double): List<Double> {
+        val oneway = tags["oneway"]
+        val back = (bearing + 180.0) % 360.0
+        return when {
+            oneway == "-1" || oneway == "reverse" -> listOf(back)
+            oneway == "yes" || oneway == "true" || oneway == "1" -> listOf(bearing)
+            oneway == "no" || oneway == "false" || oneway == "0" -> listOf(bearing, back)
+            tags["highway"] == "motorway" || tags["highway"] == "motorway_link" -> listOf(bearing)
+            tags["junction"] == "roundabout" || tags["junction"] == "circular" -> listOf(bearing)
+            else -> listOf(bearing, back)
+        }
+    }
+
+    /** The angle between two directions, 0 to 180 degrees. */
+    fun angle(a: Double, b: Double): Double {
+        val d = Math.abs(a - b) % 360.0
+        return if (d > 180.0) 360.0 - d else d
+    }
+
+    /**
+     * 0.1.43 (S5): with [headingDeg] (the way the car was going), a way "fits" when a direction of travel of its segment
+     * nearest the point is within [HEADING_FIT_DEG] of it ([directions]); fitting ways come first, then the name
+     * preference, then the distance (a divided road's two carriageways are told apart). A way that does not fit is taken
+     * only when none does. Without a heading, as before.
+     */
+    fun roadAt(json: String, lat: Double, lon: Double, name: String?, headingDeg: Int? = null): Road? = try {
         val els = (Json.parseToJsonElement(json) as JsonObject)["elements"] as JsonArray
         val coords = HashMap<Long, DoubleArray>()
         val ways = ArrayList<JsonObject>()
@@ -108,6 +141,7 @@ object SpeedLimits {
         val kx = ky * cos(Math.toRadians(lat))
         var best: Road? = null
         var bestNamed = false
+        var bestFits = false
         val want = name?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
         for (w in ways) {
             val tags = (w["tags"] as JsonObject).mapValues { (it.value as JsonPrimitive).content }
@@ -119,6 +153,7 @@ object SpeedLimits {
             if (pts.size < 2 || pts.size != refs.size) continue   // a way whose points did not all come is not measured
             var nearest = Double.MAX_VALUE
             var length = 0.0
+            var bearing = 0.0
             for (i in 1 until pts.size) {
                 val ax = (pts[i - 1][1] - lon) * kx
                 val ay = (pts[i - 1][0] - lat) * ky
@@ -128,15 +163,27 @@ object SpeedLimits {
                 val dy = by - ay
                 val den = dx * dx + dy * dy
                 val t = if (den == 0.0) 0.0 else (-(ax * dx + ay * dy) / den).coerceIn(0.0, 1.0)
-                nearest = minOf(nearest, hypot(ax + t * dx, ay + t * dy))
+                val d = hypot(ax + t * dx, ay + t * dy)
+                if (d < nearest) {
+                    nearest = d
+                    bearing = (Math.toDegrees(kotlin.math.atan2(dx, dy)) + 360.0) % 360.0
+                }
                 length += hypot(dx, dy)
             }
             if (nearest > WITHIN_M) continue
             val named = want != null && (tags["name"]?.lowercase() == want || tags["ref"]?.lowercase() == want)
+            val fits = headingDeg == null || directions(tags, bearing).any { angle(it, headingDeg.toDouble()) <= HEADING_FIT_DEG }
             val b = best
-            if (b == null || (named && !bestNamed) || (named == bestNamed && nearest < b.distanceM)) {
+            val better = when {
+                b == null -> true
+                fits != bestFits -> fits
+                named != bestNamed -> named
+                else -> nearest < b.distanceM
+            }
+            if (better) {
                 best = Road(OsmRef(OsmType.WAY, id), version, tags, nearest, length)
                 bestNamed = named
+                bestFits = fits
             }
         }
         best
@@ -145,8 +192,11 @@ object SpeedLimits {
     }
 }
 
-/** Where the speed limit screen is. */
-enum class SpeedPhase { LOADING, NO_ROAD, OFFLINE, PICK, SUMMARY, UPLOADING, DONE, WAITING, REFUSED }
+/**
+ * Where the speed limit screen is. 0.1.43 (audit F74): BUSY, OSM answered the map request with an error (not "No connection").
+ * 0.1.43: the WAITING_* phases say why the upload waits, as [EditPhase]'s do.
+ */
+enum class SpeedPhase { LOADING, NO_ROAD, OFFLINE, PICK, SUMMARY, UPLOADING, DONE, WAITING, WAITING_SIGN_IN, WAITING_BUSY, WAITING_NOT_SAVED, REFUSED, BUSY }
 
 /**
  * One speed limit fix, from the point to the upload (docs/online-design.md 4.7); Compose state, read on
@@ -170,9 +220,22 @@ class SpeedSession(
     private val scope: CoroutineScope,
     private val io: CoroutineDispatcher,
     private val now: () -> Long = System::currentTimeMillis,
+    /**
+     * 0.1.43 (S5): the direction the car was going when the fix was started (degrees from north; the fix's bearing), or
+     * null: the road is the carriageway that goes that way ([SpeedLimits.roadAt]); kept with the item.
+     */
+    val headingDeg: Int? = null,
 ) {
     var phase by mutableStateOf(SpeedPhase.LOADING)
         private set
+
+    /** 0.1.43 (F74): the words of a screen with no road to fix: none there, no connection, or OSM busy; null otherwise. */
+    val noneText: String? get() = when (phase) {
+        SpeedPhase.NO_ROAD -> OnlineTexts.SPEED_NO_ROAD
+        SpeedPhase.OFFLINE -> OnlineTexts.SPEED_OFFLINE
+        SpeedPhase.BUSY -> OnlineTexts.SPEED_BUSY
+        else -> null
+    }
     var road by mutableStateOf<SpeedLimits.Road?>(null)
         private set
     var mph by mutableStateOf(picked)
@@ -189,6 +252,15 @@ class SpeedSession(
     /** 0.1.41 (OP-4): the fix went and OpenStreetMap already had the limit: nothing was uploaded. */
     var already by mutableStateOf(false)
         private set
+    /** 0.1.43 (audit F72c): Upload could not save the item ([OnlineTexts.OUTBOX_NOT_SAVED]); the summary stays. */
+    var saveProblem by mutableStateOf<String?>(null)
+        private set
+
+    /**
+     * 0.1.43 (audit F80): the screen was closed while the fix uploaded (AppFlows.closeSpeed; main thread). A fix that comes
+     * back then is not read from OSM again for a picker nobody sees: it lands on PICK.
+     */
+    var left = false
 
     private val id: String = itemId ?: java.util.UUID.randomUUID().toString()
 
@@ -206,6 +278,10 @@ class SpeedSession(
                 withContext(io) { http.map(SpotCheck.box(lat, lon, SpeedLimits.BOX_M)) }
             } catch (_: OnlineRefused) {
                 null
+            } catch (_: OsmError) {
+                // 0.1.43 (F74): OSM answered, with an error: it is busy, not "No connection"
+                phase = SpeedPhase.BUSY
+                return@launch
             } catch (_: IOException) {
                 null
             }
@@ -213,7 +289,7 @@ class SpeedSession(
                 phase = SpeedPhase.OFFLINE
                 return@launch
             }
-            val r = SpeedLimits.roadAt(json, lat, lon, roadName)
+            val r = SpeedLimits.roadAt(json, lat, lon, roadName, headingDeg)
             road = r
             notice = if (conflict && r != null) OnlineTexts.SPEED_CONFLICT else null
             phase = if (r == null) SpeedPhase.NO_ROAD else SpeedPhase.PICK
@@ -257,7 +333,7 @@ class SpeedSession(
         val r = road ?: return
         val m = mph ?: return
         val old = r.tags[SpeedLimits.KEY]
-        outbox.add(
+        val put = outbox.put(
             OutboxItem(
                 id = id, lat = lat, lon = lon, text = lines.joinToString("\n"), placeName = r.name ?: roadName, createdMs = now(),
                 edit = EditData(
@@ -266,12 +342,20 @@ class SpeedSession(
                 ),
                 speedMph = m,
                 atPlace = atPlace,
+                headingDeg = headingDeg,
             ),
         )
+        // 0.1.43 (F72c): a file that cannot be written leaves the summary as it is, and says so
+        if (put == PutResult.NOT_SAVED) {
+            saveProblem = OnlineTexts.OUTBOX_NOT_SAVED
+            return
+        }
+        saveProblem = null
         already = false
         phase = SpeedPhase.UPLOADING
         scope.launch {
-            sender.sendWaiting(id, null)
+            // 0.1.43 (the fixer's review of F5, F72): the pass's result says why the fix still waits
+            val r = sender.sendWaiting(id, null)
             val item = outbox.byId(id)
             when (item?.state) {
                 OutboxState.SENT -> {
@@ -279,12 +363,18 @@ class SpeedSession(
                     already = item.edit?.changeset == null
                     phase = SpeedPhase.DONE
                 }
-                OutboxState.REVIEW -> load(conflict = true)
+                // F80: a closed screen's fix is not read again
+                OutboxState.REVIEW -> if (!left) load(conflict = true) else phase = SpeedPhase.PICK
                 OutboxState.REFUSED -> {
                     status = item.status
                     phase = SpeedPhase.REFUSED
                 }
-                else -> phase = SpeedPhase.WAITING
+                else -> phase = when (r.waitWhy) {
+                    WaitWhy.SIGN_IN -> SpeedPhase.WAITING_SIGN_IN
+                    WaitWhy.BUSY -> SpeedPhase.WAITING_BUSY
+                    WaitWhy.NOT_SAVED -> SpeedPhase.WAITING_NOT_SAVED
+                    WaitWhy.OFFLINE -> SpeedPhase.WAITING
+                }
             }
         }
     }

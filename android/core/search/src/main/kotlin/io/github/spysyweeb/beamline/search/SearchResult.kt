@@ -25,6 +25,14 @@ data class SearchResult(
     val score: Double,
     val how: String,
     val tier: String?,
+    /**
+     * Whether the entry is in the place the query's words name ("coffee in corry": its municipality or county is one
+     * of the engine's context places, or it is one; for a named place that is not a municipality or county, such as a
+     * village in a township or a ZIP, the row lies in the place's box or the pack links it to the place, and it is not
+     * in it when it is more than ranking.json search.in_place_far_km from it); null when the words name no place, when
+     * that cannot be told, and for rows that are not an entry's (an address answer, a crossing). Python's in_place.
+     */
+    val inPlace: Boolean? = null,
 ) {
     enum class Kind(val code: String) { PLACE("place"), STREET("street"), POI("poi"), ADDRESS("address") }
 }
@@ -138,6 +146,11 @@ data class NearStreet(
     val id: Long, val name: String, val subtitle: String, val distanceM: Double, val lat: Double, val lon: Double,
     /** The house number of the street's address point nearest to the asked point, when one is near enough (else null). */
     val house: String? = null,
+    /**
+     * S3 (0.1.43): [house] is an estimate from the census or OSM ranges along the street ([SearchService.nearStreet]:
+     * no address point was near enough), not an address point's number.
+     */
+    val houseEstimated: Boolean = false,
 ) {
     override fun toString(): String = "NearStreet"
 }

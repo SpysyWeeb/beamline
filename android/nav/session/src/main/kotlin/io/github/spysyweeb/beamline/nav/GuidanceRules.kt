@@ -62,6 +62,8 @@ data class GuidanceRules(
     val laneWarning: LaneWarningRules = LaneWarningRules(),
     /** lead: rule G8 (2026-11-24). */
     val lead: LeadRules = LeadRules(),
+    /** arrival.auto_end_s: rule A3 (audit F83, 0.1.43): ARRIVED ends by itself this long after the arrival; 0: never. */
+    val arriveAutoEndS: Double = 300.0,
 ) {
     companion object {
         fun parse(text: String): GuidanceRules = GuidanceRulesFile.parse(text)

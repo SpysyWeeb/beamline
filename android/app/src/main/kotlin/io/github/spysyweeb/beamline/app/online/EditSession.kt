@@ -48,8 +48,12 @@ data class EditTarget(
 /** 0.1.41 (docs/online-design.md 4.8, AP9): the field the edit form opens at. */
 enum class EditFocus { HOURS, PHONE, WEBSITE }
 
-/** Where the edit screen is. 0.1.41 (53a): GONE, the place was deleted from OSM. */
-enum class EditPhase { LOADING, FORM, SUMMARY, UPLOADING, DONE, WAITING, REFUSED, GONE }
+/**
+ * Where the edit screen is. 0.1.41 (53a): GONE, the place was deleted from OSM. 0.1.43 (the fixer's review of F5, F72): the
+ * upload waits in the outbox: WAITING with no connection, WAITING_SIGN_IN after OSM refused the account's token (it was
+ * dropped), WAITING_BUSY while OSM is busy, WAITING_NOT_SAVED when the outbox could not be written ([OnlineTexts.waitingText]).
+ */
+enum class EditPhase { LOADING, FORM, SUMMARY, UPLOADING, DONE, WAITING, WAITING_SIGN_IN, WAITING_BUSY, WAITING_NOT_SAVED, REFUSED, GONE }
 
 /**
  * One edit of one place, from the form to the upload (docs/online-design.md 4.2, 4.5); Compose
@@ -98,8 +102,16 @@ class EditSession(
     /** 0.1.41 (OP-4): the edit went and OpenStreetMap already had every value: nothing was uploaded. */
     var already by mutableStateOf(false)
         private set
+    /** 0.1.43 (audit F72c): Upload could not save the item ([OnlineTexts.OUTBOX_NOT_SAVED]); the summary stays. */
+    var saveProblem by mutableStateOf<String?>(null)
+        private set
     /** 0.1.41 (AP9): the form was already moved to [EditTarget.focus] once (not Compose state: a return from the summary or a reload does not move it again). */
     var focusUsed = false
+    /**
+     * 0.1.43 (audit F80): the screen was closed while the edit uploaded (AppFlows.closeEdit; main thread). An edit that
+     * comes back then is not read from OSM again for a form nobody sees: it lands on FORM, or GONE for a deleted place.
+     */
+    var left = false
 
     private var element: OsmElement? = null
     /** 53a: the place was deleted while an item of it is in the outbox (the GONE screen offers Delete). */
@@ -118,18 +130,21 @@ class EditSession(
         val item = itemId?.let { outbox.byId(it) } ?: outbox.byId(id)
         scope.launch {
             val ref = OsmRef.parse(target.osm)
+            // 0.1.43 (audit F74): OSM answered with an error that is no "not there": it is busy, not "No connection"
+            var busy = false
             val e = try {
                 if (ref == null) null else withContext(io) { http.element(ref) }
             } catch (_: OnlineRefused) {
                 null
             } catch (x: OsmError) {
-                // 0.1.41 (53a): deleted from OSM: nothing to edit (any other error: the offline form, as before)
-                if (x.status == 410) {
+                // 0.1.41 (53a): deleted from OSM (410), 0.1.43: or not known there (404): nothing to edit
+                if (x.status == 410 || x.status == 404) {
                     element = null
                     goneWithItem = item != null
                     phase = EditPhase.GONE
                     return@launch
                 }
+                busy = true   // any other error: the form of the map's values, saying OSM is busy
                 null
             } catch (_: IOException) {
                 null
@@ -158,7 +173,7 @@ class EditSession(
                 canClose = PlaceEdits.canClose(e.tags)
             } else {
                 base = item?.edit?.takeIf { !confirmation }?.base?.let { target.packTags() + it } ?: target.packTags()
-                notice = OnlineTexts.EDIT_OFFLINE
+                notice = if (busy) OnlineTexts.EDIT_BUSY else OnlineTexts.EDIT_OFFLINE
                 nowOnOsm = emptyList()
                 canClose = false
             }
@@ -210,10 +225,13 @@ class EditSession(
 
     private fun formProblem(): String? = when {
         closed -> null
+        // 0.1.43 (F77): nothing longer than OSM takes
+        f.nameProblem != null -> f.nameProblem
         f.phoneProblem != null -> f.phoneProblem
         f.websiteProblem != null -> f.websiteProblem
         f.hoursReadOnly == null && f.hoursChanged && !f.hours.check() -> OnlineTexts.HOURS_CANNOT_WRITE
         moreProblem(f) -> OnlineTexts.HOURS_CANNOT_WRITE
+        f.hoursTooLong -> OnlineTexts.HOURS_CANNOT_WRITE
         else -> null
     }
 
@@ -266,11 +284,17 @@ class EditSession(
             id = id, lat = target.lat, lon = target.lon, text = lines.joinToString("\n"), placeName = target.name,
             createdMs = now(), edit = data, atPlace = atPlace,
         )
-        outbox.add(item)
+        // 0.1.43 (F72c): a file that cannot be written leaves the summary as it is, and says so
+        if (outbox.put(item) == PutResult.NOT_SAVED) {
+            saveProblem = OnlineTexts.OUTBOX_NOT_SAVED
+            return
+        }
+        saveProblem = null
         already = false
         phase = EditPhase.UPLOADING
         scope.launch {
-            sender.sendWaiting(id, e)
+            // 0.1.43 (the fixer's review of F5, F72): the pass's result says why the edit still waits
+            val r = sender.sendWaiting(id, e)
             val now = outbox.byId(id)
             when (now?.state) {
                 OutboxState.SENT -> {
@@ -278,12 +302,21 @@ class EditSession(
                     already = now.edit?.changeset == null
                     phase = EditPhase.DONE
                 }
-                OutboxState.REVIEW -> load(conflict = true)
+                // F80: a closed screen's edit is not read again; the pass marked a deleted place with 410 (404 as 410)
+                OutboxState.REVIEW -> if (!left) load(conflict = true) else if (now.status == 410 || now.status == 404) {
+                    goneWithItem = true
+                    phase = EditPhase.GONE
+                } else phase = EditPhase.FORM
                 OutboxState.REFUSED -> {
                     status = now.status
                     phase = EditPhase.REFUSED
                 }
-                else -> phase = EditPhase.WAITING
+                else -> phase = when (r.waitWhy) {
+                    WaitWhy.SIGN_IN -> EditPhase.WAITING_SIGN_IN
+                    WaitWhy.BUSY -> EditPhase.WAITING_BUSY
+                    WaitWhy.NOT_SAVED -> EditPhase.WAITING_NOT_SAVED
+                    WaitWhy.OFFLINE -> EditPhase.WAITING
+                }
             }
         }
     }

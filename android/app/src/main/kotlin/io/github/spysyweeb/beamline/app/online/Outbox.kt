@@ -116,8 +116,29 @@ data class AddData(
     val decided: Set<String> = emptySet(),
     val node: Long? = null,
     val changeset: Long? = null,
+    /**
+     * 0.1.43 (audit F72a): the changeset the new node goes in, kept just before the node is made (while the item still
+     * waits): a later pass that finds a node of that changeset at the spot knows OSM made it though its reply was lost.
+     */
+    val going: Long? = null,
 ) {
     override fun toString(): String = "AddData(${tags.size} tags)"
+}
+
+/**
+ * 0.1.43 (audit F72b): the outbox file could not be written (the phone may be out of space); nothing was changed, in the
+ * file or in [OutboxStore.items]. Not an IOException: the sender never takes it for "offline". It carries nothing of the items.
+ */
+class OutboxWriteFailed : Exception("the outbox could not be written")
+
+/** 0.1.43 (audit F72c): what [OutboxStore.put] did. */
+enum class PutResult {
+    /** In the outbox (new, or in place of the item of the same id). */
+    ADDED,
+    /** Held back: the same note is already there ([OutboxStore.add]'s rule). */
+    SAME_NOTE,
+    /** The file could not be written ([OutboxWriteFailed]): nothing was kept. */
+    NOT_SAVED,
 }
 
 /**
@@ -160,6 +181,17 @@ data class OutboxItem(
      * source=survey. Only this yes or no is kept, never a position.
      */
     val atPlace: Boolean = false,
+    /**
+     * 0.1.43 (audit F72a): a note about to be posted (kept just before its POST, while the item still waits): a later pass
+     * that finds it first looks for an open note with the same words at its point ([OsmHttp.notesNear]), so a note whose
+     * reply was lost is not posted twice. Cleared once it went or was refused.
+     */
+    val postingMs: Long? = null,
+    /**
+     * 0.1.43 (S5): a speed limit's: the direction the car was going (degrees from north, the fix's bearing) when the limit
+     * was picked; null: not known. It tells a divided road's two carriageways apart ([SpeedLimits.roadAt]).
+     */
+    val headingDeg: Int? = null,
 ) {
     val isEdit: Boolean get() = edit != null
     val isAdd: Boolean get() = add != null
@@ -198,6 +230,53 @@ class OutboxStore(private val file: File) {
         return true
     }
 
+    /**
+     * 0.1.43 (audit F72c): [add], and what came of it; never throws (a file that cannot be written is [PutResult.NOT_SAVED],
+     * the caller says "Could not save to My reports", [OnlineTexts.OUTBOX_NOT_SAVED]).
+     */
+    @Synchronized
+    fun put(item: OutboxItem): PutResult = try {
+        if (add(item)) PutResult.ADDED else PutResult.SAME_NOTE
+    } catch (_: OutboxWriteFailed) {
+        PutResult.NOT_SAVED
+    }
+
+    /**
+     * 0.1.43 (audit F79): a limit picked while driving ([item]: REVIEW, a speed, no edit). It takes the place of the newest
+     * pick made within [SAME_PICK_MS] before it and [SAME_PICK_M] of it (a second tap, or a tap again after a wrong one;
+     * not one going the other way, [OutboxItem.headingDeg] more than 90 degrees apart: a divided road's other side), and
+     * that one is returned (the app's Undo puts it back with [restore]); else it is added and null is returned. A file
+     * that cannot be written throws [OutboxWriteFailed] (nothing changed).
+     */
+    @Synchronized
+    fun putPick(item: OutboxItem): OutboxItem? {
+        fun picked(i: OutboxItem) = i.state == OutboxState.REVIEW && i.speedMph != null && i.edit == null
+        val old = _items.value.filter { o ->
+            o.id != item.id && picked(o) && item.createdMs - o.createdMs in 0..SAME_PICK_MS &&
+                SpotCheck.metres(o.lat, o.lon, item.lat, item.lon) <= SAME_PICK_M &&
+                (o.headingDeg == null || item.headingDeg == null ||
+                    SpeedLimits.angle(o.headingDeg.toDouble(), item.headingDeg.toDouble()) <= 90.0)
+        }.maxByOrNull { it.createdMs }
+        write(listOf(item) + _items.value.filter { it.id != item.id && it.id != old?.id })
+        return old
+    }
+
+    /**
+     * 0.1.43 (F79, F81): puts [item] back as it was (the app's Undo of a Remove in My reports, or of a pick that replaced
+     * it), in its place by [OutboxItem.createdMs] among the others; one of the same id is replaced. Never throws.
+     */
+    @Synchronized
+    fun restore(item: OutboxItem): PutResult {
+        val rest = _items.value.filter { it.id != item.id }
+        val at = rest.indexOfFirst { it.createdMs <= item.createdMs }.let { if (it < 0) rest.size else it }
+        return try {
+            write(rest.take(at) + item + rest.drop(at))
+            PutResult.ADDED
+        } catch (_: OutboxWriteFailed) {
+            PutResult.NOT_SAVED
+        }
+    }
+
     private fun sameNote(old: OutboxItem, new: OutboxItem): Boolean =
         old.id != new.id && old.edit == null && old.add == null && old.speedMph == null && old.text.trim() == new.text.trim() &&
             Math.round(old.lat * 1e6) == Math.round(new.lat * 1e6) && Math.round(old.lon * 1e6) == Math.round(new.lon * 1e6) &&
@@ -218,18 +297,31 @@ class OutboxStore(private val file: File) {
 
     @Synchronized
     internal fun markSent(id: String, noteId: Long, link: String, nowMs: Long = System.currentTimeMillis()) =
-        write(_items.value.map { if (it.id == id) it.copy(state = OutboxState.SENT, noteId = noteId, link = link, status = null, sentMs = nowMs) else it })
+        write(_items.value.map {
+            if (it.id == id) it.copy(state = OutboxState.SENT, noteId = noteId, link = link, status = null, sentMs = nowMs, postingMs = null) else it
+        })
+
+    /** 0.1.43 (F72a): just before a note's POST (the item still waits; see [OutboxItem.postingMs]). */
+    @Synchronized
+    internal fun markPosting(id: String, nowMs: Long = System.currentTimeMillis()) =
+        write(_items.value.map { if (it.id == id && it.state == OutboxState.WAITING) it.copy(postingMs = nowMs) else it })
+
+    /** 0.1.43 (F72a): just before a new place's node is made, the changeset it goes in (see [AddData.going]). */
+    @Synchronized
+    internal fun markAddGoing(id: String, changeset: Long) =
+        write(_items.value.map { if (it.id == id && it.add != null) it.copy(add = it.add.copy(going = changeset)) else it })
 
     @Synchronized
     internal fun markAddSent(id: String, node: Long, changeset: Long, link: String, nowMs: Long = System.currentTimeMillis()) = write(
         _items.value.map {
-            if (it.id == id && it.add != null) it.copy(state = OutboxState.SENT, link = link, status = null, sentMs = nowMs, add = it.add.copy(node = node, changeset = changeset)) else it
+            if (it.id == id && it.add != null) it.copy(state = OutboxState.SENT, link = link, status = null, sentMs = nowMs,
+                add = it.add.copy(node = node, changeset = changeset, going = null)) else it
         },
     )
 
     @Synchronized
     internal fun markRefused(id: String, status: Int) =
-        write(_items.value.map { if (it.id == id) it.copy(state = OutboxState.REFUSED, status = status) else it })
+        write(_items.value.map { if (it.id == id) it.copy(state = OutboxState.REFUSED, status = status, postingMs = null) else it })
 
     /** 53d: [before] and [after] are what the upload really changed, per key (kept for Undo). */
     @Synchronized
@@ -294,16 +386,34 @@ class OutboxStore(private val file: File) {
     fun pendingEdits(osm: String): List<OutboxItem> =
         _items.value.filter { it.state == OutboxState.SENT && it.edit?.osm == osm && !it.edit.inPack }
 
+    /** 0.1.43 (F72b): a file that cannot be written is [OutboxWriteFailed], and then nothing changes here either. */
     private fun write(next: List<OutboxItem>) {
-        save(next)
+        try {
+            save(next)
+        } catch (_: IOException) {
+            throw OutboxWriteFailed()
+        }
         _items.value = next
     }
 
+    /**
+     * The file's items. An unreadable file is kept aside as `.broken` and the outbox starts empty; 0.1.43 (audit F72d): when
+     * one item cannot be read (and so would be gone with the next write), the file is first copied to `.broken` as it is.
+     */
     private fun load(): List<OutboxItem> {
         if (!file.isFile) return emptyList()
         return try {
             val root = Json.parseToJsonElement(file.readText(Charsets.UTF_8)) as JsonObject
-            (root["items"] as JsonArray).mapNotNull { e -> (e as? JsonObject)?.let(::read) }
+            val all = root["items"] as JsonArray
+            val items = all.mapNotNull { e -> (e as? JsonObject)?.let(::read) }
+            if (items.size != all.size) {
+                try {
+                    file.copyTo(File(file.parentFile, file.name + ".broken"), overwrite = true)
+                } catch (_: Exception) {
+                    // kept as well as it can be: the readable items still load
+                }
+            }
+            items
         } catch (_: Exception) {
             file.renameTo(File(file.parentFile, file.name + ".broken"))
             emptyList()
@@ -326,6 +436,9 @@ class OutboxStore(private val file: File) {
             (o["status"] as? JsonPrimitive)?.intOrNull, (o["with_name"] as? JsonPrimitive)?.booleanOrNull ?: false, edit, add, l("sent_ms"),
             (o["speed_mph"] as? JsonPrimitive)?.intOrNull,
             (o["at_place"] as? JsonPrimitive)?.booleanOrNull ?: false,
+            // 0.1.43: optional (absent in an older file)
+            postingMs = l("posting_ms"),
+            headingDeg = (o["heading"] as? JsonPrimitive)?.intOrNull,
         )
     }
 
@@ -366,6 +479,7 @@ class OutboxStore(private val file: File) {
         return AddData(
             type, tags, str(o["comment"]) ?: "", (o["decided"] as? JsonArray)?.mapNotNull { str(it) }?.toSet() ?: emptySet(),
             (o["node"] as? JsonPrimitive)?.longOrNull, (o["changeset"] as? JsonPrimitive)?.longOrNull,
+            going = (o["going"] as? JsonPrimitive)?.longOrNull,
         )
     }
 
@@ -389,6 +503,8 @@ class OutboxStore(private val file: File) {
                         i.sentMs?.let { put("sent_ms", JsonPrimitive(it)) }
                         i.speedMph?.let { put("speed_mph", JsonPrimitive(it)) }
                         if (i.atPlace) put("at_place", JsonPrimitive(true))
+                        i.postingMs?.let { put("posting_ms", JsonPrimitive(it)) }
+                        i.headingDeg?.let { put("heading", JsonPrimitive(it)) }
                         i.add?.let { a ->
                             put(
                                 "add",
@@ -400,6 +516,7 @@ class OutboxStore(private val file: File) {
                                         if (a.decided.isNotEmpty()) put("decided", JsonArray(a.decided.sorted().map { JsonPrimitive(it) }))
                                         a.node?.let { put("node", JsonPrimitive(it)) }
                                         a.changeset?.let { put("changeset", JsonPrimitive(it)) }
+                                        a.going?.let { put("going", JsonPrimitive(it)) }
                                     },
                                 ),
                             )
@@ -469,11 +586,38 @@ class OutboxStore(private val file: File) {
         const val FILE_NAME = "osm-outbox.json"
         /** A note with the same words at the same point is not added again within this long of the first being sent. */
         const val SAME_NOTE_MS = 10 * 60_000L
+        /** 0.1.43 (F79): a pick takes the place of one made this long before it ... */
+        const val SAME_PICK_MS = 10 * 60_000L
+        /** ... and this near it ([putPick]). */
+        const val SAME_PICK_M = 200.0
     }
 }
 
-/** What one pass of [OutboxSender.sendWaiting] did. [review]: edits that wait for the user to look again. */
-data class SendResult(val sent: Int, val refused: Int, val left: Int, val offline: Boolean, val review: Int = 0)
+/**
+ * What one pass of [OutboxSender.sendWaiting] did. [review]: edits that wait for the user to look again. 0.1.43: [busy]
+ * items OSM answered with a passing error (5xx, 429, 408: they wait, the pass went on; audit F72e); [signInNeeded] OSM
+ * refused the account's token (401: the account was dropped, the item waits; F5); [writeFailed] the outbox file could not
+ * be written (the pass stopped; F72b).
+ */
+data class SendResult(
+    val sent: Int, val refused: Int, val left: Int, val offline: Boolean, val review: Int = 0,
+    val busy: Int = 0, val signInNeeded: Boolean = false, val writeFailed: Boolean = false,
+) {
+    /**
+     * The fixer's review of F5, F72: why an item this pass left waiting waits, as far as the pass tells: the file could not
+     * be written, OSM refused the token (signed out), no connection, OSM busy; [WaitWhy.OFFLINE] when it tells nothing more.
+     */
+    val waitWhy: WaitWhy get() = when {
+        writeFailed -> WaitWhy.NOT_SAVED
+        signInNeeded -> WaitWhy.SIGN_IN
+        offline -> WaitWhy.OFFLINE
+        busy > 0 -> WaitWhy.BUSY
+        else -> WaitWhy.OFFLINE
+    }
+}
+
+/** Why an item waits after a pass ([SendResult.waitWhy]); the edit, add and speed forms say it (their WAITING_* phases). */
+enum class WaitWhy { OFFLINE, SIGN_IN, BUSY, NOT_SAVED }
 
 /**
  * Sends the outbox's waiting items, oldest first, one at a time (docs/online-design.md 4.5): after the
@@ -489,6 +633,12 @@ data class SendResult(val sent: Int, val refused: Int, val left: Int, val offlin
  * already has is not uploaded again. One changeset (comment, `created_by=Beamline <version>`, and
  * `source=survey` for an edit made at the place, 53e), the element, close; OSM's 409 is read again once.
  * An undo (53d) goes by [Undo.plan].
+ *
+ * 0.1.43: a 401 on a request made with the account's token (revoked or expired, audit F5) keeps the item waiting, stops
+ * the pass and tells the app ([onTokenRejected], which drops the account); a passing error of OSM (5xx, 429, 408, an
+ * answer that cannot be read; F72e) leaves that item waiting and goes on with the next; a note is marked "posting" before
+ * its POST and an item found so first looks for its own note at its point (F72a); a new place keeps its changeset before
+ * its node is made, and its own node found later counts as sent; a failed write of the outbox file stops the pass (F72b).
  */
 class OutboxSender(
     private val store: OutboxStore,
@@ -496,6 +646,8 @@ class OutboxSender(
     private val server: OsmServer,
     private val allowed: () -> Boolean,
     private val io: CoroutineDispatcher,
+    /** 0.1.43 (F5): OSM refused this token (401); the app drops the account ([OsmAccountStore.dropRejected]). */
+    private val onTokenRejected: (token: String) -> Unit = {},
     private val account: () -> OsmAccount? = { null },
 ) {
     private val mutex = Mutex()
@@ -512,42 +664,59 @@ class OutboxSender(
         var sent = 0
         var refused = 0
         var review = 0
+        var busy = 0
         var offline = false
+        var signInNeeded = false
+        var writeFailed = false
         if (allowed()) {
             for (item in store.items.value.filter { it.state == OutboxState.WAITING }.sortedBy { it.createdMs }) {
                 val now = store.byId(item.id)?.takeIf { it.state == OutboxState.WAITING } ?: continue
                 if (now.speedMph != null && now.edit == null) continue   // a limit picked while driving is never a note: it waits for its confirmation
                 val acc = account()
                 if ((now.edit != null || now.add != null) && acc == null) continue   // an edit or a new place waits for the account
+                // the token this item's requests carry (a note asked to go with the name: only while signed in)
+                val token = if (now.edit != null || now.add != null) acc!!.token else if (now.withName) acc?.token else null
                 _sending.value = now.id
                 try {
                     if (now.add != null) {
-                        when (withContext(io) { sendAdd(now, now.add, acc!!.token) }) {
+                        when (withContext(io) { sendAdd(now, now.add, token!!) }) {
                             true -> sent++
                             false -> review++
                         }
                     } else if (now.edit == null) {
-                        val token = if (now.withName) acc?.token else null
-                        val noteId = withContext(io) { http.createNote(now.lat, now.lon, NoteText.forSending(now.text), token) }
-                        store.markSent(now.id, noteId, server.noteLink(noteId))
+                        withContext(io) { sendNote(now, token) }
                         sent++
                     } else {
                         // 0.1.41 (53d): an undo has its own plan
-                        val done = if (now.edit.undoOf != null) withContext(io) { sendUndo(now, now.edit, acc!!.token) }
-                            else withContext(io) { sendEdit(now, now.edit, acc!!.token, if (knownFor == now.id) known else null) }
+                        val done = if (now.edit.undoOf != null) withContext(io) { sendUndo(now, now.edit, token!!) }
+                            else withContext(io) { sendEdit(now, now.edit, token!!, if (knownFor == now.id) known else null) }
                         when (done) {
                             true -> sent++
                             false -> review++
                         }
                     }
                 } catch (e: OsmError) {
-                    if (e.final) {
-                        store.markRefused(now.id, e.status)
+                    if (e.status == 401 && token != null) {
+                        // F5: OSM no longer takes the token (revoked or expired): the item waits for a new sign-in
+                        signInNeeded = true
+                        runCatching { onTokenRejected(token) }
+                        break
+                    } else if (e.final) {
+                        try {
+                            store.markRefused(now.id, e.status)
+                        } catch (_: OutboxWriteFailed) {
+                            writeFailed = true
+                            break
+                        }
                         refused++
                     } else {
-                        offline = true
-                        break
+                        // F72e: OSM is busy (5xx, 429, 408) or its answer could not be read: this item waits, the next goes
+                        busy++
                     }
+                } catch (_: OutboxWriteFailed) {
+                    // F72b: what went is told by the marks kept before it (posting, going) on the next pass
+                    writeFailed = true
+                    break
                 } catch (_: OnlineRefused) {
                     break
                 } catch (_: IOException) {
@@ -558,7 +727,25 @@ class OutboxSender(
                 }
             }
         }
-        SendResult(sent, refused, store.items.value.count { it.state == OutboxState.WAITING }, offline, review)
+        SendResult(sent, refused, store.items.value.count { it.state == OutboxState.WAITING }, offline, review, busy, signInNeeded, writeFailed)
+    }
+
+    /**
+     * A note (4.1), with [token] under the user's name. 0.1.43 (F72a): marked "posting" first; a note found marked so (an
+     * earlier POST whose reply was lost) is first looked for among OSM's open notes at its point ([OsmHttp.notesNear]): one
+     * with the same words is it, and it is marked sent without posting again. Blocking.
+     */
+    private fun sendNote(item: OutboxItem, token: String?) {
+        val text = NoteText.forSending(item.text)
+        if (item.postingMs != null) {
+            http.notesNear(item.lat, item.lon).firstOrNull { NoteText.same(it.text, text) }?.let { found ->
+                store.markSent(item.id, found.id, server.noteLink(found.id))
+                return
+            }
+        }
+        store.markPosting(item.id)
+        val noteId = http.createNote(item.lat, item.lon, text, token)
+        store.markSent(item.id, noteId, server.noteLink(noteId))
     }
 
     /**
@@ -569,13 +756,23 @@ class OutboxSender(
      */
     private fun sendAdd(item: OutboxItem, a: AddData, token: String): Boolean {
         val type = PlaceTypes.byCode(a.typeCode) ?: throw OsmError(400)
-        val around = SpotCheck.fromMap(http.map(SpotCheck.box(item.lat, item.lon)), item.lat, item.lon) ?: throw OsmError(200)
+        val json = http.map(SpotCheck.box(item.lat, item.lon))
+        val around = SpotCheck.fromMap(json, item.lat, item.lon) ?: throw OsmError(200)
+        // 0.1.43 (F72a): the node an earlier pass made in this item's own changeset (its reply was lost): it went
+        a.going?.let { cs ->
+            SpotCheck.nodeOfChangeset(json, cs)?.let { node ->
+                store.markAddSent(item.id, node, cs, server.elementLink(OsmRef(OsmType.NODE, node)))
+                return true
+            }
+        }
         if (SpotCheck.duplicates(type, a.tags["name"].orEmpty(), around, a.decided).isNotEmpty()) {
             store.markReview(item.id, null)
             return false
         }
         val changeset = http.openChangeset(token, PlaceEdits.changesetTags(a.comment, http.version, item.atPlace))
         try {
+            // kept first: a reply lost after OSM made the node is told by the node's changeset on a later pass
+            store.markAddGoing(item.id, changeset)
             val node = http.createNode(token, changeset, item.lat, item.lon, a.tags)
             store.markAddSent(item.id, node, changeset, server.elementLink(OsmRef(OsmType.NODE, node)))
             return true
@@ -698,11 +895,14 @@ class OutboxSender(
         }
     }
 
-    /** The element, or null when OSM says it was deleted (410). 404 and every other error go on as before. */
+    /**
+     * The element, or null when OSM says it was deleted (410) or does not know it (404; the fixer's review of F5, as the edit
+     * form's read does). Every other error goes on as before.
+     */
     private fun readOrGone(ref: OsmRef): OsmElement? = try {
         http.element(ref)
     } catch (x: OsmError) {
-        if (x.status == 410) null else throw x
+        if (x.status == 410 || x.status == 404) null else throw x
     }
 
     /** 53a: the place was deleted: the edit waits for the user ([OutboxItem.status] 410). */

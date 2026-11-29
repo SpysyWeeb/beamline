@@ -68,6 +68,27 @@ data class OsmElement(
     }
 }
 
+/**
+ * 0.1.43 (audit F77): OSM takes at most [MAX] characters in a tag's value and a changeset's comment (it counts Unicode
+ * characters, so a character outside the basic plane is one). The form says so under a field ([Checks.TOO_LONG]); a
+ * comment the app makes is cut ([cut]).
+ */
+object OsmLimits {
+    const val MAX = 255
+
+    fun length(s: String): Int = s.codePointCount(0, s.length)
+
+    fun tooLong(s: String?): Boolean = s != null && length(s) > MAX
+
+    /** [s] as it fits: cut at its last space before the limit and ended with "…" (one long word is cut where the limit is). */
+    fun cut(s: String): String {
+        if (length(s) <= MAX) return s
+        val keep = s.substring(0, s.offsetByCodePoints(0, MAX - 1))
+        val atSpace = keep.substringBeforeLast(' ', "").trimEnd()
+        return atSpace.ifEmpty { keep.trimEnd() } + "…"
+    }
+}
+
 /** The XML bodies of API 0.6's PUT requests (OSM takes XML there, not JSON). */
 object OsmXml {
     fun changeset(tags: Map<String, String>): String = buildString {
@@ -170,16 +191,18 @@ object PlaceEdits {
      * name keeps the old one (a place is never left without its name by mistake); a blank hours, phone
      * or website removes that tag. 0.1.41 (AP-5): a change or removal of the hours also removes their old
      * check date (`check_date:opening_hours`), which no longer says anything about them; it shows on the summary.
+     * 0.1.43 (audit F73): the form's values are trimmed, so they are compared with [base]'s trimmed too (a value OSM has
+     * with a space at its end, left as it is, is no change).
      */
     fun changes(base: Map<String, String>, form: EditFields, closed: Boolean): Map<String, String?> {
         if (closed) return closedChanges(base)
         val out = LinkedHashMap<String, String?>()
         val name = form.name?.trim().orEmpty()
-        if (name.isNotEmpty() && name != base["name"]) out["name"] = name
+        if (name.isNotEmpty() && name != base["name"]?.trim()) out["name"] = name
         fun field(key: String, alt: String, value: String?) {
             val v = value?.trim()?.takeIf { it.isNotEmpty() }
             val k = if (key !in base && alt in base) alt else key
-            if (v != base[k]) out[k] = v
+            if (v != base[k]?.trim()?.takeIf { it.isNotEmpty() }) out[k] = v
         }
         field("opening_hours", "opening_hours", form.hours)
         if ("opening_hours" in out && HOURS_CHECK_DATE in base) out[HOURS_CHECK_DATE] = null
@@ -228,25 +251,25 @@ object PlaceEdits {
         return changes.map { (k, v) -> "${label(k)}: ${shown(k, base[k])} → ${shown(k, v)}" }
     }
 
-    /** The changeset's comment (4.2: "Updated opening hours"). */
+    /** The changeset's comment (4.2: "Updated opening hours"); 0.1.43 (F77): at most 255 characters ([OsmLimits.cut]). */
     fun comment(changes: Map<String, String?>): String {
         if (changes.keys.any { it.startsWith("disused:") }) return "Marked a place as closed permanently"
         // 0.1.41 (AP-5): the old check date an hours change takes with it is no change of its own to name
         val what = changes.keys.filterNot { EditPlans.isCheckDate(it) }.map { label(it).lowercase() }.distinct()
-        return "Updated " + when (what.size) {
+        return OsmLimits.cut("Updated " + when (what.size) {
             0 -> "a place"
             1 -> what[0]
             else -> what.dropLast(1).joinToString(", ") + " and " + what.last()
-        }
+        })
     }
 
     /**
      * The changeset's tags (4.2): the comment, `created_by=Beamline <version>`, and since 0.1.41 `source=survey` for an
      * edit made at the place ([survey], 53e; the owner, 2026-11-28, changing the decision of 2026-11-21); any other
-     * edit, an undo and a note carry no source.
+     * edit, an undo and a note carry no source. 0.1.43 (F77): the comment at most 255 characters, whoever made it.
      */
     fun changesetTags(comment: String, version: String, survey: Boolean = false): Map<String, String> =
-        linkedMapOf("comment" to comment, "created_by" to "Beamline $version").also { if (survey) it["source"] = "survey" }
+        linkedMapOf("comment" to OsmLimits.cut(comment), "created_by" to "Beamline $version").also { if (survey) it["source"] = "survey" }
 
     /** 0.1.41 (53c, AP-5): the hours' check date (wiki Key:check_date). */
     const val HOURS_CHECK_DATE = "check_date:opening_hours"

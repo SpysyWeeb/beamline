@@ -62,11 +62,26 @@ internal interface PackSearcher {
     fun categories(set: InstalledSet): List<CategoryInfo> = emptyList()
     /** P6 (0.1.40): the town nearest [point] within [withinKm] (SearchHub.placeNear); null when none. */
     fun placeNear(set: InstalledSet, point: GeoPoint, withinKm: Double): String? = null
+    /** Audit F54: the installed set is now [set] (a new generation, or the first): let go of what an older one held. */
+    fun installedChanged(set: InstalledSet) {}
 }
 
 /** [SearchHub] made on first use, on the search thread (its fingerprint is computed there, not at app start). */
 internal class HubSearcher(make: () -> SearchHub = { SearchHub() }) : PackSearcher {
-    private val hub by lazy(make)
+    private val made = lazy(make)
+    private val hub by made
+    /** Whether the hub was made (a call needed it); [installedChanged] never makes one. */
+    val hubMade: Boolean get() = made.isInitialized()
+
+    /**
+     * Audit F54: a new installed generation closes the hub's handles now ([SearchHub.release]), so a replaced or
+     * removed pack's file is let go at once, not at the next search; they open again on the next call.
+     */
+    override fun installedChanged(set: InstalledSet) {
+        if (!made.isInitialized()) return
+        val open = hub.openGeneration ?: return
+        if (open != set.generation) hub.release()
+    }
     override fun prepare(set: InstalledSet) = hub.prepare(set)
     override fun hasSearchData(set: InstalledSet) = hub.hasSearchData(set)
     override fun search(set: InstalledSet, text: String, near: GeoPoint?, limit: Int) = hub.search(set, text, near, limit)
@@ -125,10 +140,18 @@ internal class SearchController(
     private var areaName: String? = null
     /** P6: the place the shown rows' words name ("coffee in corry"); null otherwise. */
     private var answerPlace: String? = null
+    /**
+     * S4 (item 29): every shown row is known to be outside [answerPlace]
+     * ([io.github.spysyweeb.beamline.search.SearchResult.inPlace] false): the line says "None in Corry. Nearest shown."
+     * in place of "Near Corry". A row that may be in it (inPlace null: not known, or an address answer) keeps "Near".
+     */
+    private var answerNoneIn = false
     /** P45: what "Clear" removed from the recents, until "Undo" puts it back, the bar's time is up, a text is typed or the screen closes. */
     private var clearedRecents: List<Place>? = null
     /** P47: the text was typed (QueryChanged), not a chip's or a type's: "No places found" then has a spelling hint. */
     private var typedByHand = false
+    /** Audit F9: the last search could not read the map data ([Texts.SEARCH_FAILED]; no spelling hint then). */
+    private var failed = false
 
     // ---- item 51 (rule S12): places for a new stop along the trip's route, and the stop results
     /** ADD_STOP: the trip's route ahead from where a new stop joins it (StopLeg.lineAhead); empty: none (search around the user). Set by open(). */
@@ -173,7 +196,13 @@ internal class SearchController(
         scope.launch { recents.places.collect { if (isOpen) refresh() } }
         scope.launch { saved.notice.collect { if (isOpen) refresh() } }
         // S10: a place whose details were not found is asked again once the installed states change.
-        scope.launch { installed.collect { synchronized(details) { details.entries.removeIf { it.value == null } } } }
+        // Audit F54: the packs' handles of an older generation are let go on the search thread.
+        scope.launch {
+            installed.collect { set ->
+                synchronized(details) { details.entries.removeIf { it.value == null } }
+                launch(searchDispatcher) { try { searcher.installedChanged(set) } catch (_: Exception) { } }
+            }
+        }
     }
 
     // ---------------------------------------------------------------- opening and closing
@@ -229,6 +258,7 @@ internal class SearchController(
         rowsText = null
         answered = false
         message = null
+        failed = false
         allTypes = null
         areaName = null
         answerPlace = null
@@ -425,6 +455,7 @@ internal class SearchController(
         if (text.isNotBlank()) clearedRecents = null              // P45: a new search makes a clear final
         query = text
         message = null
+        failed = false
         val my = ++seq
         engineRowsText = null
         if (text.isBlank()) {
@@ -471,6 +502,9 @@ internal class SearchController(
                 answerPlace = null
                 alongWidened = false
                 answered = true
+                // audit F9: said so, not "No places found"; the next keystroke or Enter searches again
+                message = Texts.SEARCH_FAILED
+                failed = true
                 refresh()
                 return@launch
             }
@@ -485,6 +519,7 @@ internal class SearchController(
             engineRowsText = text
             rowsText = text
             answerPlace = res.namedPlace?.name
+            answerNoneIn = res.namedPlace != null && res.results.isNotEmpty() && res.results.all { it.result.inPlace == false }
             alongWidened = r.along.widened
             answered = true
             refresh()
@@ -588,7 +623,10 @@ internal class SearchController(
 
     /** P6 (e): the results window's line: where the list is ranked from when that is not the user's position; null for GPS. */
     private fun resultsNear(): String? =
-        answerPlace?.let(Texts::near) ?: if (context.source == NearSource.GPS) null else Texts.nearText(context, areaName)
+        placeLine() ?: if (context.source == NearSource.GPS) null else Texts.nearText(context, areaName)
+
+    /** P6, S4: "Near Corry" for the place the words name, or "None in Corry. Nearest shown." when no row is in it; null for none. */
+    private fun placeLine(): String? = answerPlace?.let { if (answerNoneIn) Texts.noneIn(it) else Texts.near(it) }
 
     /**
      * The list's rows for [text] as pins on the map: none stays the list (its "no results" line), one opens that
@@ -1292,7 +1330,7 @@ internal class SearchController(
             nearText = nearLine(start),
             message = msg,
             undoText = if (clearedRecents != null) Texts.RECENTS_CLEARED else null,
-            noResultsHint = if (phase == SearchPhase.NO_RESULTS && typedByHand) Texts.NO_RESULTS_HINT else null,
+            noResultsHint = if (phase == SearchPhase.NO_RESULTS && typedByHand && !failed) Texts.NO_RESULTS_HINT else null,
             title = if (save) titleFor(target) else if (startPick) Texts.CHOOSE_START else null,
             slots = slots,
             savedPlacesText = savedPlacesText,
@@ -1315,7 +1353,7 @@ internal class SearchController(
      * (S1, P6): the place the words name ("Near Corry"), the town at the map's centre, or the user's position.
      */
     private fun nearLine(start: Boolean): String? = when {
-        mode != SearchMode.ADD_STOP || along.isEmpty() -> answerPlace?.takeIf { !start }?.let(Texts::near) ?: Texts.nearText(context, areaName)
+        mode != SearchMode.ADD_STOP || along.isEmpty() -> (if (start) null else placeLine()) ?: Texts.nearText(context, areaName)
         alongWidened && !start -> Texts.ALONG_NONE_CLOSE
         alongAfter != null -> Texts.alongAfter(alongAfter!!)
         else -> Texts.ALONG_ROUTE

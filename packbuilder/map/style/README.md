@@ -12,6 +12,7 @@ that feeds it sprites built from `assets/`. Reports: `docs/experiments/02-map.md
 | `build_sprites.py` | recolours and packs all icons and shields with spreet into `data/art/sprites/` (1x, 2x, light, dark); `--compare-v4` checks against the bundled v4 sheets |
 | `build_markers.py` | exports the marker pieces as Android PNGs (1x-4x) and composes the states |
 | `generate_style.mjs` | writes `../style-bundle/` (styles, glyphs, sprites from `data/art/sprites/`); checks label contrast, shield numerals and that every icon exists |
+| `check_shields_filter.mjs` | evaluates the generated `roads_shields` layer (bundle and app copy, day and night) on made-up roads: only networks of the US numbering (`shields.json` `network_prefix`) get a shield, the Lake Erie Circle Tour (GLCT, "LECT") none; each with the right icon |
 | `check_poi_icons.py` | every search category (`packbuilder/search/categories.json`) has an icon |
 | `check_truck_stops.py` | how often the map's truck-stop name rule agrees with search's `truck_stop` category (reads the search track's PA index) |
 | `count_pois.py` | POI symbols MapLibre places per zoom (z11-z17) in town and on the highway |

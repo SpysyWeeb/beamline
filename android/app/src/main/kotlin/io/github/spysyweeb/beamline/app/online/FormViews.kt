@@ -68,7 +68,7 @@ import io.github.spysyweeb.beamline.app.ui.SheetWindowBars
 import java.util.Locale
 
 private val DAY_SHORT = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
-private val DAY_LONG = listOf("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+private val DAY_LONG = OnlineTexts.DAY_NAMES
 
 /** A time of day in the phone's 12- or 24-hour setting ("3:00 PM" on a US phone, "15:00" otherwise). */
 fun clockText(minutes: Int, h24: Boolean): String {
@@ -174,7 +174,10 @@ fun FormFieldsView(
         }
         ChangedMark(marks && f.typeChanged && f.start.typeCode != null, OnlineTexts.TYPE) { f.undoType() }
     }
-    OutlinedTextField(f.name, { f.name = it }, label = { Text(nameLabel) }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("edit-name"))
+    OutlinedTextField(f.name, { f.name = it }, label = { Text(nameLabel) }, singleLine = true, isError = f.nameProblem != null,
+        modifier = Modifier.fillMaxWidth().testTag("edit-name"))
+    // 0.1.43 (F77): longer than OSM takes
+    FieldProblem(f.nameProblem)
     ChangedMark(marks && f.nameChanged && !f.fresh, OnlineTexts.NAME) { f.undoName() }
     HoursEditor(f, marks, heading = Modifier.bringIntoViewRequester(hoursAt))
     OutlinedTextField(
@@ -248,8 +251,11 @@ private fun HoursBlock(
     var pasting by remember { mutableStateOf(false) }
     // item 34: after a paste whose AM or PM was worked out, until the hours are changed by hand
     var pasteNote by remember { mutableStateOf<String?>(null) }
+    // 0.1.43 (audit F81): what a day chip's tap did, when that is not plain (until the hours change again)
+    var dayNotice by remember { mutableStateOf<String?>(null) }
     val change: (HoursDraft) -> Unit = {
         pasteNote = null
+        dayNotice = null
         onChange(it)
     }
     Text(title, style = MaterialTheme.typography.titleSmall, modifier = titleModifier.padding(top = 8.dp).semantics { heading() })
@@ -268,7 +274,14 @@ private fun HoursBlock(
     }
     pasteNote?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("hours-paste-note$tag")) }
     TextButton(onClick = { pasting = true }, modifier = Modifier.heightIn(min = 48.dp).testTag("hours-paste$tag")) { Text(OnlineTexts.PASTE_HOURS) }
-    d.groups.forEachIndexed { gi, g -> DayGroupCard(d, gi, g, h24, onChange = change, onPick = { picking = it }) }
+    d.groups.forEachIndexed { gi, g ->
+        DayGroupCard(d, gi, g, h24, onChange = change, onPick = { picking = it }, onDay = { day ->
+            val t = d.tapDay(gi, day)
+            if (t.draft != d) change(t.draft)
+            dayNotice = t.notice
+        })
+    }
+    dayNotice?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 4.dp).testTag("hours-day-notice$tag")) }
     val closedDays = d.closedDays()
     if (closedDays.isNotEmpty()) {
         if (d.groups.isNotEmpty()) Text("${OnlineTexts.CLOSED_ON}: ${daysText(closedDays)}", style = MaterialTheme.typography.bodyLarge,
@@ -346,7 +359,7 @@ private fun setTime(d: HoursDraft, p: PickFor, m: Int): HoursDraft {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun DayGroupCard(d: HoursDraft, gi: Int, g: DayGroup, h24: Boolean, onChange: (HoursDraft) -> Unit, onPick: (PickFor) -> Unit) {
+private fun DayGroupCard(d: HoursDraft, gi: Int, g: DayGroup, h24: Boolean, onChange: (HoursDraft) -> Unit, onPick: (PickFor) -> Unit, onDay: (Int) -> Unit) {
     fun with(ng: DayGroup?): HoursDraft = d.copy(groups = d.groups.mapIndexedNotNull { i, x -> if (i == gi) ng else x })
     OutlinedCard(Modifier.fillMaxWidth().testTag("hours-group-$gi")) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -357,11 +370,8 @@ private fun DayGroupCard(d: HoursDraft, gi: Int, g: DayGroup, h24: Boolean, onCh
                     val on = day in g.days
                     FilterChip(
                         selected = on,
-                        onClick = {
-                            val days = if (on) g.days - day else (g.days + day).sorted()
-                            if (days.isEmpty()) return@FilterChip
-                            onChange(d.copy(groups = d.groups.mapIndexed { i, x -> if (i == gi) g.copy(days = days) else x.copy(days = x.days - day) }.filter { it.days.isNotEmpty() }))
-                        },
+                        // 0.1.43 (F81): HoursDraft.tapDay, which says when the tap did nothing or took the day from other hours
+                        onClick = { onDay(day) },
                         label = { Text(DAY_SHORT[day]) },
                         modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = DAY_LONG[day] + if (on) ", in these days" else ", not in these days" },
                     )
@@ -409,6 +419,10 @@ private fun RangeRow(r: TimeRange, h24: Boolean, days: String, onOpens: () -> Un
                     Text(closes, maxLines = 1)
                 }
             }
+        }
+        // 0.1.43 (audit F81): a closing before the opening is the next day: said under it, no dialog
+        OnlineTexts.rangeNote(r)?.let {
+            Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(start = 4.dp).testTag("$tag-next-day"))
         }
         if (onRemove != null) TextButton(onClick = onRemove, modifier = Modifier.heightIn(min = 48.dp)) { Text(OnlineTexts.REMOVE_TIME) }
     }

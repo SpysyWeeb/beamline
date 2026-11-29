@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 
 /** The cases of packbuilder/addresses/tests/test_addrlib.py (normaliser and parser), in Kotlin. */
 class AddressUnitTest {
@@ -134,5 +135,46 @@ class AddressUnitTest {
         assertTrue(lonL < -80.0)   // heading north, left is west
         assertEquals(0.0, Py.sum(doubleArrayOf()))
         assertEquals(1.0, Py.sum(doubleArrayOf(1e100, 1.0, -1e100)))   // Python 3.12: sum([1e100, 1.0, -1e100]) == 1.0
+    }
+
+    /**
+     * S3 (docs/next-round.md item 31): a house number estimated from the census range along a made-up street
+     * ([MiniPack]: Example Rd, its edge heading east, 100-198 even on the right, that is the south side).
+     */
+    @Test
+    fun aHouseNumberIsEstimatedFromTheRange(@TempDir dir: java.io.File) {
+        val south = MiniPack.LAT - 10 / 111_195.0
+        val north = MiniPack.LAT + 10 / 111_195.0
+        fun lon(t: Double) = MiniPack.LON - 0.005 + t * 0.01
+        val d = java.io.File(dir, "a").also { it.mkdirs() }
+        AddressIndex(MiniPack.addresses(d).path).use { idx ->
+            assertEquals("148", idx.estimateHouse("example rd", south, lon(0.5)))   // 149, odd on an even range: toward hn_from
+            assertEquals("150", idx.estimateHouse("example rd", south, lon(0.51)))
+            assertEquals("100", idx.estimateHouse("example rd", south, lon(0.0)))
+            assertEquals("198", idx.estimateHouse("example rd", south, lon(1.0)))
+            assertEquals("100", idx.estimateHouse("example rd", south, lon(-0.002)))   // past the edge's end: kept in the range
+            assertEquals("148", idx.estimateHouse("example rd", north, lon(0.5)))   // the other side: the edge's only range
+            assertNull(idx.estimateHouse("example rd", MiniPack.LAT - 70 / 111_195.0, lon(0.5)))   // beyond 60 m
+            assertNull(idx.estimateHouse("nowhere rd", south, lon(0.5)))                          // no street, no range
+            assertNull(idx.estimateHouse("example rd", Double.NaN, lon(0.5)))
+        }
+        val e = java.io.File(dir, "e").also { it.mkdirs() }
+        AddressIndex(MiniPack.addresses(e, edgeThere = false).path).use { idx ->
+            assertNull(idx.estimateHouse("example rd", south, lon(0.5)))                          // the range's edge is missing
+        }
+        // the street at a dropped pin: no address point there, so the range's estimate, flagged
+        SearchService(SearchEngine(MiniPack.search(d, lines = true).path), AddressIndex(MiniPack.addresses(d).path)).use { s ->
+            val n = s.nearStreet(south, lon(0.51))!!
+            assertEquals(101L, n.id)
+            assertEquals("150", n.house)
+            assertTrue(n.houseEstimated)
+            assertNull(s.nearStreet(MiniPack.LAT - 70 / 111_195.0, lon(0.51)))
+        }
+        // without the address file: the street only
+        SearchService(SearchEngine(MiniPack.search(d, lines = true).path), null).use { s ->
+            val n = s.nearStreet(south, lon(0.51))!!
+            assertNull(n.house)
+            assertEquals(false, n.houseEstimated)
+        }
     }
 }

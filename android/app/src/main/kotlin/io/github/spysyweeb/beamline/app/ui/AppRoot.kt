@@ -61,6 +61,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -137,6 +139,10 @@ import java.time.ZoneId
 class RootActions(
     val myLocation: () -> Unit,
     val openAppSettings: () -> Unit,
+    /** Audit F87 (0.1.43): Android's location page. */
+    val openLocationSettings: () -> Unit = {},
+    /** Audit F84d (0.1.43): the app's notification settings. */
+    val openNotificationSettings: () -> Unit = {},
 )
 
 /**
@@ -177,9 +183,18 @@ fun AppRoot(g: AppGraph, flows: AppFlows, frameRate: FrameRateRequest, screenMax
         val appUpdate by g.appUpdates.state.collectAsState()
         val appUpdateProblem by g.appUpdates.problem.collectAsState()
         val updatedNote by g.appUpdates.updatedNote.collectAsState()
+        // audit F16 (0.1.43): the install running, and the dialog before Android's "Install unknown apps" page
+        val appInstalling by g.appUpdates.installing.collectAsState()
+        val appAskPermission by g.appUpdates.askPermission.collectAsState()
+        // audit F84d: Settings' Notifications row; audit F85: the compass's accuracy while the map turns with it
+        val notificationsOn by g.notificationsOn.collectAsState()
+        val compassLow by g.compassLowAccuracy.collectAsState()
+        val compassFollow by g.director.compassFollow.collectAsState()
         val activity = androidx.compose.ui.platform.LocalContext.current as? android.app.Activity
         val showOnMap by g.getPacks.showOnMap.collectAsState()
         val mapStyle by g.mapStyle.collectAsState()
+        // S7: the newest fix, read only inside the distance keys' derivedStateOf (no recomposition per fix)
+        val latestFix = g.sharedPositions.latest.collectAsState()
         val now by produceState(System.currentTimeMillis()) {
             while (true) {
                 delay(500)
@@ -232,12 +247,15 @@ fun AppRoot(g: AppGraph, flows: AppFlows, frameRate: FrameRateRequest, screenMax
         LaunchedEffect(minute) { g.search.refreshHours() }
         // item 47: the drive time for the place window's Directions (the session answers in IDLE only)
         val hasFix by remember { g.sharedPositions.latest.map { it != null }.distinctUntilChanged() }.collectAsState(initial = false)
-        // P17: keyed on the point, so a dropped pin's street line coming in does not ask a second time
-        LaunchedEffect(sheetPlace?.point, trip.phase == Phase.IDLE, hasFix) {
+        // P17: keyed on the point, so a dropped pin's street line coming in does not ask a second time. Play test (0.1.43):
+        // asked again when the window's distance words change (the phone moved; read in a snapshot flow, so the root is
+        // not composed again for it), the session working it out again once the phone is 100 m from where it last did
+        LaunchedEffect(sheetPlace?.point, trip.phase == Phase.IDLE, hasFix, units) {
             val p = sheetPlace
             if (p != null && trip.phase == Phase.IDLE) {
-                delay(ESTIMATE_SETTLE_MS) // audit F26: a run of taps on places asks once, for the last one
-                g.session.send(NavIntent.Estimate(p))
+                // audit F26: a run of taps on places asks once, for the last one
+                TripGates.estimateAsks(snapshotFlow { sheetDistanceKey(g, flows, latestFix, p.point, units) }, ESTIMATE_SETTLE_MS)
+                    .collect { g.session.send(NavIntent.Estimate(p)) }
             }
         }
         var creditRowHeight by remember { mutableStateOf(0.dp) }
@@ -327,6 +345,12 @@ fun AppRoot(g: AppGraph, flows: AppFlows, frameRate: FrameRateRequest, screenMax
                 MapTopCard(safe, top = if (pillShown) pillHeight else statusBarTop + 8.dp, Modifier.align(Alignment.TopStart)) {
                     MessageCard((mapStyle as MapStyleState.Failed).message, night, "States" to flows::openStates, onDismiss = {})
                 }
+            } else if (flows.mapLoadFailed) {
+                // audit F61 (0.1.43): MapLibre refused the style, also without the own-changes layer
+                MapTopCard(safe, top = if (pillShown) pillHeight else statusBarTop + 8.dp, Modifier.align(Alignment.TopStart)) {
+                    MessageCard(io.github.spysyweeb.beamline.app.map.StyleLoads.FAILED_TEXT, night, "States" to flows::openStates,
+                        onDismiss = { flows.mapLoadFailed = false })
+                }
             }
 
             // ---- the top of the map (SP2); P1: clear of the bars and a cutout on every side
@@ -346,7 +370,9 @@ fun AppRoot(g: AppGraph, flows: AppFlows, frameRate: FrameRateRequest, screenMax
                         if (chip == null && flows.noMapHere) ChipButton(NO_MAP_HERE, night) { flows.openStates() }
                         // item 41: a downloaded update (a tap installs it; never while guiding), then "Updated to"
                         (appUpdate as? io.github.spysyweeb.beamline.download.AppUpdater.State.Ready)?.takeIf { !driving }?.let { r ->
-                            ChipButton(UpdateTexts.readyChip(r.update.versionName), night) { g.appUpdates.install(activity, guiding = driving) }
+                            // audit F16 (0.1.43): while Android installs it the chip says so and is not a button
+                            if (appInstalling) ChipLabel(UpdateTexts.installingChip(r.update.versionName), night)
+                            else ChipButton(UpdateTexts.readyChip(r.update.versionName), night) { g.appUpdates.install(activity, guiding = driving) }
                         }
                         updatedNote?.let { n -> ChipButton(io.github.spysyweeb.beamline.feature.states.MapChip(n, "$n. Tap to close"), night) { g.appUpdates.dismissUpdatedNote() } }
                     },
@@ -379,6 +405,10 @@ fun AppRoot(g: AppGraph, flows: AppFlows, frameRate: FrameRateRequest, screenMax
             val locationShown = !driving && !addStopShown &&
                 AppRules.locationFits(room, windowH.value, if (pillShown) pillEndBottom.value else statusBarTop.value)
             val locationMessage = flows.locationMessage
+            // audit F85 (0.1.43): while the map turns with the compass and its accuracy is low (OK hides it until the next time)
+            var compassHintHidden by remember { mutableStateOf(false) }
+            LaunchedEffect(compassLow, compassFollow) { if (!compassLow || !compassFollow) compassHintHidden = false }
+            val compassHint = compassFollow && compassLow && !compassHintHidden
             // item 52 (H4-H7): a handed-over link's note with "Add a state", after a location message
             val linkNote = flows.handoverNote
             MapBottomChrome(
@@ -386,6 +416,7 @@ fun AppRoot(g: AppGraph, flows: AppFlows, frameRate: FrameRateRequest, screenMax
                 modifier = Modifier.align(Alignment.BottomCenter),
                 message = when {
                     locationMessage != null -> messageSlot(locationMessage, night, actions) { flows.locationMessage = null }
+                    compassHint -> { { MessageCard(io.github.spysyweeb.beamline.app.location.HeadingGate.LOW_HINT, night, null) { compassHintHidden = true } } }
                     linkNote != null -> noteSlot(linkNote, night, onStates = { flows.handoverNote = null; flows.openStates() }) { flows.handoverNote = null }
                     else -> null
                 },
@@ -476,8 +507,11 @@ fun AppRoot(g: AppGraph, flows: AppFlows, frameRate: FrameRateRequest, screenMax
             // ---- the place sheet, above the route sheet and the trip bar (a marker or POI tapped
             // while a trip exists offers "Add stop"); measured so the credit stays above it.
             if (sheetShown) {
+                // S7 (0.1.43): the distance as the window shows it, from the newest fresh fix: the window is made again when
+                // those words change (not on every fix; the minute key stays for the hours)
+                val distanceKey by remember(sheetPlace, units) { derivedStateOf { sheetDistanceKey(g, flows, latestFix, sheetPlace?.point, units) } }
                 // SP19: rebuilt whenever the saved places change (savedPlaces is read here).
-                val base = remember(sheetPlace, savedPlaces, phase, set.generation, detailsLoaded, minute, online, outboxItems, ownChanges, trip.estimate, units) {
+                val base = remember(sheetPlace, savedPlaces, phase, set.generation, detailsLoaded, minute, online, outboxItems, ownChanges, trip.estimate, units, distanceKey) {
                     g.search.placeSheet(sheetPlace!!, flows.searchContext(), tripActive, driving, guiding = phase == Phase.GUIDING || phase == Phase.REROUTING)
                         // Batch O1: "Report a problem" while the switch is on and no trip is being driven (section 2)
                         .let { if (online.osmAllowed && !driving) it.copy(canReport = true, canAddPlace = it.place.source == PlaceSource.MAP_PIN) else it }
@@ -501,6 +535,8 @@ fun AppRoot(g: AppGraph, flows: AppFlows, frameRate: FrameRateRequest, screenMax
                     PlaceQuestions.withHoursCheck(base, allowed = online.osmAllowed && account != null && !driving, atPlace = atSheetPlace,
                         items = outboxItems, nowMs = System.currentTimeMillis(), zone = ZoneId.systemDefault())
                 }
+                // audit F25 (0.1.43): the edit waiting for a sign-in opens only over its own place's window
+                SideEffect { flows.openSheetOsm = sheet.osm }
                 // P7: on its side in the start panel; the call stays at its place, so a turn keeps the window's height
                 MapSheetBox(panel, safe, sheetMax, onHeight = { sheetHeight = it }, Modifier.align(sheetAlign)) {
                     CompositionLocalProvider(LocalSheetLag provides placeLag) { PlaceSheet(sheet, onEvent = { e -> flows.onSheetEvent(e, sheet) }) }
@@ -568,10 +604,16 @@ fun AppRoot(g: AppGraph, flows: AppFlows, frameRate: FrameRateRequest, screenMax
                             onCheckMapUpdates = { on -> g.updateOnline { it.withCheckMapUpdates(on) } },
                             appUpdates = g.appUpdates.available,
                             onCheckAppUpdates = { on -> g.updateOnline { it.withCheckAppUpdates(on) } },
-                            appUpdateLine = UpdateTexts.line(appUpdate, appUpdateProblem),
+                            appUpdateLine = UpdateTexts.line(appUpdate, appUpdateProblem, guiding = driving),
                             onCheckAppNow = { g.appUpdates.checkNow(g::guiding) },
-                            appUpdateReady = appUpdate is io.github.spysyweeb.beamline.download.AppUpdater.State.Ready,
+                            appUpdateReady = appUpdate is io.github.spysyweeb.beamline.download.AppUpdater.State.Ready && !appInstalling,
                             onInstallApp = { g.appUpdates.install(activity, guiding = driving) },
+                            // audits F17, F18 (0.1.43): Check now waits for the check running; the release's notes under the line
+                            appChecking = UpdateTexts.checking(appUpdate),
+                            appUpdateNotes = UpdateTexts.notes(appUpdate),
+                            // audit F84d: the Notifications row (read again when the app resumes)
+                            notificationsOn = notificationsOn,
+                            onNotifications = actions.openNotificationSettings,
                             reportsText = OnlineTexts.reportsCount(outboxItems),
                             accountName = account?.name,
                             signingIn = signingIn,
@@ -615,12 +657,12 @@ fun AppRoot(g: AppGraph, flows: AppFlows, frameRate: FrameRateRequest, screenMax
                                 onSpeedLimit = if (t != null && t.placeName == null && item == null && online.osmAllowed) ({ flows.speedFromReport(t) }) else null,
                                 onSend = { text, withName -> if (t != null) flows.sendNote(t, text, withName) },
                                 onSave = { text ->
-                                    if (item != null && outboxSending != item.id) g.outbox.change(item.id, text)
+                                    if (item != null && outboxSending != item.id) flows.changeReport(item.id, text)
                                     flows.pop(layer)
                                     flows.sendOutboxNow()
                                 },
                                 onDelete = {
-                                    if (item != null && outboxSending != item.id) g.outbox.delete(item.id)
+                                    if (item != null && outboxSending != item.id) flows.changeReport(item.id, null)
                                     flows.pop(layer)
                                 },
                                 onBack = { flows.pop(layer) },
@@ -638,7 +680,8 @@ fun AppRoot(g: AppGraph, flows: AppFlows, frameRate: FrameRateRequest, screenMax
                                 else flows.push(Layer.Report(null, it.id))
                             },
                             onOpenLink = { link -> flows.host?.openOutside(PlaceAction.WEBSITE, link) },
-                            onRemove = { g.outbox.delete(it.id) },
+                            // audit F81 (0.1.43): Remove offers Undo
+                            onRemove = flows::removeReport,
                             onSendNow = flows::sendOutboxNow,
                             onBack = { flows.pop(Layer.Reports) },
                         )
@@ -649,10 +692,8 @@ fun AppRoot(g: AppGraph, flows: AppFlows, frameRate: FrameRateRequest, screenMax
                                 e,
                                 onUpload = flows::uploadEdit,
                                 onOpenLink = { link -> flows.host?.openOutside(PlaceAction.WEBSITE, link) },
-                                onDelete = {
-                                    e.delete()
-                                    flows.closeEdit()
-                                },
+                                // the review of F72b: a Delete that cannot be written is said, the screen stays
+                                onDelete = { if (flows.formDelete(e::delete)) flows.closeEdit() },
                                 onClose = flows::closeEdit,
                             ) else LaunchedEffect(layer) { if (flows.stack.lastOrNull() == layer) flows.pop(layer) }
                         }
@@ -663,10 +704,7 @@ fun AppRoot(g: AppGraph, flows: AppFlows, frameRate: FrameRateRequest, screenMax
                                 sp,
                                 onUpload = flows::uploadSpeed,
                                 onOpenLink = { link -> flows.host?.openOutside(PlaceAction.WEBSITE, link) },
-                                onDelete = {
-                                    sp.delete()
-                                    flows.closeSpeed()
-                                },
+                                onDelete = { if (flows.formDelete(sp::delete)) flows.closeSpeed() },
                                 onClose = flows::closeSpeed,
                             ) else LaunchedEffect(layer) { if (flows.stack.lastOrNull() == layer) flows.pop(layer) }
                         }
@@ -678,10 +716,7 @@ fun AppRoot(g: AppGraph, flows: AppFlows, frameRate: FrameRateRequest, screenMax
                                 onUpload = flows::uploadAdd,
                                 onSame = flows::editInstead,
                                 onOpenLink = { link -> flows.host?.openOutside(PlaceAction.WEBSITE, link) },
-                                onDelete = {
-                                    a.delete()
-                                    flows.closeAdd()
-                                },
+                                onDelete = { if (flows.formDelete(a::delete)) flows.closeAdd() },
                                 onClose = flows::closeAdd,
                             ) else LaunchedEffect(layer) { if (flows.stack.lastOrNull() == layer) flows.pop(layer) }
                         }
@@ -696,6 +731,20 @@ fun AppRoot(g: AppGraph, flows: AppFlows, frameRate: FrameRateRequest, screenMax
             flows.uploadAsk?.let { UploadAskDialog(it, flows.uploadAskSurvey, flows::answerUpload) }
             flows.undoAsk?.let { UndoDialog(Undo.lines(it), flows::answerUndo) }
             if (flows.speedPicking) SpeedPickDialog(onPick = flows::pickSpeedWhileDriving, onDismiss = { flows.speedPicking = false })
+            // audit F4 (0.1.43): signed out, a speed limit fix asks to sign in (Sign in or Cancel; Cancel goes back to the form)
+            if (flows.signInForSpeed != null) SignInNeededDialog(
+                onSignIn = { flows.answerSignInForSpeed(signIn = true) },
+                onNote = {},
+                onCancel = { flows.answerSignInForSpeed(signIn = false) },
+                speed = true,
+            )
+            // audit F16 (0.1.43): Android's "Install unknown apps" page, explained first
+            if (appAskPermission) AlertDialog(
+                onDismissRequest = g.appUpdates::cancelPermission,
+                text = { Text(UpdateTexts.PERMISSION_FIRST) },
+                confirmButton = { TextButton(onClick = { activity?.let(g.appUpdates::openPermissionPage) ?: g.appUpdates.cancelPermission() }) { Text(UpdateTexts.CONTINUE) } },
+                dismissButton = { TextButton(onClick = g.appUpdates::cancelPermission) { Text(UpdateTexts.CANCEL) } },
+            )
             if (flows.signInFor != null) SignInNeededDialog(
                 onSignIn = { flows.answerSignIn(signIn = true, note = false) },
                 onNote = { flows.answerSignIn(signIn = false, note = true) },
@@ -715,7 +764,7 @@ fun AppRoot(g: AppGraph, flows: AppFlows, frameRate: FrameRateRequest, screenMax
                         TextButton(onClick = {
                             flows.confirm = null
                             c.onGo()
-                        }) { Text("Go") }
+                        }) { Text(c.confirmLabel) }
                     },
                     dismissButton = { TextButton(onClick = { flows.confirm = null }) { Text("Cancel") } },
                 )
@@ -763,8 +812,26 @@ fun AppRoot(g: AppGraph, flows: AppFlows, frameRate: FrameRateRequest, screenMax
         // R4: the bar goes after END_UNDO_MS, or at once when a new trip begins; then the End is final
         LaunchedEffect(flows.tripEnded) {
             if (flows.tripEnded != null) {
-                delay(END_UNDO_MS)
+                // audit F84a: after an End from the notification, the rest of its time
+                delay(flows.endBarMs)
                 flows.tripEnded = null
+            }
+        }
+        // audit F79 (0.1.43): the speed picker closes by itself after 8 s, or when the trip leaves GUIDING
+        LaunchedEffect(flows.speedPicking, phase == Phase.GUIDING) {
+            if (!flows.speedPicking) return@LaunchedEffect
+            if (phase != Phase.GUIDING) {
+                flows.speedPicking = false
+                return@LaunchedEffect
+            }
+            delay(SPEED_PICK_MS)
+            flows.speedPicking = false
+        }
+        // audit F18 (0.1.43): "Updated to" goes by itself
+        LaunchedEffect(updatedNote) {
+            if (updatedNote != null) {
+                delay(io.github.spysyweeb.beamline.app.update.UpdateRules.UPDATED_CHIP_MS)
+                g.appUpdates.dismissUpdatedNote()
             }
         }
         // W3: the Undo offer goes after UNDO_BAR_MS, or the longer time the phone's accessibility settings ask for
@@ -841,7 +908,9 @@ fun AppRoot(g: AppGraph, flows: AppFlows, frameRate: FrameRateRequest, screenMax
         // address has none: no question).
         val arrived = trip.phase == Phase.ARRIVED
         val destination = trip.stops.lastOrNull()?.place
-        val destSheet = remember(arrived, destination, detailsLoaded, ownChanges, minute, set.generation) {
+        // S7: the destination's window follows the shown distance too
+        val destDistanceKey by remember(destination, units) { derivedStateOf { sheetDistanceKey(g, flows, latestFix, destination?.point, units) } }
+        val destSheet = remember(arrived, destination, detailsLoaded, ownChanges, minute, set.generation, destDistanceKey) {
             if (!arrived || destination == null) null
             else g.search.placeSheet(destination, flows.searchContext(), tripActive = false, driving = true, guiding = false)
                 .let { it.copy(osm = g.osmFor(it.osm)) }
@@ -867,15 +936,34 @@ fun AppRoot(g: AppGraph, flows: AppFlows, frameRate: FrameRateRequest, screenMax
             if (!mapShown) return@LaunchedEffect
             flows.closeStates()
             flows.cameraRequest = CameraTarget(fit = p.bounds, padding = EdgeInsetsDp(32f, 32f, 32f, 32f))
-            flows.snackbar = "${p.name} is ready."
+            // audit F87 (0.1.43): before location is allowed the line offers "Show my location" (asked in context)
+            if (g.positions.hasPermission()) flows.snackbar = "${p.name} is ready." else flows.locationMessage = LocationMessage.ready(p.name)
             g.getPacks.showOnMapDone()
         }
     }
 }
 
-/** The bottom row's location message ("Location is off ...") with its action (MapBottomChrome's message slot). */
-private fun messageSlot(m: String, night: Boolean, actions: RootActions, onDismiss: () -> Unit): @Composable () -> Unit = {
-    MessageCard(m, night, if (m.contains("app's settings")) "App settings" to actions.openAppSettings else null, onDismiss)
+/**
+ * The bottom row's location message ("Location is off ...") with its action (MapBottomChrome's message slot). Audit F87
+ * (0.1.43): the button comes from the message's kind, never from its words.
+ */
+private fun messageSlot(m: LocationMessage, night: Boolean, actions: RootActions, onDismiss: () -> Unit): @Composable () -> Unit = {
+    val act: (() -> Unit)? = when (m.kind.action) {
+        LocationMessage.Action.NONE -> null
+        LocationMessage.Action.APP_SETTINGS -> actions.openAppSettings
+        LocationMessage.Action.NOTIFICATION_SETTINGS -> actions.openNotificationSettings
+        LocationMessage.Action.LOCATION_SETTINGS -> actions.openLocationSettings
+        LocationMessage.Action.SHOW_MY_LOCATION -> ({ onDismiss(); actions.myLocation() })
+    }
+    MessageCard(m.text, night, m.actionLabel?.let { label -> act?.let { label to it } }, onDismiss)
+}
+
+/** S7 (0.1.43): the distance the place window at [point] shows, from the newest fix while it is fresh (searchContext's rule). */
+private fun sheetDistanceKey(g: AppGraph, flows: AppFlows, fix: androidx.compose.runtime.State<io.github.spysyweeb.beamline.location.Fix?>,
+                             point: io.github.spysyweeb.beamline.api.model.GeoPoint?, units: io.github.spysyweeb.beamline.units.UnitFormatter): String? {
+    val p = point ?: return null
+    val f = fix.value?.takeIf { flows.fresh(it) } ?: return null
+    return TripGates.sheetDistanceKey(io.github.spysyweeb.beamline.api.model.GeoPoint(f.lat, f.lon), p, units)
 }
 
 /** Item 52: the line about a handed-over link, with "Add a state" when it helps; TalkBack says it when it comes. */
@@ -943,6 +1031,8 @@ internal fun areaChip(state: AppFlows.AreaSearch, query: String) = when (state) 
     AppFlows.AreaSearch.OFFERED -> io.github.spysyweeb.beamline.feature.states.MapChip("Search this area", "Search this area for $query")
     AppFlows.AreaSearch.SEARCHING -> io.github.spysyweeb.beamline.feature.states.MapChip("Searching this area…", "Searching this area for $query")
     AppFlows.AreaSearch.NONE_HERE -> io.github.spysyweeb.beamline.feature.states.MapChip("Nothing found in this area", "Nothing found for $query in this area. Move the map to search again")
+    // audit F9 (0.1.43): a pack could not be read; a tap searches the area again
+    AppFlows.AreaSearch.FAILED -> io.github.spysyweeb.beamline.feature.states.MapChip("Could not search this area · Try again", "Could not search this area for $query. Tap to try again")
 }
 
 internal val NO_MAP_HERE = io.github.spysyweeb.beamline.feature.states.MapChip("No map for this area. Add a state.", "No map for this area. Add a state. Opens States")
@@ -955,6 +1045,8 @@ internal const val CONTINUING_TRIP = "Continuing the trip..."
 internal const val UNDO = "Undo"
 /** Longer than the session's 15 s wait for a fix before it offers the trip again. */
 internal const val CONTINUING_CAP_MS = 20_000L
+/** Audit F79 (0.1.43): the speed picker opened by a tap on the sign closes by itself after this. */
+internal const val SPEED_PICK_MS = 8_000L
 /** Audit F28: the drive screens' saved state while a screen covers them. */
 private const val DRIVE_STATE_KEY = "drive"
 /** Item 51: the drive overlay drawn over the stop results (its own saved state; the main one's is kept meanwhile). */

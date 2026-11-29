@@ -175,9 +175,19 @@ function drivingLayer(variant, flavorName, source) {
   };
 }
 
-// Route shields by network (assets/shields/shields.json): icon, numeral colour.
+// Route shields by network (assets/shields/shields.json): icon, numeral colour. Only networks that
+// start with network_prefix (the US route numbering) get a shield: others, such as the Lake Erie
+// Circle Tour (GLCT, ref LECT), would get the generic fallback with a text that is no route number.
+// check_shields_filter.mjs evaluates the result.
 function patchShields(variant, layer) {
   const s = cfg.shield_style;
+  const prefix = shieldsCfg.network_prefix;
+  if (typeof prefix !== "string" || !prefix) throw new Error("shields.json: network_prefix missing");
+  for (const rule of shieldsCfg.networks) {
+    for (const n of rule.networks) if (!n.startsWith(prefix)) throw new Error(`shields.json: network ${n} does not start with ${prefix}`);
+  }
+  if (layer.filter?.[0] !== "all") throw new Error("roads_shields filter changed upstream; check the network prefix test");
+  layer.filter.push(["==", ["slice", ["to-string", ["get", "network"]], 0, prefix.length], prefix]);
   const nameFor = (shield) => ["concat", `${shield}-`, ["length", ["get", "shield_text"]], "char"];
   const icon = ["match", ["get", "network"]];
   const color = ["match", ["get", "network"]];

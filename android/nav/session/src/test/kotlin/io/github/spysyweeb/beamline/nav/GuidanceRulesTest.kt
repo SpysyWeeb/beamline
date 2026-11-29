@@ -28,9 +28,21 @@ class GuidanceRulesTest {
             originMaxAgeS = 30.0, originMaxAccuracyM = 100.0, waitForFixS = 15.0, planCoalesceMs = 300, maxStops = 9, problemHoldS = 8.0,
             announceHighwayM = listOf(3218.688, 804.672), announceOtherM = listOf(804.672, 152.4), announceNowS = 6.0,
             resumeMaxAgeS = 1800.0, resumeRefreshS = 30.0, notificationMinIntervalS = 5.0, tickS = 1.0,
+            arriveAutoEndS = 300.0,
         )
         assertEquals(want, r)
         assertEquals(r, GuidanceRules.parse(text))
+    }
+
+    /** Audit F83 (0.1.43): arrival.auto_end_s, read from the file (rule A3), never a silent default. */
+    @Test
+    fun `arrival auto_end_s is read from the file, and a missing or negative one is refused`() {
+        assertTrue(text.contains("\"stop_card_s\": 8, \"auto_end_s\": 300}"), "the bundled copy has auto_end_s 300")
+        assertEquals(120.0, GuidanceRules.parse(text.replace("\"auto_end_s\": 300", "\"auto_end_s\": 120")).arriveAutoEndS)
+        assertEquals(0.0, GuidanceRules.parse(text.replace("\"auto_end_s\": 300", "\"auto_end_s\": 0")).arriveAutoEndS, "0: never")
+        refused(text.replace(", \"auto_end_s\": 300", ""), "missing in arrival: [auto_end_s]")
+        refused(text.replace("\"auto_end_s\": 300", "\"auto_end_s\": -1"), "arrival.auto_end_s must be a number of at least 0")
+        refused(text.replace("\"auto_end_s\": 300", "\"auto_end_s\": \"300\""), "arrival.auto_end_s is not a number")
     }
 
     @Test

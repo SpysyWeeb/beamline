@@ -75,6 +75,11 @@ internal class FakeSearcher : PackSearcher {
         askedAt.add(name to point)
         return detailsByName[name]
     }
+    /** Audit F54: the generations installedChanged was told of, with the thread it ran on. */
+    val changed = ArrayList<Pair<Long, String>>()
+    override fun installedChanged(set: InstalledSet) {
+        changed.add(set.generation to Thread.currentThread().name)
+    }
 }
 
 /**
@@ -405,14 +410,52 @@ class SearchFeatureTest {
         assertEquals(Texts.NO_SEARCH_DATA, ui.message)
     }
 
+    /** Audit F9: a search that could not read the map data says so (not "No places found"); typing again or Enter searches again. */
     @Test
-    fun aPackThatFailsGivesNoResultsNotAnEndlessSearch() {
+    fun aPackThatFailsSaysSoAndTheNextKeystrokeSearchesAgain() {
         fake.answers = { throw IllegalStateException("database is closed") }
         f.open(SearchMode.GO_TO, gps)
         type("sheetz")
         settle()
         assertEquals(SearchPhase.NO_RESULTS, ui.phase)
+        assertEquals("Search could not read the map data. Try again.", ui.message)
+        assertEquals(Texts.SEARCH_FAILED, ui.message)
+        assertNull(ui.noResultsHint)
+        // Enter asks again (the failed answer is not kept as the text's rows)
+        f.onEvent(SearchEvent.Submit)
+        settle()
+        assertEquals(listOf("sheetz", "sheetz"), fake.asked)
+        // the next keystroke searches again, and a good answer clears the line
+        fake.answers = { listOf(row(12, "Millcreek Mall", MALL)) }
+        type("sheetz ")
+        settle()
+        assertEquals(SearchPhase.RESULTS, ui.phase)
+        assertNull(ui.message)
+        // a good answer with no rows is "No places found" again, with its hint
+        fake.answers = { emptyList() }
+        type("sheetzz")
+        settle()
         assertEquals(Texts.NO_RESULTS, ui.message)
+        assertEquals(Texts.NO_RESULTS_HINT, ui.noResultsHint)
+    }
+
+    /** Audit F54: a new installed generation is passed to the packs on the search dispatcher (HubSearcher lets go of the old handles). */
+    @Test
+    fun aNewGenerationIsPassedToThePacks() {
+        settle()
+        assertEquals(listOf(1L), fake.changed.map { it.first })
+        installed.value = noRouting()
+        settle()
+        assertEquals(listOf(1L, 2L), fake.changed.map { it.first })
+        // HubSearcher never makes its hub only to let go of it
+        var made = 0
+        val hub = HubSearcher { made++; io.github.spysyweeb.beamline.search.SearchHub(expectedFingerprint = null, warmUp = false) }
+        hub.installedChanged(withMaps())
+        assertEquals(0, made)
+        assertFalse(hub.hubMade)
+        hub.hasSearchData(InstalledSet(4, true, emptyList(), null))
+        hub.installedChanged(withMaps())
+        assertEquals(1, made)
     }
 
     // ---------------------------------------------------------------- picks and modes

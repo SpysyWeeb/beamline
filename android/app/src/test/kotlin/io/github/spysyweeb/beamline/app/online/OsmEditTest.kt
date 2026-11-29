@@ -591,10 +591,10 @@ class OsmEditTest {
         assertEquals("Undone · changeset 901", OnlineTexts.state(u1, sending = false))
         assertTrue(store.byId("e1")!!.edit!!.undone)
         assertEquals(listOf("phone"), store.byId("u1")!!.edit!!.sentAfter!!.keys.toList())
-        // a PUT that never reached OSM goes again as usual
+        // a PUT that never reached OSM goes again as usual (0.1.43, F72e: a 503 is "busy", the item waits)
         store.add(editItem("e2", version, mapOf("website" to "https://example.com")))
         putStatuses += 503
-        assertTrue(sender(store).sendWaiting().offline)
+        assertEquals(1, sender(store).sendWaiting().busy)
         assertEquals(null, tags["website"])
         seen.clear()
         assertEquals(1, sender(store).sendWaiting().sent)

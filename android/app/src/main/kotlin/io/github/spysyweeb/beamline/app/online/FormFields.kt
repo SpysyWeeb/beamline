@@ -195,9 +195,15 @@ class FormFields(start: FormValues = FormValues(null, null, null, null)) {
         else -> hours2.text().takeIf { it.isNotEmpty() }
     }
 
-    /** The website as written to OSM: "https://" added to an address without its scheme. */
-    fun websiteText(): String? = website.trim().takeIf { it.isNotEmpty() }?.let { w ->
-        if (w.startsWith("http://", true) || w.startsWith("https://", true)) w else "https://$w"
+    /**
+     * The website as written to OSM: "https://" added to an address without its scheme. 0.1.43 (audit F73): as
+     * [phoneText], a website the place already had and the user did not touch stays exactly as it was.
+     */
+    fun websiteText(): String? {
+        if (!fresh && !websiteChanged) return website.takeIf { it.isNotBlank() }
+        return website.trim().takeIf { it.isNotEmpty() }?.let { w ->
+            if (w.startsWith("http://", true) || w.startsWith("https://", true)) w else "https://$w"
+        }
     }
 
     /**
@@ -214,8 +220,14 @@ class FormFields(start: FormValues = FormValues(null, null, null, null)) {
         return if (t != phone.trim()) Checks.SAVED_AS + t else null
     }
 
-    val phoneProblem: String? get() = Checks.phone(phone)
-    val websiteProblem: String? get() = Checks.website(website)
+    /** 0.1.43 (audit F77): a name longer than OSM takes ([Checks.TOO_LONG]), or null. */
+    val nameProblem: String? get() = if (OsmLimits.tooLong(name.trim())) Checks.TOO_LONG else null
+    val phoneProblem: String? get() = Checks.phone(phone) ?: if (OsmLimits.tooLong(phoneText().trim())) Checks.TOO_LONG else null
+    // the scheme the app adds counts too
+    val websiteProblem: String? get() = Checks.website(website) ?: if (OsmLimits.tooLong(websiteText()?.trim())) Checks.TOO_LONG else null
+
+    /** 0.1.43 (audit F77): the hours as OSM text would be longer than OSM takes (shown as hours that cannot be written). */
+    val hoursTooLong: Boolean get() = OsmLimits.tooLong(hoursText()) || OsmLimits.tooLong(moreHoursText())
 }
 
 /** The plain checks of phone and website as they are typed (batch O3, item 24 e). Null: fine (or empty). */
@@ -223,6 +235,8 @@ object Checks {
     const val PHONE = "A phone number has 10 digits, like 814-555-0123, or starts with + and the country code."
     const val WEBSITE = "A website looks like example.com or https://example.com/page, with no spaces."
     const val SAVED_AS = "Saved as "
+    /** 0.1.43 (audit F77): OSM takes at most 255 characters in a value ([OsmLimits]). */
+    const val TOO_LONG = "At most 255 characters."
 
     /**
      * A phone number in the form OpenStreetMap asks for (the wiki's Key:phone: the international form with

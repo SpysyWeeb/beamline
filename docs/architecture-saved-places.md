@@ -331,13 +331,16 @@ it.
   S7, `tripActive`). For every place, saved or not, the app handles `PlanTrip` and the sheet's
   "Directions" by phase:
   - IDLE → `PlanTo`.
-  - RESUME_OFFERED → a dialog **"Drop your trip to {destination} and go to {name}?"**
-    ({destination}: `ResumeUi.destinationName`) with **"Cancel"** and **"Go"**; Go sends
-    `DiscardResume`, then `PlanTo`. The offer follows a crash or a kill, often minutes into a drive,
+  - RESUME_OFFERED → a dialog **"Drop your trip to {destination} and go to {name}? You cannot undo
+    this."** ({destination}: `ResumeUi.destinationName`) with **"Cancel"** and **"Drop trip"** (audit
+    F32, 0.1.43: the button names the act; it was "Go"); "Drop trip" sends `DiscardResume`, then
+    `PlanTo`. The offer follows a crash or a kill, often minutes into a drive,
     and `DiscardResume` deletes `trip.json` (`docs/architecture.md` R1), so it is never dropped without a word.
   - PLANNING, CHOOSING → `PlanTo` (it replaces the plan, which is not yet a drive).
-  - GUIDING, REROUTING → a dialog **"End this trip and go to {name}?"** with **"Cancel"** and
-    **"Go"**; Go sends `End`, then `PlanTo`.
+  - GUIDING, REROUTING → a dialog **"End this trip and go to {name}? You cannot undo this."** with
+    **"Cancel"** and **"End trip"** (F32; it was "Go"); "End trip" sends `End`, then `PlanTo`. No Undo
+    on this path: the next trip starts planning at once, and the session's `UndoEnd` works only before
+    any other intent.
   - ARRIVED → `Done`, then `PlanTo`, with no dialog: the trip has already ended (`docs/architecture.md` A3).
 
   This filled a gap of `docs/architecture.md` (what "Directions" does while a trip exists; now its

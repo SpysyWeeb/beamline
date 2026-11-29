@@ -124,7 +124,7 @@ class SearchEngine(
                 "search database $dbPath has schema version ${meta["schema_version"]}; this app reads version " +
                     "$SCHEMA_VERSION. Install a matching pack."
             }
-            bbox =meta["bbox"]?.let { b -> b.split(",").map { it.trim().toDouble() }.toDoubleArray() }
+            bbox = parseBbox(meta["bbox"])
             val tableNames = db.query("SELECT name FROM sqlite_master WHERE type = 'table'").map { it[0] as String }.toSet()
             hasPoiPrefix = "poi_prefix" in tableNames
             hasPoiDoor = "poi_door" in tableNames
@@ -601,7 +601,8 @@ class SearchEngine(
         return rows
     }
 
-    private fun ftsMatch(options: List<List<String>>, partial: Boolean, lastRaw: String?): String {
+    /** [wholeLast]: more alternatives of the last word, as whole words even when it is a prefix (S6: the folded plural of a half-typed word). */
+    private fun ftsMatch(options: List<List<String>>, partial: Boolean, lastRaw: String?, wholeLast: List<String> = emptyList()): String {
         val parts = ArrayList<String>()
         for ((i, opts) in options.withIndex()) {
             var alts = opts.map { ftsQuote(it) }
@@ -609,6 +610,7 @@ class SearchEngine(
                 alts = alts.map { "$it*" }
                 if (!lastRaw.isNullOrEmpty() && lastRaw !in opts) alts = alts + (ftsQuote(lastRaw) + "*")
             }
+            if (i == options.size - 1) alts = alts + wholeLast.filter { it !in opts }.map { ftsQuote(it) }
             parts.add(if (alts.size == 1) alts[0] else "(" + alts.joinToString(" OR ") + ")")
         }
         return parts.joinToString(" AND ")
@@ -947,6 +949,21 @@ class SearchEngine(
         return best
     }
 
+    /**
+     * S3 (0.1.43): the house-number join key of street entry [eid] (street.addr_key: the addresses track's street_key of
+     * its name), or null (not a street, a pack without the key). Kotlin only, like [streetShape].
+     */
+    fun addrKeyOf(eid: Long): String? {
+        if (!hasAddrKey || eid <= 0) return null
+        return (db.first("SELECT addr_key FROM street WHERE entry_id = ?", eid)?.get(0) as String?)?.ifEmpty { null }
+    }
+
+    /** The entry's box (minlat, maxlat, minlon, maxlon), null when it has none (query.py bbox_of). */
+    private fun rtreeBox(eid: Long): DoubleArray? {
+        val r = db.first("SELECT minlat, maxlat, minlon, maxlon FROM entry_rtree WHERE id = ?", eid) ?: return null
+        return doubleArrayOf(num(r[0]), num(r[1]), num(r[2]), num(r[3]))
+    }
+
     private fun bboxOf(eid: Long): DoubleArray {
         val r = db.first("SELECT minlat, maxlat, minlon, maxlon FROM entry_rtree WHERE id = ?", eid)!!
         return doubleArrayOf(num(r[0]), num(r[1]), num(r[2]), num(r[3]))
@@ -1070,7 +1087,38 @@ class SearchEngine(
         if (conn != null) {
             variants.add(whole to true)
         } else {
-            if (head.size >= 2 && !wholeKnown) {
+            var townZip = false
+            var zipSplit = head.size >= 3 && !wholeKnown && ZIP5_RE.matches(head.last())
+            if (zipSplit) {
+                // the words before the ZIP that are themselves a place or a known name ("west chester, pa 19380",
+                // "university of pittsburgh 15213") stay the head and the ZIP the place, as below (this split would
+                // read the last of them as the town: Chester, Pittsburgh) (query.py)
+                val before = Phrase(head.dropLast(1), false, stop, norm)
+                zipSplit = !(knownPhrase(before.key) || placeLookup(before.key, user, suffixes = false).isNotEmpty())
+            }
+            if (zipSplit) {
+                // "123 peach st, erie, pa 16501", "123 peach st erie 16501": a ZIP that ends the words after a town is
+                // part of the place; the head is the words before the town, the town and the ZIP are both context
+                // places (the town first: it is the anchor) (query.py)
+                for (k in intArrayOf(3, 2, 1)) {
+                    if (head.size - k - 1 < 1) continue
+                    val townWords = head.subList(head.size - 1 - k, head.size - 1)
+                    val town = Phrase(townWords, false, stop, norm)
+                    val rest = Phrase(head.subList(0, head.size - 1 - k), false, stop, norm)
+                    if (town.key.length < 3) continue
+                    val restTyped = categoryLookup(rest.key).isNotEmpty() || brandLookup(rest.key).isNotEmpty()
+                    val pl = placeLookup(town.key, user, suffixes = false).filter { it.type in rk.contextPlaceTypes || restTyped }
+                    if (pl.isEmpty()) continue
+                    val zp = placeLookup(head.last(), user, suffixes = false).filter { it.type == "zip" }
+                    ctxPlaces = pl.take(1) + zp.take(1) + pl.drop(1)
+                    labels.add(ParseLabel(townWords.joinToString(" "), "place", match = pl[0].name))
+                    if (zp.isNotEmpty()) labels.add(ParseLabel(head.last(), "place", match = zp[0].name))
+                    variants.add(rest to true)
+                    townZip = true
+                    break
+                }
+            }
+            if (head.size >= 2 && !wholeKnown && !townZip) {
                 for (k in intArrayOf(3, 2, 1)) {
                     if (head.size - k < 1) continue
                     val tail = Phrase(head.takeLast(k), false, stop, norm)
@@ -1223,10 +1271,26 @@ class SearchEngine(
             if (outCov == true && catRows == 0 && cats.values.any { it >= 1.0 }) return
             val nameScale = if (exactClass) rk.wNameWhenCategoryOrBrand
             else if (cats.isNotEmpty() || brands.isNotEmpty()) rk.wNameWhenCategoryOrBrandPrefix else 1.0
+            // plurals (ranking.json plural_fold): each word's folded form is an alternative of it, for the FTS
+            // candidates and the tiers ("donuts" finds "Donut Connection"); a row's tier is the better of the two.
+            // A last word that may be half typed is a prefix, but its folded form only a whole word: "cars" must
+            // not become the prefix "car" (Carnegie, Carroll)
+            val lastOpen = ph.partial && !fuzzy
+            var folded = options.mapIndexed { i, o ->
+                (o + if (lastOpen && i == options.size - 1) emptyList() else o.map { pluralFold(it, rk.pluralFold) }).distinct()
+            }
+            val wholeLast = if (lastOpen) options.last().map { pluralFold(it, rk.pluralFold) }.distinct() else emptyList()
+            var keyFold = best.joinToString(" ") { pluralFold(it, rk.pluralFold) }
+            val foldLast = if (lastOpen) pluralFold(best.last(), rk.pluralFold) else best.last()
             val rows = if (!fuzzy && ph.partial && best.size == 1 && keyRaw.length <= rk.shortPrefixChars) {
                 shortPrefixCandidates(keyRaw, vAnchor)
             } else {
-                fts(ftsMatch(options, ph.partial && !fuzzy, if (!fuzzy) ph.lastRaw else null), vAnchor)
+                fts(ftsMatch(folded, ph.partial && !fuzzy, if (!fuzzy) ph.lastRaw else null, wholeLast), vAnchor)
+            }
+            if (keyFold != key && rows.any { nameTier(key, it) == "exact" }) {
+                // a name that is exactly the typed words ("st marys": Saint Marys) is not read as a plural
+                folded = options
+                keyFold = key
             }
             val cb = if (useCtx) ctxBonus(rows) else emptyMap()
             val catCodes = cats.keys.map { catCode.getValue(it) }.toSet()
@@ -1235,7 +1299,11 @@ class SearchEngine(
             else emptySet()
             for (r in rows) {
                 if (r.kind == KIND_POI && (r.type in catCodes || r.key in generic)) continue
-                var tier = if (fuzzy) fuzzyTier(options, r) else nameTier(key, r)
+                var tier = if (fuzzy) fuzzyTier(folded, r) else nameTier(key, r)
+                if (!fuzzy && keyFold != key && (foldLast == best.last() || hasWord(r, foldLast))) {
+                    val t3 = nameTier(keyFold, r)
+                    if (TIER_ORDER.indexOf(t3) < TIER_ORDER.indexOf(tier)) tier = t3
+                }
                 if (prefixOk && keyRaw != key) {
                     val t2 = nameTier(keyRaw, r)
                     if (TIER_ORDER.indexOf(t2) < TIER_ORDER.indexOf(tier)) tier = t2
@@ -1312,6 +1380,25 @@ class SearchEngine(
             results.addAll(crossings(text, user).take(lim))
             if (results.isNotEmpty()) labels.add(ParseLabel(text.trim(), "crossing", match = results[0].title))
         }
+        // S4: a place the words name that is not a municipality or a county (a town or village in a township, a
+        // hamlet, a neighbourhood, a ZIP) is no row's municipality: a row is in it when it lies in the place's box
+        // or the pack links the row to it (context: its postal town or ZIP, or a populated place near it); not in
+        // it when it is more than search.in_place_far_km from the box of each such place; else not known (null)
+        val others: List<Pair<Long, DoubleArray>> = ctxPlaces.take(3).filter { it.muni != it.id && it.type != "county" }
+            .map { it.id to (rtreeBox(it.id) ?: doubleArrayOf(it.lat, it.lat, it.lon, it.lon)) }
+        fun inPlace(r: Entry): Boolean? {
+            if (ctxIds.isEmpty()) return null
+            if (r.muni in ctxIds || r.county in ctxIds || r.id in ctxIds) return true
+            if (others.isEmpty()) return false
+            if (others.any { (_, bb) -> bb[0] <= r.lat && r.lat <= bb[1] && bb[2] <= r.lon && r.lon <= bb[3] }) return true
+            val ids = others.map { it.first }
+            if (db.first("SELECT 1 FROM context WHERE entry_id = ? AND place_id IN (${ids.joinToString(",") { "?" }}) " +
+                    "AND weight > 0 LIMIT 1", r.id, *ids.toTypedArray()) != null) return true
+            if (others.all { (_, bb) ->
+                    Geo.haversineKm(r.lat, r.lon, minOf(maxOf(r.lat, bb[0]), bb[1]), minOf(maxOf(r.lon, bb[2]), bb[3])) > rk.inPlaceFarKm
+                }) return false
+            return null
+        }
         for (c in ranked) {
             if (results.size >= lim) break
             val r = c.row
@@ -1361,6 +1448,7 @@ class SearchEngine(
                 categoryId = r.type, categoryLabel = cat, lat = rlat, lon = rlon,
                 distanceKm = d?.let { Py.round(it, 2) }, brandId = r.brand, address = address,
                 score = Py.round(c.score, 4), how = c.how, tier = c.tier,
+                inPlace = inPlace(r),
             ))
             if (results.size >= lim) break
         }
@@ -1525,6 +1613,20 @@ class SearchEngine(
             "SELECT count(*) FROM entry INDEXED BY entry_place_key WHERE kind = 1 AND name_key >= ''",
         )
 
+        /**
+         * Audit F56: the pack's meta bbox as exactly four finite numbers (minlat, maxlat, minlon, maxlon); anything
+         * else is no bbox (out of coverage unknown), so a short or broken value never breaks position queries
+         * (query.py parse_bbox).
+         */
+        fun parseBbox(text: String?): DoubleArray? {
+            if (text.isNullOrEmpty()) return null
+            val parts = text.split(",")
+            if (parts.size != 4) return null
+            val v = DoubleArray(4)
+            for ((i, t) in parts.withIndex()) v[i] = t.trim().toDoubleOrNull()?.takeIf { it.isFinite() } ?: return null
+            return v
+        }
+
         fun validPosition(lat: Double?, lon: Double?): LatLon? {
             if (lat == null || lon == null) return null
             if (!lat.isFinite() || !lon.isFinite() || abs(lat) > 90 || abs(lon) > 180) return null
@@ -1557,6 +1659,27 @@ class SearchEngine(
                 prev = cur
             }
             return prev[lb]
+        }
+
+        /**
+         * A query word with its plural folded by ranking.json plural_fold ([rule]; "donuts" -> "donut", "fries" -> "fry",
+         * "churches" -> "church", "glasses" -> "glass"); a short word, or one that ends as a singular does ("bus",
+         * "tennis", "glass"), as it is; every word as it is without the rule (query.py plural_fold).
+         */
+        fun pluralFold(word: String, rule: Ranking.PluralFold?): String {
+            if (rule == null) return word
+            val n = word.codePointCount(0, word.length)   // Python's len(): code points
+            if (n < rule.minLength || rule.keepEndings.any { word.endsWith(it) }) return word
+            for (e in rule.endings) {
+                if (word.endsWith(e.from) && n >= e.minLength) return word.dropLast(e.from.length) + e.to
+            }
+            return word
+        }
+
+        /** Whether one of [row]'s names has [word] as a whole word (query.py has_word). */
+        fun hasWord(row: Entry, word: String): Boolean {
+            val keys = listOf(row.key) + (if (!row.alt.isNullOrEmpty()) row.alt.split("|") else emptyList())
+            return keys.any { it.isNotEmpty() && word in Py.split(it.trimStart('~')) }
         }
 
         fun nameTier(q: String, row: Entry): String? {

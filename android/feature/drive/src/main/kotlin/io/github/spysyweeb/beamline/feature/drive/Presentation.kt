@@ -11,6 +11,7 @@ import io.github.spysyweeb.beamline.api.nav.ManeuverKind
 import io.github.spysyweeb.beamline.api.nav.Origin
 import io.github.spysyweeb.beamline.api.nav.Phase
 import io.github.spysyweeb.beamline.api.nav.ProblemKind
+import io.github.spysyweeb.beamline.api.nav.RouteStep
 import io.github.spysyweeb.beamline.api.nav.TripEvent
 import io.github.spysyweeb.beamline.api.nav.TripState
 import io.github.spysyweeb.beamline.units.UnitFormatter
@@ -137,11 +138,14 @@ internal object Presentation {
                 (trip.origin as? Origin.FromPlace)?.let { o -> DriveTexts.FROM + " " + fromText(o) },
                 trip.stops.dropLast(1).count { !it.reached }.takeIf { it > 0 }?.let(DriveTexts::stopsCount),
             ).joinToString(DriveTexts.LABEL_SEPARATOR).ifEmpty { null },
-            steps = selected?.steps.orEmpty().map { s ->
-                val roads = roadsText(s.kind, s.roads.map(::keepTogether))
-                StepUi(s.kind, listOfNotNull(keepTogether(s.primary), roads).joinToString(" "), if (s.afterM >= 1.0) units.distance(s.afterM) else "", s.point)
-            },
+            steps = selected?.steps.orEmpty().map { stepUi(it, units) },
         )
+    }
+
+    /** Item 47: one step of the preview, in the banner's words, with how far the road goes after it (none under 1 m); audit F35: the trip bar's steps too. */
+    fun stepUi(s: RouteStep, units: UnitFormatter): StepUi {
+        val roads = roadsText(s.kind, s.roads.map(::keepTogether))
+        return StepUi(s.kind, listOfNotNull(keepTogether(s.primary), roads).joinToString(" "), if (s.afterM >= 1.0) units.distance(s.afterM) else "", s.point)
     }
 
     fun fromText(origin: Origin): String = when (origin) {
@@ -197,6 +201,16 @@ internal object Presentation {
         stopsLeft = trip.stops.count { !it.reached },
         // play test P27: a simulated drive offered again after the app was killed says so (Resume drives it simulated)
         simulated = trip.resumeSimulated,
+        // audit F12: while Continue works (the session's origin wait sets gps WAITING, then it plans), and Continue is off
+        busyText = when {
+            !trip.replanning -> null
+            trip.gps == GpsState.WAITING -> DriveTexts.RESUME_WAITING_FOR_GPS
+            else -> DriveTexts.RESUME_PLANNING
+        },
+        // audit F12: why the last Continue did not start guidance; not under the busy line of the next one
+        problem = trip.problem?.takeIf { !trip.replanning }?.let { p ->
+            if (p.kind == ProblemKind.NO_POSITION) DriveTexts.RESUME_NO_POSITION else p.text
+        },
     )
 
     // ---- guidance (D1, D2, D3, D7) ----
@@ -281,6 +295,8 @@ internal object Presentation {
             then = v.following?.let { ThenUi(it.kind, units.distanceIn(it.distanceM)) },
             lanes = if (live.showLanes) v.lanes?.takeIf { it.isNotEmpty() }?.map { LaneUi(it.arrows, it.mark, it.usedArrow) } else null,
             laneDistanceM = if (live.showLanes && !v.lanes.isNullOrEmpty()) live.distanceM else null,
+            // audit F35: two maneuvers in a row with the same words are told apart (the lane strip starts again at each)
+            maneuverIndex = v.maneuverIndex,
         )
     }
 
@@ -337,6 +353,7 @@ internal object Presentation {
                 name = (shownEvent as? TripEvent.Arrived)?.name ?: trip.stops.lastOrNull()?.place?.name.orEmpty(),
                 sideText = sideText(trip.guidance?.banner?.view?.kind),
                 awayText = units?.let { u -> destinationAwayM(trip)?.let { DriveTexts.destinationAway(u.distance(it)) } },
+                skipped = DriveTexts.skipped(skippedNames(trip)),
             )
             shownEvent is TripEvent.StopReached -> GuidanceStatusUi.StopReached(shownEvent.name)
             problem != null -> GuidanceStatusUi.RerouteFailed(problem.text, problem.canRetry)
@@ -352,6 +369,16 @@ internal object Presentation {
             else -> GuidanceStatusUi.OnRoute
         }
     }
+
+    /**
+     * S1 (0.1.43, rule A4 review 7): the stops before the destination the trip ended without, in trip order, by the
+     * names the stops editor shows; a stop with no name of its own by its number ("Stop 2", every stop counted, as
+     * the trip bar and the editor number them). The destination is never one of them.
+     */
+    fun skippedNames(trip: TripState): List<String> =
+        trip.stops.dropLast(1).withIndex().filter { !it.value.reached }.map { (i, stop) ->
+            stop.place.name.takeIf { it.isNotBlank() } ?: DriveTexts.stopNumber(i + 1)
+        }
 
     fun sideText(kind: ManeuverKind?): String? = when (kind) {
         ManeuverKind.ARRIVE_LEFT -> DriveTexts.SIDE_LEFT
@@ -383,7 +410,20 @@ internal object Presentation {
             },
             simulated = g.simulated,
             noRouteText = DriveTexts.NO_ROUTE_FROM_HERE.takeIf { noRoute },
+            steps = stepsAhead(trip, g, units),
         )
+    }
+
+    /**
+     * Audit F35 (0.1.43): the steps still ahead for the trip bar's list, from the live banner's maneuver to the arrival
+     * (route.steps has one step per maneuver, all legs flattened, as BannerView.maneuverIndex counts them), in the
+     * preview's words. Only while GUIDING with a banner: none before the first banner of a route, in REROUTING (the old
+     * route's steps are not the trip's) and in ARRIVED (nothing is ahead).
+     */
+    fun stepsAhead(trip: TripState, g: Guidance, units: UnitFormatter): List<StepUi> {
+        if (trip.phase != Phase.GUIDING) return emptyList()
+        val at = g.banner?.view?.maneuverIndex?.takeIf { it >= 0 } ?: return emptyList()
+        return g.route.steps.drop(at).map { stepUi(it, units) }
     }
 
     /**

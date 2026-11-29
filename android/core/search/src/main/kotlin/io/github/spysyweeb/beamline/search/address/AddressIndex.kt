@@ -162,8 +162,7 @@ class AddressIndex(
     }
 
     private fun streets(where: String, args: List<Any?>): List<Street> =
-        db.query("SELECT s.id, s.street, s.street_key, l.zip, l.city, l.city_key, l.municipality, l.muni_key, " +
-            "l.county_fips, s.lat_e6, s.lon_e6 FROM streets s JOIN localities l ON l.id = s.locality_id WHERE " + where, args)
+        db.query(STREETS_SELECT + where, args)
             .map { r ->
                 Street(r[0] as Long, r[1] as String, r[2] as String, r[3] as String?, r[4] as String?, r[5] as String?,
                     r[6] as String?, r[7] as String?, r[8] as String?, r[9] as Long?, r[10] as Long?)
@@ -180,21 +179,57 @@ class AddressIndex(
         return s
     }
 
+    /**
+     * The streets of the localities of ZIP [z] or place [ck] (its city, its municipality, its places' ZIPs): the fuzzy
+     * pool of [candidateTiers]. S10 (0.1.43): two indexed steps, the localities first ([localitiesQuery]), then their
+     * streets by streets_locality in chunks ([STREETS_OF_LOCALITIES]); one query with the OR across the join read every
+     * street of the state (SCAN s: 140 ms for Erie). In the old scan's order (s.id), so every answer is the same.
+     */
     private fun localityStreets(z: String?, ck: String?): List<Street> {
+        val key = "$z|$ck"
+        synchronized(localityCache) { localityCache[key] }?.let { return it }
+        val (sql, args) = localitiesQuery(z, ck) ?: return emptyList()
+        val ids = db.query(sql, args).map { it[0] as Long }
+        val out = ArrayList<Street>()
+        for (chunk in ids.chunked(LOCALITY_CHUNK)) out += streets(STREETS_OF_LOCALITIES.format(marks(chunk.size)), chunk)
+        val pool = if (ids.size > LOCALITY_CHUNK) out.sortedBy { it.id } else out
+        synchronized(localityCache) { localityCache[key] = pool }
+        return pool
+    }
+
+    /** S10: the [localityStreets] of the last [LOCALITY_CACHE] towns or ZIPs (typing on after the town asks again). */
+    private val localityCache = object : LinkedHashMap<String, List<Street>>(4, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<Street>>?): Boolean = size > LOCALITY_CACHE
+    }
+
+    /** [localityStreets]' first step: the ids of the localities of ZIP [z] or place [ck]; null for neither. */
+    private fun localitiesQuery(z: String?, ck: String?): Pair<String, List<Any?>>? {
         val conds = ArrayList<String>()
         val args = ArrayList<Any?>()
         if (z != null) {
-            conds.add("l.zip = ?"); args.add(z)
+            conds.add("zip = ?"); args.add(z)
         }
         if (ck != null) {
-            conds.add("l.city_key = ? OR l.muni_key = ?"); args.add(ck); args.add(ck)
+            conds.add("city_key = ?"); args.add(ck)
+            conds.add("muni_key = ?"); args.add(ck)
             val zs = placeZips(ck).sorted()
             if (zs.isNotEmpty()) {
-                conds.add("l.zip IN (${zs.joinToString(",") { "?" }})"); args.addAll(zs)
+                conds.add("zip IN (${marks(zs.size)})"); args.addAll(zs)
             }
         }
-        if (conds.isEmpty()) return emptyList()
-        return streets("(" + conds.joinToString(") OR (") + ")", args)
+        if (conds.isEmpty()) return null
+        return "SELECT id FROM localities WHERE " + conds.joinToString(" OR ") + " ORDER BY id" to args
+    }
+
+    /** S10's test: the EXPLAIN QUERY PLAN lines of each statement [localityStreets] runs for ZIP [z] or place [ck]. */
+    internal fun localityStreetsPlans(z: String?, ck: String?): List<List<String>> {
+        val (sql, args) = localitiesQuery(z, ck) ?: return emptyList()
+        val plans = arrayListOf(db.query("EXPLAIN QUERY PLAN $sql", args).map { it[3].toString() })
+        val ids = db.query(sql, args).map { it[0] as Long }
+        for (chunk in ids.chunked(LOCALITY_CHUNK)) {
+            plans.add(db.query("EXPLAIN QUERY PLAN " + STREETS_SELECT + STREETS_OF_LOCALITIES.format(marks(chunk.size)), chunk).map { it[3].toString() })
+        }
+        return plans
     }
 
     private fun keyCandidates(key: String, exactKind: String): Pair<List<Pair<Street, String>>, List<Pair<Street, String>>> {
@@ -300,7 +335,10 @@ class AddressIndex(
                     val (row, kind) = byId.getValue(r[0] as Long)
                     if (row.key + "|" + (row.zip ?: "None") in havePoint) continue
                     val edge = r[1] as Long
-                    val geom = decodeLine(db.first("SELECT geom FROM edges WHERE id = ?", edge)!![0] as ByteArray)
+                    // audit F53: a range whose edge row is missing (or empty) is skipped, as along the street
+                    val blob = db.first("SELECT geom FROM edges WHERE id = ?", edge)?.get(0) as? ByteArray ?: continue
+                    val geom = decodeLine(blob)
+                    if (geom.isEmpty()) continue
                     val a = r[3] as Long
                     val b = r[4] as Long
                     val frac = if (a == b) 0.5 else (hni - a).toDouble() / (b - a).toDouble()
@@ -538,6 +576,89 @@ class AddressIndex(
         return found
     }
 
+    /**
+     * S3 (docs/next-round.md item 31; NOT part of the Python reference): an estimated house number at a point on the
+     * street of join key [streetKey] (a dropped pin with no address point near it). Of the census or OSM ranges of the
+     * streets of that key whose representative point lies within [ESTIMATE_MARGIN_DEG] of the point, the edge nearest
+     * the point, when it is within [withinM]; the point projected on it gives t (0 at the edge's first point, where
+     * hn_from is, 1 at its last); the side of the edge the point is on picks that side's range, else the edge's only
+     * one; the number is round(hn_from + t (hn_to - hn_from)), moved by 1 toward hn_from when the range's parity (O,
+     * E) says the other, and kept within the range. Null when no range is that near (or the file has none).
+     */
+    fun estimateHouse(streetKey: String, lat: Double, lon: Double, withinM: Double = ESTIMATE_WITHIN_M): String? {
+        if (streetKey.isEmpty() || "ranges" !in tables || "edges" !in tables || !lat.isFinite() || !lon.isFinite()) return null
+        val cosLat = StrictMath.cos(Math.toRadians(lat)).coerceAtLeast(0.01)
+        val dLon = ESTIMATE_MARGIN_DEG / cosLat
+        val ids = db.query("SELECT id FROM streets WHERE street_key = ? AND lat_e6 BETWEEN ? AND ? AND lon_e6 BETWEEN ? AND ?",
+            listOf(streetKey, e6(lat - ESTIMATE_MARGIN_DEG), e6(lat + ESTIMATE_MARGIN_DEG), e6(lon - dLon), e6(lon + dLon))).map { it[0] as Long }
+        if (ids.isEmpty()) return null
+        class Range(val edge: Long, val side: String?, val from: Long, val to: Long, val parity: String?)
+        val ranges = ArrayList<Range>()
+        for (chunk in ids.chunked(CHUNK)) {
+            for (r in db.query("SELECT edge_id, side, hn_from, hn_to, parity FROM ranges WHERE street_id IN (${marks(chunk.size)}) ORDER BY id", chunk)) {
+                ranges += Range(r[0] as Long, r[1] as String?, r[2] as Long, r[3] as Long, r[4] as String?)
+            }
+        }
+        // the nearest edge within withinM (equal distances: the lower edge id): its distance, t and the point's side
+        var bestEdge = 0L
+        var best: Projection? = null
+        for (edge in ranges.map { it.edge }.distinct().sorted()) {
+            val blob = db.first("SELECT geom FROM edges WHERE id = ?", edge)?.get(0) as? ByteArray ?: continue
+            val p = project(decodeLine(blob), lat, lon) ?: continue
+            if (p.distM > withinM) continue
+            if (best == null || p.distM < best.distM) {
+                best = p
+                bestEdge = edge
+            }
+        }
+        val b = best ?: return null
+        val on = ranges.filter { it.edge == bestEdge }
+        val r = on.firstOrNull { b.side != null && it.side == b.side } ?: on.singleOrNull() ?: return null
+        var n = Math.round(r.from + b.t * (r.to - r.from))
+        if ((r.parity == "E" && n % 2 != 0L) || (r.parity == "O" && n % 2 == 0L)) n += if (r.to >= r.from) -1 else 1
+        return n.coerceIn(minOf(r.from, r.to), maxOf(r.from, r.to)).toString()
+    }
+
+    /** Where a point falls on a line ([estimateHouse]): metres from it, t along the line (0..1), and its side ("L", "R", null on it). */
+    private class Projection(val distM: Double, val t: Double, val side: String?)
+
+    /** [estimateHouse]: [line] ((lon, lat) pairs, as [decodeLine]) and the point, on a flat plane around the point; null for a line of no length. */
+    private fun project(line: List<DoubleArray>, lat: Double, lon: Double): Projection? {
+        if (line.size < 2) return null
+        val kx = StrictMath.cos(Math.toRadians(lat)) * M_PER_DEG
+        val ky = M_PER_DEG
+        val xs = DoubleArray(line.size) { (line[it][0] - lon) * kx }
+        val ys = DoubleArray(line.size) { (line[it][1] - lat) * ky }
+        var total = 0.0
+        for (i in 0 until line.size - 1) total += StrictMath.hypot(xs[i + 1] - xs[i], ys[i + 1] - ys[i])
+        if (total <= 0.0) return null
+        var acc = 0.0
+        var bestD = Double.MAX_VALUE
+        var bestT = 0.0
+        var bestCross = 0.0
+        for (i in 0 until line.size - 1) {
+            val dx = xs[i + 1] - xs[i]
+            val dy = ys[i + 1] - ys[i]
+            val len2 = dx * dx + dy * dy
+            val seg = StrictMath.sqrt(len2)
+            val u = if (len2 == 0.0) 0.0 else ((-xs[i]) * dx + (-ys[i]) * dy) / len2
+            val uc = u.coerceIn(0.0, 1.0)
+            val d = StrictMath.hypot(xs[i] + uc * dx, ys[i] + uc * dy)
+            if (d < bestD) {
+                bestD = d
+                bestT = (acc + uc * seg) / total
+                bestCross = dx * (-ys[i]) - dy * (-xs[i])   // > 0: the point is left of the direction of the line
+            }
+            acc += seg
+        }
+        val side = when {
+            bestCross > 0 -> "L"
+            bestCross < 0 -> "R"
+            else -> null
+        }
+        return Projection(bestD, bestT.coerceIn(0.0, 1.0), side)
+    }
+
     /** Item 55: the place key of the town typed in [p] (as [resolve] reads it), or null. */
     fun typedPlaceKey(p: ParsedAddress): String? =
         (p.cityKey?.ifEmpty { null } ?: if (!p.city.isNullOrEmpty()) normalizer.placeKey(p.city) else null)?.ifEmpty { null }
@@ -622,11 +743,29 @@ class AddressIndex(
 
         private const val M_PER_DEG = 111_320.0
 
+        /**
+         * S3 ([estimateHouse]): how near a range's edge must be to the point (ranking.json near_street.within_m, the
+         * street at a pin's own distance), and how far from the point a street of the key may have its representative
+         * point (degrees of latitude, about 11 km: a township's piece of a long road).
+         */
+        const val ESTIMATE_WITHIN_M = 60.0
+        const val ESTIMATE_MARGIN_DEG = 0.1
+
         /** Municipalities whose streets [alongStreet] keeps in memory (a city of 11,000 streets: about 1 MB, an estimate). */
         private const val MUNI_CACHE = 32
 
         /** Street ids per IN (...) of [alongStreet]. */
         private const val CHUNK = 500
+
+        /** S10: locality ids per IN (...) of [localityStreets], and how many towns' streets it keeps (a city: about 2 MB). */
+        private const val LOCALITY_CHUNK = 900
+        private const val LOCALITY_CACHE = 2
+
+        private const val STREETS_SELECT = "SELECT s.id, s.street, s.street_key, l.zip, l.city, l.city_key, l.municipality, l.muni_key, " +
+            "l.county_fips, s.lat_e6, s.lon_e6 FROM streets s JOIN localities l ON l.id = s.locality_id WHERE "
+
+        /** S10: [localityStreets]' second step, %s the marks of a chunk of locality ids. */
+        private const val STREETS_OF_LOCALITIES = "s.locality_id IN (%s) ORDER BY s.id"
 
         private fun marks(n: Int) = List(n) { "?" }.joinToString(",")
 

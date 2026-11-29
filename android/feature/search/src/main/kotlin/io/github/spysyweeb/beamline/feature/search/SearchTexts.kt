@@ -42,6 +42,8 @@ internal object Texts {
     const val ESTIMATED_ADDRESS = "Estimated address"
     /** S's words for NO_RESULTS and NO_SEARCH_DATA (the contract gives the phases, not the lines). */
     const val NO_RESULTS = "No places found"
+    /** Audit F9: a search that could not read a pack (NO_RESULTS without rows); typing again or Enter searches again. */
+    const val SEARCH_FAILED = "Search could not read the map data. Try again."
     const val NO_SEARCH_DATA = "Search needs a state on this phone. Add a state to search its places and addresses."
     /**
      * NO_SEARCH_DATA when states are installed but none can be searched (a search part P marked
@@ -214,6 +216,8 @@ internal object Texts {
 
     /** P6 (0.1.40): "Near Corry". */
     fun near(name: String) = "Near $name"
+    /** S4 (0.1.43, item 29): a search that names a town and finds nothing in it: the nearest are shown. */
+    fun noneIn(name: String) = "None in $name. Nearest shown."
     /** P6 (0.1.40): after the map centre's line when there is no fresh fix (S1's fallback): why the search is not around the user. */
     const val NO_POSITION = "no position yet"
 

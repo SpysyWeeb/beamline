@@ -87,6 +87,51 @@ class EditSessionTest {
         while (phase in busy && n++ < 500) delay(10)
     }
 
+    /** 0.1.43 (F74): OSM busy (503) says so, not "No connection"; a place OSM does not know (404) is gone, as a deleted one (410). */
+    @Test
+    fun aBusyOsmSaysBusyAndAnUnknownPlaceIsGone(@TempDir dir: File) = runBlocking {
+        val store = OutboxStore(File(dir, "o.json"))
+        down = true
+        val s = session(store, scope = this)
+        s.load()
+        s.settle(EditPhase.LOADING)
+        assertEquals(EditPhase.FORM, s.phase, "the form with the map's values")
+        assertEquals(OnlineTexts.EDIT_BUSY, s.notice)
+        assertEquals("OpenStreetMap is busy: the form shows the values of your map. Before your edit goes, Beamline reads the place " +
+            "again, and if someone changed the same details asks you to look again.", OnlineTexts.EDIT_BUSY)
+        down = false
+        val unknown = session(store, t = target.copy(osm = "n43"), scope = this)
+        unknown.load()
+        unknown.settle(EditPhase.LOADING)
+        assertEquals(EditPhase.GONE, unknown.phase)
+    }
+
+    /**
+     * The fixer's review of F5: an edit made from the map's values (OSM busy when the form opened) of a place OSM does not
+     * know (404) is gone when it goes, as a deleted one (410) is, not refused with a bare status.
+     */
+    @Test
+    fun anEditOfAPlaceOsmDoesNotKnowIsGoneWhenItGoes(@TempDir dir: File) = runBlocking<Unit> {
+        val store = OutboxStore(File(dir, "o.json"))
+        down = true
+        val s = session(store, t = target.copy(osm = "n43"), scope = this)
+        s.load()
+        s.settle(EditPhase.LOADING)
+        assertEquals(OnlineTexts.EDIT_BUSY, s.notice)
+        s.f.phone = "814 555 0199"
+        s.summary()
+        assertEquals(EditPhase.SUMMARY, s.phase)
+        down = false
+        s.upload()
+        s.settle(EditPhase.UPLOADING, EditPhase.LOADING)
+        assertEquals(EditPhase.GONE, s.phase)
+        assertTrue(s.goneItem, "its item can be deleted from the GONE screen")
+        val item = store.items.value.single()
+        assertEquals(OutboxState.REVIEW, item.state)
+        assertEquals(410, item.status)
+        assertEquals(OnlineTexts.GONE_STATE, OnlineTexts.state(item, sending = false))
+    }
+
     /** OP test 8. */
     @Test
     fun aDeletedPlaceOpensAsGone(@TempDir dir: File) = runBlocking {
@@ -174,7 +219,8 @@ class EditSessionTest {
         val again = session(store, item.id, signedIn = false, scope = this)
         again.load()
         again.settle(EditPhase.LOADING)
-        assertEquals(OnlineTexts.EDIT_OFFLINE, again.notice)
+        // 0.1.43 (F74): the stand-in answers 503 ("down"): OSM busy, not "No connection"
+        assertEquals(OnlineTexts.EDIT_BUSY, again.notice)
         again.summary()
         assertEquals(changes, again.pendingChanges)
         val at = UploadChecks.atPlace(nearNow = false, openedAtPlace = false, stored = again.stored, changes = again.pendingChanges)

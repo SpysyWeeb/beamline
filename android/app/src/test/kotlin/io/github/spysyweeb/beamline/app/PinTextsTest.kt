@@ -17,4 +17,12 @@ class PinTextsTest {
         assertEquals("Near 10 North Park Row, Erie", AppFlows.nearStreetText("North Park Row", "Erie, Erie County", "10"))
         assertEquals("Near West 8th Street, Erie", AppFlows.nearStreetText("West 8th Street", "Erie, Erie County", " "))
     }
+
+    /** S3 (0.1.43, next-round item 31): a number estimated from the census ranges says so. */
+    @Test
+    fun anEstimatedNumberSaysAbout() {
+        assertEquals("Near about 148 Test Avenue, Erie", AppFlows.nearStreetText("Test Avenue", "Erie, Erie County", "148", estimated = true))
+        assertEquals("Near 148 Test Avenue, Erie", AppFlows.nearStreetText("Test Avenue", "Erie, Erie County", "148", estimated = false))
+        assertEquals("Near Test Avenue, Erie", AppFlows.nearStreetText("Test Avenue", "Erie, Erie County", null, estimated = true), "no number: nothing to call an estimate")
+    }
 }

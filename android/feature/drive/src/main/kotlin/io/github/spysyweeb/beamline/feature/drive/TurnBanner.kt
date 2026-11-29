@@ -22,7 +22,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -146,7 +145,7 @@ internal fun TurnBanner(banner: BannerUi, modifier: Modifier = Modifier, palette
             ) {
                 val metrics = laneMetrics(maxWidth.value, lanes.size, pxPerDp = LocalDensity.current.density)
                 if (laneChoice(lanes)) {
-                    LaneStrip(lanes, palette, banner.laneDistanceM, key = listOf(banner.kind, banner.primary, banner.roadsText))
+                    LaneStrip(lanes, palette, banner.laneDistanceM, key = laneStripKey(banner))
                 } else {
                     Row(horizontalArrangement = Arrangement.spacedBy(metrics.gapDp.dp), verticalAlignment = Alignment.CenterVertically) {
                         for (lane in lanes) LaneBox(lane, palette, metrics)
@@ -204,27 +203,29 @@ internal fun ThenChip(then: ThenUi, palette: BannerPalette) {
  * others dim; in a lane of several arrows the one the route uses bright, the others dim. Under them
  * a bar fills from where the lanes appeared to the maneuver ([distanceM], the live distance; the
  * largest seen for [key] is the start). No position of the car in a lane: the phone cannot know it.
+ * Audit F35 (0.1.43): [key] is [laneStripKey] (the maneuver's index with its words), and a distance that grows
+ * starts the bar and the glow again ([LaneProgress]).
  */
 @Composable
 internal fun LaneStrip(lanes: List<LaneUi>, palette: BannerPalette, distanceM: Double?, key: Any) {
-    val start = remember(key) { DoubleArray(1) }
-    val progress = distanceM?.let { d ->
-        if (d > start[0]) start[0] = d
-        if (start[0] <= 0.0) 1f else (1.0 - d / start[0]).toFloat().coerceIn(0f, 1f)
-    }
+    val bar = remember { LaneProgress() }
+    val progress = bar.update(key, distanceM)
     // the owner, 2026-11-25: "The progress bar jumps / ticks when it should be smooth": each new
-    // distance (about one a second) glides in over a second instead of jumping
-    val shown by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = progress ?: 0f,
-        animationSpec = androidx.compose.animation.core.tween(durationMillis = 1000, easing = androidx.compose.animation.core.LinearEasing),
-        label = "laneProgress",
-    )
+    // distance (about one a second) glides in over a second instead of jumping. Audit F35: a bar that
+    // starts again starts empty at once (no glide back from the last fill).
+    val shown = androidx.compose.runtime.key(bar.starts) {
+        androidx.compose.animation.core.animateFloatAsState(
+            targetValue = progress ?: 0f,
+            animationSpec = androidx.compose.animation.core.tween(durationMillis = 1000, easing = androidx.compose.animation.core.LinearEasing),
+            label = "laneProgress",
+        ).value
+    }
     // 0.1.35 (the owner, 2026-11-25: the arrow should "simply pulse the light of the arrow"; the
     // concept's "arrow light pulse"): the arrow the route uses in the best lanes glows twice when the
     // strip appears and twice more near the maneuver, then rests. No growing, no rings, no endless loop.
-    val glow = remember(key) { androidx.compose.animation.core.Animatable(0f) }
+    val glow = remember(bar.starts) { androidx.compose.animation.core.Animatable(0f) }
     val near = (progress ?: 0f) >= LANE_PULSE_NEAR
-    LaunchedEffect(key, near) {
+    LaunchedEffect(bar.starts, near) {
         repeat(2) {
             glow.animateTo(1f, androidx.compose.animation.core.tween(320, easing = androidx.compose.animation.core.FastOutSlowInEasing))
             glow.animateTo(0f, androidx.compose.animation.core.tween(380, easing = androidx.compose.animation.core.FastOutSlowInEasing))

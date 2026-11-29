@@ -1,6 +1,14 @@
 package io.github.spysyweeb.beamline.feature.drive
 
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.Role
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.runtime.LaunchedEffect
@@ -229,6 +237,13 @@ internal fun ArrivedCard(status: GuidanceStatusUi.Arrived, onEvent: (DriveEvent)
             ) {
                 Text(DriveTexts.ARRIVED, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                 Text(status.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                // S1 (0.1.43, rule A4 review 7): the stops the trip ended without, under the title; a line, never a dialog
+                status.skipped?.let {
+                    Text(
+                        it, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag(DriveTags.SKIPPED),
+                    )
+                }
                 status.sideText?.let { Text(it, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 status.awayText?.let { Text(it, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag(DriveTags.DESTINATION_AWAY)) }
                 status.question?.let { ArrivalQuestion(it, onEvent) }
@@ -289,18 +304,123 @@ private fun ArrivalQuestion(q: ArrivalQuestionUi, onEvent: (DriveEvent) -> Unit)
     }
 }
 
+/** Audit F35 (0.1.43): the trip bar's steps list closes by itself this long after it opened or was last scrolled. */
+internal const val STEPS_OPEN_MS = 15_000L
+
 /**
  * Rule D3: arrival clock, remaining time and distance, the next stop, the "Simulated" badge; stops and End.
  * Play test P5: with no route from the car (outside the installed maps) "No route from here" in place of the
  * old route's arrival and remaining time and distance.
+ * Audit F35 (0.1.43): on the drive's sheet frame (its handle). With steps ahead ([TripBarUi.steps]) a tap on the bar's
+ * texts, on the handle, or a drag up opens them above the bar (at most half the screen, scrolling; the rows are not
+ * buttons while driving); a second tap or a drag down closes them, and they close by themselves [STEPS_OPEN_MS] after
+ * they opened or were last scrolled. The stops and End buttons stay as they are; Back keeps its meaning.
  */
 @Composable
 internal fun TripBar(bar: TripBarUi, onEvent: (DriveEvent) -> Unit, modifier: Modifier = Modifier) {
+    if (bar.steps.isEmpty()) {
+        // nothing to open (no banner yet, REROUTING): the frame's look only, so the bar keeps its height
+        Column(modifier.fillMaxWidth().testTag(DriveTags.TRIP_BAR)) {
+            SheetHandleLook()
+            TripBarRow(bar, onEvent, toggle = null)
+        }
+        // the slide a sheet frame left (the list was open when the steps went) is over: the camera gets this height
+        val lag = LocalSheetLag.current
+        LaunchedEffect(Unit) { lag?.intValue = 0 }
+    } else {
+        TripBarWithSteps(bar, onEvent, modifier)
+    }
+}
+
+/** Audit F35: the trip bar on the sheet frame, its steps ahead above it while open. */
+@Composable
+private fun TripBarWithSteps(bar: TripBarUi, onEvent: (DriveEvent) -> Unit, modifier: Modifier) {
+    val sheet = rememberSheetState(SheetSteps.TWO, SheetHeight.LOW)
+    val open = sheet.height == SheetHeight.FULL
+    val scroll = rememberScrollState()
+    LaunchedEffect(open) {
+        if (open) {
+            // every scroll starts the time again (the first value: the opening)
+            snapshotFlow { scroll.value }.collectLatest {
+                delay(STEPS_OPEN_MS)
+                sheet.set(SheetHeight.LOW)
+            }
+        } else {
+            scroll.scrollTo(0)
+        }
+    }
+    SheetFrame(
+        sheet, DriveTexts.STEPS_AHEAD, MaterialTheme.colorScheme.onSurfaceVariant, modifier.fillMaxWidth().testTag(DriveTags.TRIP_BAR),
+        raiseLabel = DriveTexts.SHOW_STEPS_AHEAD,
+    ) {
+        if (open) {
+            val half = (LocalConfiguration.current.screenHeightDp / 2).dp
+            Column(
+                Modifier
+                    .weight(1f, fill = false)
+                    .heightIn(max = half)
+                    .fillMaxWidth()
+                    .verticalScroll(scroll)
+                    .padding(start = 12.dp, end = 12.dp, bottom = 4.dp)
+                    .testTag(DriveTags.TRIP_STEPS),
+            ) {
+                bar.steps.forEachIndexed { i, step -> StepAheadRow(step, Modifier.testTag(DriveTags.tripStep(i))) }
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        }
+        TripBarRow(bar, onEvent, toggle = { sheet.tap() }, open = open)
+    }
+}
+
+/** The look of a sheet frame's handle (`:ui:theme` SheetFrame: 40 x 4 dp, 8 dp above, 6 dp below), with nothing to do. */
+@Composable
+private fun ColumnScope.SheetHandleLook() {
+    Box(
+        Modifier
+            .align(Alignment.CenterHorizontally)
+            .padding(top = 8.dp, bottom = 6.dp)
+            .size(width = 40.dp, height = 4.dp)
+            .background(MaterialTheme.colorScheme.onSurfaceVariant, RoundedCornerShape(2.dp)),
+    )
+}
+
+/** Audit F35: one step ahead in the trip bar's list, as the preview draws it (arrow, words, how far the road goes after it); not a button. */
+@Composable
+private fun StepAheadRow(step: StepUi, modifier: Modifier = Modifier) {
     Row(
-        modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 12.dp).testTag(DriveTags.TRIP_BAR),
+        modifier.fillMaxWidth().heightIn(min = 44.dp).semantics(mergeDescendants = true) {}.padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f)) {
+        Icon(DriveIcons.maneuverSmall(step.kind), contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(24.dp))
+        Spacer(Modifier.width(12.dp))
+        Text(step.text, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        if (step.distanceText.isNotEmpty()) {
+            Spacer(Modifier.width(8.dp))
+            Text(step.distanceText, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+/** The trip bar's one row: its texts (a button that opens or closes the steps when [toggle] is given), stops and End. */
+@Composable
+private fun TripBarRow(bar: TripBarUi, onEvent: (DriveEvent) -> Unit, toggle: (() -> Unit)?, open: Boolean = false) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 4.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(
+            Modifier
+                .weight(1f)
+                .then(
+                    if (toggle != null) {
+                        Modifier
+                            .clickable(role = Role.Button, onClickLabel = if (open) DriveTexts.HIDE_STEPS else DriveTexts.SHOW_STEPS_AHEAD) { toggle() }
+                            .testTag(DriveTags.TRIP_BAR_TEXTS)
+                    } else {
+                        Modifier
+                    },
+                ),
+        ) {
             val noRoute = bar.noRouteText
             if (noRoute != null) {
                 // play test P5: the old route's times are not the trip's
@@ -391,7 +511,11 @@ internal fun MapButtons(showRecenter: Boolean, onEvent: (DriveEvent) -> Unit, mo
     }
 }
 
-/** Rule R3: "Continue to …?" in the visible app after a restart; Continue or Discard. Play test P27: a simulated drive says so. */
+/**
+ * Rule R3: "Continue to …?" in the visible app after a restart; Continue or Discard. Play test P27: a simulated drive says so.
+ * Audit F12: while Continue works its busy line with a small spinner ("Waiting for GPS…") and Continue off; after a
+ * Continue that did not start guidance, why, in the error colour. Both lines are read by a screen reader as they come.
+ */
 @Composable
 internal fun ResumeCard(resume: ResumeUi, onEvent: (DriveEvent) -> Unit, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth().padding(20.dp).testTag(DriveTags.RESUME_CARD)) {
@@ -399,12 +523,34 @@ internal fun ResumeCard(resume: ResumeUi, onEvent: (DriveEvent) -> Unit, modifie
         DriveTexts.stopsLeft(resume.stopsLeft)?.let {
             Text(it, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        val busy = resume.busyText
+        if (busy != null) {
+            Row(
+                Modifier.padding(top = 12.dp).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }.testTag(DriveTags.RESUME_BUSY),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(10.dp))
+                Text(busy, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        } else {
+            resume.problem?.let {
+                Text(
+                    it, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(top = 12.dp).semantics { liveRegion = LiveRegionMode.Polite }.testTag(DriveTags.RESUME_PROBLEM),
+                )
+            }
+        }
         Spacer(Modifier.size(16.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             SecondaryButton(onClick = { onEvent(DriveEvent.Nav(NavIntent.DiscardResume)) }, modifier = Modifier.weight(1f).testTag(DriveTags.DISCARD)) {
                 Text(DriveTexts.DISCARD)
             }
-            Button(onClick = { onEvent(DriveEvent.Nav(NavIntent.Resume)) }, modifier = Modifier.weight(1f).testTag(DriveTags.CONTINUE)) {
+            Button(
+                onClick = { onEvent(DriveEvent.Nav(NavIntent.Resume)) },
+                enabled = busy == null,
+                modifier = Modifier.weight(1f).testTag(DriveTags.CONTINUE),
+            ) {
                 Text(DriveTexts.CONTINUE)
             }
         }

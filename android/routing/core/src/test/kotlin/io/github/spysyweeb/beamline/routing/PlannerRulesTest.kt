@@ -344,4 +344,23 @@ class PlannerRulesTest {
         val jamestown = planner.plan(RouteRequest(stopsOf("jamestown_ny"))) as PlanResult.Ok
         assertEquals(1, jamestown.warnings.size, "5.6 km is over the 1 km threshold of presets.json")
     }
+
+    /**
+     * Audit F90: a cut-off answer, a leg without maneuvers (or a trip without legs), is not a route: the plan fails
+     * as for any answer that cannot be read (EngineFailure), never an exception out of plan().
+     */
+    @Test
+    fun `an answer with a leg without maneuvers or without legs is a failed plan`() {
+        val noManeuvers = RoutePlanner(FakeEngine { trip() }, presets).plan(RouteRequest(stops, "fastest"))
+        assertTrue(noManeuvers is PlanResult.Failed, "$noManeuvers")
+        assertTrue((noManeuvers as PlanResult.Failed).problem is RoutingProblem.EngineFailure, "${noManeuvers.problem}")
+        val noLegs = """{"trip":{"locations":[{"lat":40.0,"lon":-77.0},{"lat":40.01,"lon":-77.0}],"units":"kilometers","legs":[],
+            "summary":{"length":0.0,"time":0}}}"""
+        val r = RoutePlanner(FakeEngine { noLegs }, presets).plan(RouteRequest(stops, "fastest"))
+        assertTrue(r is PlanResult.Failed && r.problem is RoutingProblem.EngineFailure, "$r")
+        val e = org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException::class.java) {
+            io.github.spysyweeb.beamline.routing.valhalla.ValhallaResponses.parseRoute(trip())
+        }
+        assertEquals("leg 1 of the trip has no maneuvers", e.message)
+    }
 }

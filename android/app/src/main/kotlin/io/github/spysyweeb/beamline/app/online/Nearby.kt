@@ -71,13 +71,24 @@ object SpotCheck {
     /** How far around the point OSM's map is asked for (the box is twice this wide and high). */
     const val BOX_M = 60.0
 
-    /** The pack's and OSM's places merged: one per OSM id, OSM's when both have it; nearest first. */
-    fun merge(pack: List<NearbyPlace>, osm: List<NearbyPlace>?): List<NearbyPlace> {
+    /**
+     * The pack's and OSM's places merged: one per OSM id, OSM's when both have it; nearest first. 0.1.43 (audit F75): with
+     * [box] (west, south, east, north: the box OSM's map was read for), a node of the pack inside it that OSM did not return
+     * is gone from OSM (the pack is older) and is left out. A way stays (the fixer's review: OSM's map holds a way only when
+     * one of its nodes is in the box, and a large building around the point may have none there), and so do a relation (a
+     * map answer does not always hold it) and a pack place outside the box or without an OSM id.
+     */
+    fun merge(pack: List<NearbyPlace>, osm: List<NearbyPlace>?, box: DoubleArray? = null): List<NearbyPlace> {
         if (osm == null) return pack.sortedBy { it.distanceM }
         val ids = osm.mapNotNull { it.osm }.toSet()
         val packById = pack.filter { it.osm != null }.associateBy { it.osm }
         val fromOsm = osm.map { o -> packById[o.osm]?.let { p -> o.copy(packOsm = p.packOsm ?: p.osm) } ?: o }
-        return (fromOsm + pack.filter { it.osm == null || it.osm !in ids }).sortedBy { it.distanceM }
+        fun goneFromOsm(p: NearbyPlace): Boolean {
+            if (box == null || box.size != 4) return false
+            val type = OsmRef.parse(p.osm)?.type ?: return false
+            return type == OsmType.NODE && p.lon >= box[0] && p.lat >= box[1] && p.lon <= box[2] && p.lat <= box[3]
+        }
+        return (fromOsm + pack.filter { (it.osm == null || it.osm !in ids) && !goneFromOsm(it) }).sortedBy { it.distanceM }
     }
 
     fun duplicates(type: AddableType, name: String, places: List<NearbyPlace>, decided: Set<String> = emptySet()): List<NearbyPlace> {
@@ -197,6 +208,19 @@ object SpotCheck {
         lat = la, lon = lo, distanceM = metres(lat, lon, la, lo), fromOsm = true, tags = t, version = (o["version"] as? JsonPrimitive)?.intOrNull,
         inBuilding = inB,
     )
+
+    /** 0.1.43 (F72a): the id of a node of an OSM map answer last changed in [changeset], or null (none, or not readable). */
+    fun nodeOfChangeset(json: String, changeset: Long): Long? = try {
+        val els = (Json.parseToJsonElement(json) as JsonObject)["elements"] as JsonArray
+        els.firstNotNullOfOrNull { e ->
+            val o = e as? JsonObject ?: return@firstNotNullOfOrNull null
+            if ((o["type"] as? JsonPrimitive)?.content != "node") return@firstNotNullOfOrNull null
+            if ((o["changeset"] as? JsonPrimitive)?.longOrNull != changeset) return@firstNotNullOfOrNull null
+            (o["id"] as? JsonPrimitive)?.longOrNull
+        }
+    } catch (_: Exception) {
+        null
+    }
 
     /** Ray casting: whether ([lat], [lon]) lies inside the closed [ring] of (lat, lon) points. */
     fun inside(lat: Double, lon: Double, ring: List<Pair<Double, Double>>): Boolean {

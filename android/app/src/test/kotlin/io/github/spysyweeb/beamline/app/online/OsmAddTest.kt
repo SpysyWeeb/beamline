@@ -137,7 +137,9 @@ class OsmAddTest {
         down = true
         val sender = OutboxSender(store, http, local, { true }, Dispatchers.IO) { OsmAccount("T0KEN", "Test Mapper") }
         val r = sender.sendWaiting()
-        assertTrue(r.offline)
+        // 0.1.43 (F72e): OSM answering 503 is busy, not offline: the item waits all the same
+        assertEquals(1, r.busy)
+        assertFalse(r.offline)
         assertEquals(OutboxState.WAITING, store.byId("add1")!!.state)
         down = false
         assertEquals(1, sender.sendWaiting().sent, "goes by itself when the connection is back")
@@ -233,6 +235,42 @@ class OsmAddTest {
         assertEquals(mapOf("shop" to "clothes"), item.edit!!.kind)
         assertEquals(42.1, item.edit!!.nodeLat)
         assertTrue(item.atPlace)
+    }
+
+    /** 0.1.43, audit F74: OSM busy is said so, not "No connection". */
+    @Test
+    fun aBusyOsmIsSaidSo() = runBlocking {
+        val store = OutboxStore(File(dir, OutboxStore.FILE_NAME))
+        val sender = OutboxSender(store, http, local, { true }, Dispatchers.IO) { OsmAccount("T0KEN", "Test Mapper") }
+        down = true
+        val s = AddSession(42.1, -80.1, null, http, store, sender, this, Dispatchers.IO, packNear = { emptyList() })
+        s.load()
+        var n = 0
+        while (s.checking && n++ < 500) delay(10)
+        assertFalse(s.osmRead)
+        assertEquals(OnlineTexts.ADD_BUSY, s.spotNotice)
+        assertEquals("OpenStreetMap is busy: checked with your map only. Beamline checks OpenStreetMap again before it goes.", OnlineTexts.ADD_BUSY)
+        down = false
+        server.stop(0)
+        val off = AddSession(42.1, -80.1, null, http, store, sender, this, Dispatchers.IO, packNear = { emptyList() })
+        off.load()
+        n = 0
+        while (off.checking && n++ < 500) delay(10)
+        assertEquals(OnlineTexts.ADD_OFFLINE, off.spotNotice)
+    }
+
+    /** 0.1.43, audit F75: a store of the pack that OSM's map of the spot no longer has is not "Already on the map here". */
+    @Test
+    fun aPackPlaceGoneFromOsmIsNotAlreadyHere() = runBlocking {
+        val store = OutboxStore(File(dir, OutboxStore.FILE_NAME))
+        val sender = OutboxSender(store, http, local, { true }, Dispatchers.IO) { OsmAccount("T0KEN", "Test Mapper") }
+        val gone = NearbyPlace("n1", "Gone Threads", "clothes", "Clothing store", 42.10005, -80.1, 5.6, fromOsm = false)
+        val s = AddSession(42.1, -80.1, null, http, store, sender, this, Dispatchers.IO, packNear = { listOf(gone) })
+        s.load()
+        var n = 0
+        while (s.checking && n++ < 500) delay(10)
+        assertTrue(s.osmRead)
+        assertEquals(emptyList<NearbyPlace>(), s.here, "OSM's map of the spot has no n1")
     }
 
     // ---------------------------------------------------------------- the O2 review's carry-overs

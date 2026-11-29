@@ -2,6 +2,7 @@ package io.github.spysyweeb.beamline.app.online
 
 import io.github.spysyweeb.beamline.download.net.PackHttp
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.longOrNull
@@ -138,6 +139,18 @@ class OsmHttp(
             .build()
         val r = call(request(server.apiBase + NOTES_PATH, token).post(body))
         return noteId(r) ?: throw OsmError(200)
+    }
+
+    /**
+     * 0.1.43 (audit F72a): OSM's open notes in a box of about 20 m around ([lat], [lon]) (a note's own point, never the
+     * phone's): `GET /api/0.6/notes.json?bbox=<w,s,e,n>&closed=0&limit=50`, no account. The outbox asks it only for a note
+     * whose POST may have gone without its reply, to find it instead of posting it twice. The answer is never kept or logged.
+     */
+    fun notesNear(lat: Double, lon: Double): List<OpenNote> {
+        gate()
+        val bbox = listOf(lon - NEAR_DEG, lat - NEAR_DEG, lon + NEAR_DEG, lat + NEAR_DEG).joinToString(",") { coordinate(it) }
+        val r = call(request(server.apiBase + NOTES_PATH + "?bbox=" + bbox + "&closed=0&limit=50", null, json = true).get())
+        return openNotes(r) ?: throw OsmError(200)
     }
 
     // ------------------------------------------------------------------ batch O2: sign-in (4.4)
@@ -306,6 +319,22 @@ class OsmHttp(
         private val XML = "text/xml; charset=utf-8".toMediaType()
         private val EMPTY = ByteArray(0).toRequestBody(null)
         private const val REFUSED_ADDRESS = "the host has an address that is not public"
+        /** 0.1.43 (F72a): half the side of [notesNear]'s box, in degrees (about 20 m north to south). */
+        const val NEAR_DEG = 0.0002
+
+        /** The open notes of a notes answer (GeoJSON: `features[].properties.id` and the first comment's text), or null. */
+        fun openNotes(json: String): List<OpenNote>? = try {
+            val features = (Json.parseToJsonElement(json) as JsonObject)["features"] as JsonArray
+            features.mapNotNull { f ->
+                val p = (f as? JsonObject)?.get("properties") as? JsonObject ?: return@mapNotNull null
+                val id = (p["id"] as? JsonPrimitive)?.longOrNull ?: return@mapNotNull null
+                val text = (((p["comments"] as? JsonArray)?.firstOrNull() as? JsonObject)?.get("text") as? JsonPrimitive)
+                    ?.takeIf { it.isString }?.content ?: return@mapNotNull null
+                OpenNote(id, text)
+            }
+        } catch (_: Exception) {
+            null
+        }
 
         /** Seven decimals (about 1 cm), with a dot whatever the phone's language. */
         fun coordinate(v: Double): String = String.format(Locale.ROOT, "%.7f", v)
@@ -335,6 +364,11 @@ class OsmHttp(
     }
 }
 
+/** 0.1.43 (F72a): an open note on OSM: its number and its first comment's text. [toString] prints neither (PV2). */
+data class OpenNote(val id: Long, val text: String) {
+    override fun toString(): String = "OpenNote"
+}
+
 /** The text of a note (docs/online-design.md 4.1): the quick choice, the user's words, and the app's line at the end. */
 object NoteText {
     /** The quick choices of the form, in order. */
@@ -359,6 +393,11 @@ object NoteText {
 
     /** The text sent: [kept] and the [VIA] line. */
     fun forSending(kept: String): String = kept.trim() + "\n\n" + VIA
+
+    /** 0.1.43 (F72a): two note texts are the same note's: equal with every run of white space as one space. */
+    fun same(a: String, b: String): Boolean = collapse(a) == collapse(b)
+
+    private fun collapse(s: String) = s.trim().replace(Regex("\\s+"), " ")
 
     /** OSM's limit for a note's text is 2000 characters; the app keeps room for its line. */
     const val MAX_CHARS = 1900

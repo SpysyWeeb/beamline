@@ -43,6 +43,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.spysyweeb.beamline.app.guidance.NotificationAsk
 import io.github.spysyweeb.beamline.app.online.OnlineSettings
 import io.github.spysyweeb.beamline.app.online.OnlineTexts
 import io.github.spysyweeb.beamline.settings.MapStyle
@@ -92,6 +93,13 @@ fun SettingsScreen(
     onReports: () -> Unit,
     onAbout: () -> Unit,
     onBack: () -> Unit,
+    /** Audit F17 (0.1.43): a check or download runs: "Check for an update now" waits (a tap does nothing). */
+    appChecking: Boolean = false,
+    /** Audit F18 (0.1.43): the release's notes under the update line ("What's new: ..."), or null. */
+    appUpdateNotes: String? = null,
+    /** Audit F84d (0.1.43): whether the app may post notifications; null: no row. */
+    notificationsOn: Boolean? = null,
+    onNotifications: () -> Unit = {},
 ) {
     BackHandler(onBack = onBack)
     val s by store.settings.collectAsStateWithLifecycle()
@@ -133,6 +141,11 @@ fun SettingsScreen(
                             Option("Kilometers and meters", null, s.units == Units.KILOMETRES) { write { it.copy(units = Units.KILOMETRES) } },
                         ),
                     )
+                    // audit F84d (0.1.43): the notifications' state, a tap opens the app's notification settings
+                    notificationsOn?.let { on ->
+                        LinkRow(NotificationAsk.ROW, NotificationAsk.detail(on), onClick = onNotifications)
+                        HorizontalDivider(Modifier.padding(top = 10.dp))
+                    }
                     Heading("Places")
                     // "Not while guiding" while driving is now the row's reason (P55)
                     LinkRow("Saved places", null, blocked = SettingsRules.drivingBlocked(driving), onBlocked = showReason, onClick = onSavedPlaces)
@@ -168,7 +181,12 @@ fun SettingsScreen(
                             Column(Modifier.weight(1f)) {
                                 // the status line stays ("Beamline 0.1.41 is ready to install"), the reason under it
                                 LinkRow("Check for an update now", appUpdateLine, blocked = SettingsRules.checkNowBlocked(online, driving), keepDetail = true,
-                                    onBlocked = showReason, onClick = onCheckAppNow)
+                                    busy = appChecking, onBlocked = showReason, onClick = onCheckAppNow)
+                                // audit F18: what the update brings (at most 4 lines)
+                                appUpdateNotes?.let {
+                                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 4,
+                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.padding(bottom = 8.dp).testTag("app-update-notes"))
+                                }
                             }
                             // installing a downloaded update needs no internet: not blocked by the main switch
                             if (appUpdateReady && !driving) {

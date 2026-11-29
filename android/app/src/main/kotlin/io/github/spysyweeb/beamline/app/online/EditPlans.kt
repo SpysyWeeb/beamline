@@ -142,11 +142,12 @@ object EditPlans {
      */
     fun sendComment(item: OutboxItem, current: OsmElement): String {
         val e = item.edit ?: return ""
-        return when {
+        // 0.1.43 (F77): at most 255 characters (a long name, or a comment an older version kept)
+        return OsmLimits.cut(when {
             e.confirm != null -> current.tags["name"]?.let(HoursCheck::comment) ?: e.comment
             e.undoOf != null -> OnlineTexts.undoComment(current.tags["name"] ?: current.tags["ref"]?.takeIf { e.road }, road = e.road)
             else -> e.comment
-        }
+        })
     }
 }
 

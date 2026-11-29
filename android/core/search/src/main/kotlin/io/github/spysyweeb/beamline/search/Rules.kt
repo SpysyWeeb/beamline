@@ -97,6 +97,8 @@ class Ranking(val json: JsonObject) {
     val contextPlaceTypes: Set<String> = s["context_place_types"]!!.jsonArray.map { it.jsonPrimitive.content }.toSet()
     /** Rule S5: the engine searches only the first this many code points of a text (query.py alike). */
     val maxQueryChars = s.i("max_query_chars")
+    /** S4 (0.1.43): a row this far from every named place that is not a municipality or county is not in it ([SearchResult.inPlace]). */
+    val inPlaceFarKm = s.d("in_place_far_km")
 
     // the streets' lines (query.py step 7): where two streets meet, and the street at a point
     private val x = json["crossing"]!!.jsonObject
@@ -113,6 +115,22 @@ class Ranking(val json: JsonObject) {
     val nearStreetWithinM = ns.d("within_m")
     val nearStreetMaxStreets = ns.i("max_streets")
     val nearStreetHouseWithinM = ns.d("house_within_m")
+
+    /** One ending of [PluralFold]: [from] becomes [to] in a word of [minLength] letters or more. */
+    class FoldEnding(val from: String, val to: String, val minLength: Int)
+
+    /** ranking.json plural_fold (S6, docs/next-round.md item 43), read by [SearchEngine.pluralFold]; null without the section. */
+    class PluralFold(val minLength: Int, val keepEndings: List<String>, val endings: List<FoldEnding>)
+
+    val pluralFold: PluralFold? = json["plural_fold"]?.jsonObject?.let { p ->
+        PluralFold(
+            p.i("min_length"), p["keep_endings"]!!.jsonArray.map { it.jsonPrimitive.content },
+            p["endings"]!!.jsonArray.map { e ->
+                val o = e.jsonObject
+                FoldEnding(o.str("from"), o.str("to"), o["min_length"]?.jsonPrimitive?.int ?: 0)
+            },
+        )
+    }
 
     val addrTable = a.str("table")
     val addrHousenumber = a.str("housenumber")

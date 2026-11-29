@@ -136,6 +136,38 @@ class PlanningAndResumeTest {
         h.assertAllRecorded()
     }
 
+    /**
+     * Play test (0.1.43): the place window's drive time follows the phone. The same place asked again within the minute is
+     * worked out again once the phone is [SessionCore.ESTIMATE_MOVED_M] or more from where the last time was worked out;
+     * a smaller move (GPS wander) is not routed again.
+     */
+    @Test
+    fun `an estimate asked again after the phone moved is worked out from where it is now`() = sessionTest { h ->
+        h.fixAtOrigin()
+        h.send(NavIntent.Estimate(Data.DOWNS_DRIVE))
+        h.advance(1_000)
+        val first = h.state.estimate!!
+        val asked = h.engine.routeRequests.size
+        // about 30 m north, a few seconds later: the same answer, not routed again
+        h.gps(Data.EXIT24_ORIGIN.point.lat + 0.00027, Data.EXIT24_ORIGIN.point.lon, 8f, 10f, 57f)
+        h.send(NavIntent.Estimate(Data.DOWNS_DRIVE))
+        h.advance(1_000)
+        assertEquals(asked, h.engine.routeRequests.size, "30 m: not routed again")
+        assertEquals(first, h.state.estimate)
+        // on Peach St, 150 m past the left turn, well within the minute: worked out from there
+        h.at(m(2) + 150.0)
+        h.send(NavIntent.Estimate(Data.DOWNS_DRIVE))
+        h.advance(1_000)
+        assertEquals(asked + 1, h.engine.routeRequests.size, "moved: routed again")
+        val from = h.engine.routeRequests.last()["locations"]!!.jsonArray[0].jsonObject
+        assertEquals(PEACH_STOP.point.lat, from["lat"]!!.jsonPrimitive.content.toDouble(), 1e-5, "from the new fix")
+        val second = h.state.estimate!!
+        assertEquals(Data.DOWNS_DRIVE.point, second.point)
+        assertTrue(second.lengthM < first.lengthM - 1_000 && second.timeS < first.timeS, "$first -> $second")
+        assertEquals(Phase.IDLE, h.phase(), "no trip")
+        h.assertAllRecorded()
+    }
+
     @Test
     fun `P1 a fix older than 30 s or worse than 100 m is not an origin`() = sessionTest { h ->
         h.fixAtOrigin(ageMs = 31_000)
@@ -328,6 +360,46 @@ class PlanningAndResumeTest {
                 "the trip's Simpler (C7)")
             assertEquals("simpler", h.store.load()!!.routeType)
             assertEquals(1, h.holds)
+            h.assertAllRecorded()
+        } finally {
+            h.close()
+        }
+    }
+
+    /**
+     * Audit F12: Continue tapped again while the first one waits for a fix (or plans) is not a new Resume: the wait of
+     * planning.wait_for_fix_s is not started again, and Retry does nothing meanwhile either.
+     */
+    @Test
+    fun `R3 a second Resume while the first waits for a fix does not restart the wait`() = runTest {
+        val dir = Files.createTempDirectory("r3-twice").toFile()
+        val wall = 1_763_280_000_000L
+        TripStore(File(dir, "trip.json")).save(snapshotAt(wall - 60_000L))
+        val h = Harness(this, dir = dir, wallStartMs = wall, puck = false)
+        try {
+            assertEquals(Phase.RESUME_OFFERED, h.phase())
+            h.send(NavIntent.Resume)
+            h.advance(1_000)
+            assertTrue(h.state.replanning, "working")
+            assertEquals(GpsState.WAITING, h.state.gps)
+            val revision = h.state.revision
+            h.advance(9_000)
+            h.send(NavIntent.Resume)                           // 10 s after the first
+            h.send(NavIntent.Retry)
+            assertEquals(revision, h.state.revision, "ignored while the first one works")
+            assertTrue(h.state.replanning)
+            h.advance(5_500)                                   // 15.5 s after the first: its wait is over
+            assertEquals(Phase.RESUME_OFFERED, h.phase())
+            assertEquals(ProblemKind.NO_POSITION, h.state.problem?.kind, "the first Resume's wait ended at 15 s")
+            assertFalse(h.state.replanning)
+            assertEquals(GpsState.OFF, h.state.gps)
+            // Continue again: the next one works, and guidance begins with the first fix
+            h.send(NavIntent.Resume)
+            h.advance(1_000)
+            h.fixAtOrigin()
+            h.advance(500)
+            assertEquals(Phase.GUIDING, h.phase(), "${h.state.problem}")
+            assertEquals(1, h.events.count { it is TripEvent.GuidanceStarted })
             h.assertAllRecorded()
         } finally {
             h.close()

@@ -36,9 +36,11 @@ As the owner set it (2026-11-16):
 - **On first run**, after the notice, one screen with two equal choices. Neither is pre-selected.
   - **Offline only**: "Beamline makes no internet requests except the state downloads you start."
   - **Allow online features**: "You can report map problems and fix places on OpenStreetMap.
-    Beamline sends only what each feature needs, when you use it, and tells you what that is
-    first." (Batch O2, the owner's answers after batch H: no mention of finding places online until
-    batch O4 brings it; it comes back into this text then.)
+    Beamline also checks once a day for app and map updates (you can turn that off in Settings). It
+    sends only what each feature needs and tells you what that is first." (Batch O2, the owner's
+    answers after batch H: no mention of finding places online until batch O4 brings it; it comes back
+    into this text then. Since 0.1.43, audit F18: the daily update checks the switch also turns on are
+    named.)
 - **In Settings**, a section headed "Internet" (0.1.40, P55 / F88: the heading no longer repeats the main switch's name): the main switch, and under it one switch per
   feature ("Contribute to OpenStreetMap", later "Find places online"), and the OSM account line
   ("Sign in to OpenStreetMap" / "Signed in as … · Sign out"). Turning the main switch on (on first
@@ -55,7 +57,7 @@ As the owner set it (2026-11-16):
 
 | Feature | Sent | To | Never sent |
 |---|---|---|---|
-| Report a problem | the note's text, the point the user chose (not the phone's position), the app name | openstreetmap.org | anything else |
+| Report a problem | the note's text, the point the user chose (not the phone's position), the app name; since 0.1.43 (audit F72a), only when a note's answer was lost, a read of OSM's open notes in a box about 40 m across around that same point (no account), so the note is not posted twice | openstreetmap.org | anything else |
 | Fix details | the place's OSM id, its changed tags, a short comment ("Updated opening hours"), the app name, under the user's OSM name; for an edit made at the place (0.1.41, 4.5), the changeset tag `source=survey`, which tells everyone the user was there at about that time | openstreetmap.org | the phone's position |
 | Confirm the hours (4.8) | the place's OSM id and one tag, `check_date:opening_hours` with the day; the comment "Confirmed the opening hours of <its name on the map>"; the app name, under the user's OSM name (`source=survey` when made at the place, 4.2) | openstreetmap.org | the phone's position; a saved place's own name |
 | Add a place | the new point (where the user put it), its tags, a comment, the app name, under the user's OSM name; for an edit made at the place (0.1.41, 4.5), the changeset tag `source=survey`, which tells everyone the user was there at about that time | openstreetmap.org | the phone's position |
@@ -193,7 +195,11 @@ is public too, without a name.
   live one only in the plain release. The sign-in page opens in the browser; the redirect is
   accepted only for the sign-in the app started (the PKCE state, once, within 15 minutes). The token
   and the name are sealed with a key of the Android Keystore in `no_backup/osm-account.bin`;
-  sign-out deletes the file and asks OSM to revoke the token when the switch is on.
+  sign-out deletes the file and asks OSM to revoke the token when the switch is on. 0.1.43 (F78): the
+  file is read off the main thread, and read again before each pass of the outbox while it is there
+  but could not be read; until the account is known nothing in the outbox goes, so a note marked
+  "Post with my OSM name" never goes anonymously. A Send asked for meanwhile says "Could not read your
+  OpenStreetMap sign-in just now, so nothing was sent. Try again in a moment."
 
 ### 4.5 The outbox and showing your own edits
 
@@ -202,6 +208,29 @@ is public too, without a name.
   for that item.
 - **Sending later:** a confirmed item that could not go out goes by itself when the connection is
   back and the app is open. There is no background service.
+- **When OSM answers otherwise** (0.1.43, audits F5, F72, F74): OSM busy (a 5xx, 429 or 408, or an answer
+  that cannot be read) leaves that item waiting and the next one goes ("OpenStreetMap is busy. Your report waits in
+  My reports and goes later."); reading a place or OSM's map then says "OpenStreetMap is busy", never "No
+  connection", and a place gone from OSM (404, 410) says so. A 401 on a request made with the account's token (a
+  revoked or expired sign-in) signs the account out, keeps the item waiting and says "OpenStreetMap signed you out.
+  Sign in again in Settings to send your edits."; a note "with my name" then goes without it by the existing rule.
+  400, 403 and the other final answers are refused with plain words in My reports.
+- **Never twice** (F72a): a note is marked "posting" (kept in the outbox file) just before its POST; a later pass
+  that finds the mark first reads OSM's open notes around its point (`GET /api/0.6/notes.json?bbox=...&closed=0`,
+  about 40 m across, no account) and counts the note as sent when one has the same words. A new place keeps its
+  changeset before its node is made, and its own node found on a later pass counts as sent, not as "changed
+  meanwhile".
+- **Kept safely** (F72b-d): a file that cannot be written (the phone out of space) is said ("Could not save to My
+  reports. The phone may be out of space.") and nothing is sent twice for it; the app's calls to keep an item never
+  throw (`OutboxStore.put`); an item that cannot be read is skipped and the file kept aside first as
+  `osm-outbox.json.broken`. Remove in My reports offers Undo ("Removed from My reports"). Back while an edit, a new
+  place or a speed limit uploads closes the screen; the upload goes on and its outcome comes as a line when it lands
+  (F80): sent, waiting and why, refused, "OpenStreetMap changed meanwhile, so your change waits: look at it again in
+  My reports." or "The place was deleted from OpenStreetMap meanwhile, so your edit cannot go. See My reports."
+  One that came back is not read from OSM again for the closed form (the item's status 410 tells a deleted place);
+  it is read when it is looked at again in My reports. A form's Delete that cannot be written says so and the screen
+  stays. The line after an hours confirmation or an undo names the pass's reason too (signed out by OSM, busy, not
+  saved).
 - **Changed meanwhile, tag by tag** (0.1.41, item 53 a): each tag an edit changes keeps the value it had when the
   edit was made. When the edit goes, the place is read again and the edit goes onto its newest version, unless one
   of the edit's own tags now holds a value that is neither that one nor the edit's (a tag the edit adds or removes
@@ -267,16 +296,27 @@ wrong one-way or a closed road is not a thing to change from a phone.
   a class that carries a posted limit (motorway to residential and their links; not service roads,
   tracks or paths) whose line passes within 30 m of the point. When the app knows which road the
   driver was on, a way of that name comes before a nearer one of another name (a side street at a
-  corner). No such road: the screen says so and nothing is sent.
+  corner). No such road: the screen says so and nothing is sent. Since 0.1.43 (S5, next-round item 32) the two
+  carriageways of a divided road are told apart by the car's heading (the fix's bearing at the pick, at 2 m/s or
+  more, kept with the item as `heading`): a way whose direction of travel near the point is within 60 degrees of it
+  comes first (a one-way way only along itself, `oneway=-1` against it, a motorway and its links one-way unless
+  `oneway=no`, a roundabout one-way), then the name, then the distance.
 - **Standing still:** the report form of a point on the map (a long press, "Report a problem here")
   has "Fix the speed limit of this road". The screen shows the road and its limit on OSM now, the
-  posted limits as large buttons (15 to 70 mph), then the summary ("Speed limit: 35 mph → 45 mph")
-  and Upload. It needs the account, as every edit does.
+  posted limits as large buttons (5 to 85 mph since 0.1.43, audit F79; 15 to 70 before), then the summary ("Speed
+  limit: 35 mph → 45 mph") and Upload. It needs the account, as every edit does: signed out, the app asks to sign in
+  first ("Sign in to fix the limit", Sign in or Cancel; audit F4, 0.1.43), the report form stays until the fix
+  opens, and the fix opens by itself after the sign-in (within 15 minutes; a sign-in from Settings opens nothing).
 - **While driving:** with "Contribute to OpenStreetMap" on, the speed sign and the speed beside it
   are one button. A tap opens the limits as large buttons; one more tap keeps the choice in My
-  reports with the position and the road's name ("Picked while driving: open it to check the road
-  and send it"). **Nothing is read from or sent to OSM while driving.** Opened later, it is the same
+  reports with the position and the road's name ("Picked while driving: open it when you've
+  stopped."). **Nothing is read from or sent to OSM while driving.** Opened later, it is the same
   screen with the limit already chosen; the road is read then, and only the summary's Upload sends.
+  Since 0.1.43 (audit F79): a pick within 10 minutes and 200 m of the last one (not the other way on a divided road)
+  takes its place, and the line after a pick has Undo; picks show in the neutral colour and are not counted as
+  waiting ("2 picked"); the picker closes by itself after 8 s or when the trip leaves GUIDING; signed out, the line
+  says "Kept in My reports. To send it later, sign in to OpenStreetMap in Settings." The stored point stays the car's
+  fix at the tap.
 - **What leaves the phone:** when the fix is opened, the box around the point goes to OSM's map
   call (for a pick made while driving that is where the phone was, which the user chose to report);
   on Upload, the way's new tag in one changeset with the comment "Set the speed limit of <road> to

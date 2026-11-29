@@ -56,6 +56,7 @@ class SearchConformanceTest {
         "type" to r.categoryId, "lat" to r.lat, "lon" to r.lon, "distance_km" to r.distanceKm, "brand_id" to r.brandId,
         "score" to r.score, "how" to r.how, "tier" to r.tier, "house_number" to r.address?.houseNumber,
         "street_name" to r.address?.streetName, "house_located" to r.address?.let { it.accuracy == AddressInfo.Accuracy.POINT },
+        "in_place" to r.inPlace,
     )
 
     private fun pyValue(e: JsonElement?): Any? = when {

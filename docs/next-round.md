@@ -515,7 +515,8 @@ not break across two lines in the banner; the results view shows at most the 20 
   registers Beamline as an OAuth 2 app under the owner's OSM account, and makes a throwaway account
   and an app registration on OSM's test server for the builder's tests (the lead gives the steps).
 - Follow-up for the next app batch: the first-run text of "Allow online features" mentions finding
-  places online, which comes only with O4; reword it until then.
+  places online, which comes only with O4; reword it until then. *Done* (checked for 0.1.43, S11: the
+  text names only what exists, and since 0.1.43 also the daily update checks).
 
 21. **Contribute to OpenStreetMap from the app** (owner, 2026-11-20). "Another feature that I think
     would be nice, is the ability to contribute to OSM from within our app." The owner chose all
@@ -647,7 +648,10 @@ not break across two lines in the banner; the results view shows at most the 20 
     later batch; the nearest address or street for a dropped pin needs a reverse lookup the packs do
     not have yet (the same pack change, or a call to the routing engine); "None in Edinboro.
     Nearest:" and the leftovers of earlier reviews are still open. (The three that needed the
-    streets' lines are item 31.)
+    streets' lines are item 31.) *Built in 0.1.43:* a search that names a town and finds nothing in it
+    says so above the nearest results: "None in Edinboro. Nearest shown." (the engine's `inPlace` flag
+    of each row, in the Kotlin engine and the Python reference alike; the typing list and the results
+    list; not while adding a stop along a route).
 
 30. **Store entrances tagged as driveways** (owner, 2026-11-21, on a route to a supermarket that went
     round the back of the building instead of turning in at the signal). Cause, found with the
@@ -697,9 +701,12 @@ not break across two lines in the banner; the results view shows at most the 20 
     (the house-number file, read through the street's key as a typed house number is), the one
     nearest to the pin when it is within 40 m: "Near 10 North Park Row, Erie". No pack change (the
     lead had first said the address file lacked an index by position; going through the street
-    needs none: 0.2 to 3 ms on the PC, 20 ms for the state's largest street key). *Not built:* a
-    number for a pin with no street within 60 m or on a street with no address point near it (an
-    estimate from the address ranges, or an index of all address points by position, a pack change).
+    needs none: 0.2 to 3 ms on the PC, 20 ms for the state's largest street key). **(e)** (0.1.43) a
+    pin on a street with no address point near it gets a number estimated from the census ranges along
+    that street (`AddressIndex.estimateHouse`: the range edge nearest the pin within 60 m, the pin's
+    side of the street, the parity step), marked as an estimate: "Near about 148 North Park Row,
+    Erie"; nothing when no range covers it. *Not built:* a number for a pin with no street within
+    60 m (an index of all address points by position, a pack change).
 
 32. **The speed limit of a road** (owner, 2026-11-21: "Build your three recommendations", after two
     real fixes that only a computer could make). The app could change places but only write notes
@@ -707,9 +714,13 @@ not break across two lines in the banner; the results view shows at most the 20 
     point, found in OSM's own map of the spot; from the report form of a point on the map, and
     while driving by a tap on the speed sign, which only keeps the picked limit in My reports
     until the driver has stopped (nothing is read or sent while driving). One tag of one existing
-    way, the summary before Upload, the conflict check of every edit. *Not built:* any other road
-    tag (they stay notes); a limit in km/h; telling the two carriageways of a divided road apart
-    (the nearest way is taken; both usually carry the same limit and each is its own way).
+    way, the summary before Upload, the conflict check of every edit. *Built in 0.1.43:* the two
+    carriageways of a divided road are told apart by the car's heading (the fix's bearing at the
+    pick, kept with the item): a way whose direction of travel is within 60 degrees of it comes first
+    (one-way ways only along themselves, `oneway=-1` against), then the name, then the distance; a
+    pick within 10 minutes and 200 m of the last one takes its place, with Undo; the picker offers 5
+    to 85 mph and closes by itself after 8 s. *Not built:* any other road tag (they stay notes); a
+    limit in km/h.
 
 33. **A second set of hours** (the same request; seen on a storage place whose gate and office keep
     different hours). Built in 0.1.19 (4.2): office, drive-through or kitchen hours beside the
@@ -814,8 +825,9 @@ not break across two lines in the banner; the results view shows at most the 20 
     keyboard, drum) and a few everyday words iD lacks (barber shop, nail salon, bike shop, antique
     mall). `tests/everyday_searches.json`: 20 everyday searches from Erie that must find nearby places;
     all pass on the rebuilt pack ("antique stores": eight antique shops within 7 km). Data only: the
-    app reads categories from the pack, so the new search pack is the whole change. Left for later:
-    plural folding in name matching, the same list from other towns.
+    app reads categories from the pack, so the new search pack is the whole change. *Built in 0.1.43:*
+    plural folding in name matching ("donuts" finds "donut"; `ranking.json` `plural_fold`, in both
+    engines, conformance kept). Left for later: the same list from other towns.
 
 44. **Search this area** (the owner, 2026-11-24: "When searching for parks, it searches for parks near
     the user, but when they drag the map to a different area, a button should pop up below the
@@ -887,9 +899,11 @@ not break across two lines in the banner; the results view shows at most the 20 
     step); all 18 drive screen tests pass on the emulator (the lane counter now counts lanes only,
     the strip's progress bar is not one). Then the drive time on Directions: `NavIntent.Estimate`
     (IDLE only, from an acceptable fix, the default type with the user's options, not routed again
-    for the same place within a minute) answers in `TripState.estimate`; the app sends it when a place
-    window opens and shows "Directions · 6 min" (`PlaceSheetUi.driveTimeText`); the sheet screen tests
-    (6) pass on the emulator. The screens over the map slide (AppRoot `screenTransition`, 280 ms):
+    for the same place within a minute; since 0.1.43 unless the phone is 100 m from where it was worked
+    out) answers in `TripState.estimate`; the app sends it when a place window opens (since 0.1.43
+    also when the window's distance changes) and shows "Directions · 6 min"
+    (`PlaceSheetUi.driveTimeText`); the sheet screen tests (6) pass on the emulator. The screens over
+    the map slide (AppRoot `screenTransition`, 280 ms):
     opened ones in from the right with the one below moving a quarter left, closed ones out to the
     right on top; Search opened from the map grows down from the search bar and shrinks back; an
     outgoing screen keeps its own layer while it leaves (checked on the emulator at a tenth of the

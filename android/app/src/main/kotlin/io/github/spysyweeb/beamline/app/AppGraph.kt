@@ -85,7 +85,9 @@ import io.github.spysyweeb.beamline.settings.Units
 import io.github.spysyweeb.beamline.units.UnitFormatter
 import io.github.spysyweeb.beamline.units.UnitRules
 import io.github.spysyweeb.beamline.units.UnitSystem
+import io.github.spysyweeb.beamline.app.ui.StoreWrites
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -138,8 +140,13 @@ sealed interface MapStyleState {
 class AppGraph(context: Context, val dataDir: File, val locationLog: Boolean) {
     private val app = context.applicationContext
 
-    /** Lives as long as the process: installs, downloads and guidance keep running when a screen closes. */
-    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    /**
+     * Lives as long as the process: installs, downloads and guidance keep running when a screen closes. Audit F82
+     * (0.1.43): an exception no job caught is logged by its class name only and ends that job, never the app.
+     */
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, e ->
+        Log.w(TAG, "a background job failed: ${e.javaClass.simpleName}") // log-ok: an exception's class name
+    })
 
     // ------------------------------------------------------------------ threads (1.2)
     private fun thread(name: String) = Executors.newSingleThreadExecutor { r -> Thread(r, name).apply { isDaemon = true } }.asCoroutineDispatcher()
@@ -167,12 +174,24 @@ class AppGraph(context: Context, val dataDir: File, val locationLog: Boolean) {
      * changes in order; the StateFlow updates when the write is done.
      */
     fun updateSettings(change: (Settings) -> Settings) {
-        scope.launch(storeDispatcher) { settings.update(change) }
+        scope.launch(storeDispatcher) { guardedWrite { settings.update(change) } }
     }
 
     /** The same for the app state (the driver notice accepted). */
     fun updateAppState(change: (AppState) -> AppState) {
-        scope.launch(storeDispatcher) { appState.update(change) }
+        scope.launch(storeDispatcher) { guardedWrite { appState.update(change) } }
+    }
+
+    /**
+     * Audit F82 (0.1.43): a write that fails (the phone out of space, an IO error) is said ("Could not save the setting"),
+     * logged by its class name only, and the setting keeps its old value on screen (the store publishes only after a
+     * good write).
+     */
+    private fun guardedWrite(write: () -> Unit) {
+        StoreWrites.guarded(write) { e ->
+            Log.w(TAG, "a setting could not be written: ${e.javaClass.simpleName}") // log-ok: an exception's class name
+            scope.launch { flows.snackbar = StoreWrites.SAVE_FAILED }
+        }
     }
 
     /** The phone's 12/24-hour setting (decision 6.32); read again whenever the activity starts. */
@@ -209,9 +228,16 @@ class AppGraph(context: Context, val dataDir: File, val locationLog: Boolean) {
 
     /** One GPS listener for the app: the puck and the session share it (2.10). */
     val sharedPositions = SharedPositionSource(positions, scope)
+    /**
+     * Audit F85 (0.1.43): the compass-turned map's sensor reports an accuracy below medium (no heading is sent then); the
+     * map says how to calibrate it while it turns with the compass.
+     */
+    val compassLowAccuracy = MutableStateFlow(false)
+
     val puck = PuckTracker(
         positions = sharedPositions,
-        headings = RotationVectorHeadingSource(app) { positions.lastLocation },
+        // F85: true north only (the declination from a fix, else the phone's last known position), none at low accuracy
+        headings = RotationVectorHeadingSource(app, lastKnown = { positions.lastKnownPoint() }) { positions.lastLocation },
         rules = positionRules,
         clock = clock,
         motion = AccelerometerMotionSource(app),
@@ -219,6 +245,15 @@ class AppGraph(context: Context, val dataDir: File, val locationLog: Boolean) {
 
     /** Precise location is granted (an approximate-only grant counts as not allowed, D4); set by the activity. */
     val preciseLocation = MutableStateFlow(positions.hasFinePermission())
+
+    /** Audit F84c (0.1.43): an activity of the app is started (MainActivity.onStart to onStop): no turn alert then. */
+    val visible = MutableStateFlow(false)
+
+    /** Audit F84b (0.1.43): Android refused the guidance service for this trip (said once, MainActivity tries again). */
+    val guidanceRefused = MutableStateFlow(false)
+
+    /** Audit F84d (0.1.43): the app may post notifications (read again when the activity resumes); Settings' row. */
+    val notificationsOn = MutableStateFlow(true)
 
     // ------------------------------------------------------------------ installed packs
     private val external: File = app.getExternalFilesDir(null) ?: app.filesDir
@@ -248,7 +283,7 @@ class AppGraph(context: Context, val dataDir: File, val locationLog: Boolean) {
     val online = OnlineSettingsStore(File(app.filesDir, OnlineSettingsStore.FILE_NAME))
 
     fun updateOnline(change: (OnlineSettings) -> OnlineSettings) {
-        scope.launch(storeDispatcher) { online.update(change) }
+        scope.launch(storeDispatcher) { guardedWrite { online.update(change) } }
     }
 
     /** The OSM test server in debug and test-extras builds; openstreetmap.org only in the plain release (4.6). */
@@ -259,10 +294,20 @@ class AppGraph(context: Context, val dataDir: File, val locationLog: Boolean) {
     /** The outbox (4.5) lives with the saved places, in the no-backup folder (PV1-PV8). */
     val outbox = OutboxStore(File(dataDir, OutboxStore.FILE_NAME))
     /** Batch O2 (4.4): the signed-in OSM account, sealed with a Keystore key in the no-backup folder (PV1-PV8). */
-    val accounts = OsmAccountStore(dataDir, SecretBox { KeystoreKey.get() })
+    val accounts = OsmAccountStore(dataDir, SecretBox { KeystoreKey.get() }, readNow = false)
+    /**
+     * Audit F78 (0.1.43): the Keystore is not asked on the main thread; a key error keeps the file for the next read. The
+     * review: until the account is known (read, or no file) the outbox waits, so a note marked "Post with my OSM name"
+     * never goes anonymously; it is read again before each pass ([sendOutbox]).
+     */
+    val accountGate = AccountGate(accounts, File(dataDir, OsmAccountStore.ACCOUNT_FILE)).also { gate ->
+        scope.launch(storeDispatcher) { gate.readIfUnread() }
+    }
     /** The app's public OAuth 2 client on [osmServer] (the test server's in test builds). */
     val osmClient = OsmClient(BuildConfig.OSM_CLIENT_ID, OsmClient.REDIRECT_URI)
-    val outboxSender = OutboxSender(outbox, osm, osmServer, osmAllowed, Dispatchers.IO) { accounts.account.value }
+    // audit F5 (0.1.43): a token OSM refused (401) signs the account out, only while it is still the account's
+    val outboxSender = OutboxSender(outbox, osm, osmServer, { osmAllowed() && accountGate.known() }, Dispatchers.IO,
+        onTokenRejected = { accounts.dropRejected(it) }) { accounts.account.value }
     /** True while a sign-in's token and name are being fetched. */
     val signingIn = MutableStateFlow(false)
 
@@ -414,9 +459,21 @@ class AppGraph(context: Context, val dataDir: File, val locationLog: Boolean) {
      * Sends the waiting notes when the app is open: after Send, when it comes to the front and when a
      * network appears while it is in front (4.5; no background service). Nothing while the switch is off.
      */
-    fun sendOutbox(then: (SendResult) -> Unit = {}) {
+    fun sendOutbox(then: ((SendResult) -> Unit)? = null) {
         if (!online.state.value.osmAllowed || outbox.items.value.none { it.state == OutboxState.WAITING }) return
-        scope.launch { then(outboxSender.sendWaiting()) }
+        scope.launch {
+            // the review of audit F78: an account not read yet (or not readable a moment ago) is read first; while it
+            // cannot be, nothing goes, and a pass the user asked for ([then]) says so
+            withContext(storeDispatcher) { accountGate.readIfUnread() }
+            if (!accountGate.known()) {
+                if (then != null) flows.snackbar = AccountGate.NOT_READ
+                return@launch
+            }
+            val r = outboxSender.sendWaiting()
+            // audit F5 (0.1.43): OSM refused the account's token: also an automatic pass says so (the items wait)
+            if (r.signInNeeded) flows.snackbar = io.github.spysyweeb.beamline.app.online.OnlineTexts.SIGNED_OUT_BY_OSM
+            then?.invoke(r)
+        }
     }
 
     // ------------------------------------------------------------------ navigation
@@ -426,7 +483,18 @@ class AppGraph(context: Context, val dataDir: File, val locationLog: Boolean) {
      * view of the installed search packs, made on first use and used on the routing thread only (the
      * search screen's hub lives on the search thread).
      */
-    private val doorHub by lazy { SearchHub(warmUp = false) }
+    private val doorHubLazy = lazy { SearchHub(warmUp = false) }
+    private val doorHub by doorHubLazy
+
+    /**
+     * Audit F54 (0.1.43): the door hub's open packs are let go on a new installed generation (a replaced or removed pack's
+     * file is freed) and when the app goes to the background with no trip; they open again on the next use. Never makes
+     * the hub just to release it.
+     */
+    fun releaseDoorHub() {
+        if (!doorHubLazy.isInitialized()) return
+        scope.launch(searchDispatcher) { doorHub.release() }
+    }
     val session = BeamlineNavigationSession(
         positions = sharedPositions,
         clock = clock,
@@ -505,6 +573,8 @@ class AppGraph(context: Context, val dataDir: File, val locationLog: Boolean) {
     }
 
     init {
+        // F54: a new installed generation lets the door hub's handles go (the first value is the start's own)
+        scope.launch { installed.installed.map { it.generation }.distinctUntilChanged().collect { releaseDoorHub() } }
         recheckSun()
         // the middle of the installed state can be the only place there is: look again when the states change
         scope.launch { installed.installed.map { it.packs.firstOrNull()?.bounds }.distinctUntilChanged().collect { recheckSun() } }
@@ -634,8 +704,10 @@ class AppGraph(context: Context, val dataDir: File, val locationLog: Boolean) {
         // faster than the screen redraws: 0.1.30) to the camera, which calms it (CompassFilter)
         scope.launch {
             val fast = io.github.spysyweeb.beamline.app.location.RotationVectorHeadingSource(
-                app, COMPASS_SAMPLING_US) { positions.lastLocation }
-            director.compassFollow.collectLatest { on -> if (on) fast.headings().collect { director.onHeading(it.degrees) } }
+                app, COMPASS_SAMPLING_US, lastKnown = { positions.lastKnownPoint() }, onAccuracy = { low -> compassLowAccuracy.value = low }) { positions.lastLocation }
+            director.compassFollow.collectLatest { on ->
+                if (on) fast.headings().collect { director.onHeading(it.degrees) } else compassLowAccuracy.value = false
+            }
         }
         scope.launch {
             while (isActive) {

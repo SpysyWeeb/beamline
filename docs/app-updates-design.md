@@ -53,15 +53,36 @@ and switches to it on the next start.
 - **Download**: on Wi-Fi by itself; on mobile data only after a tap (the downloads rule). Never
   while guiding. Kept in the app's cache; the last `update.json` is kept too, so an update found or
   downloaded earlier is not forgotten when Android ends the app (a cache Android clears is fetched
-  again). A failed check is tried again at the next start; a version the app or Android refused is
-  never fetched again (a newer release replaces it).
+  again). Since 0.1.43 (audits F6, F13): a check that gets no usable answer leaves an update found or
+  downloaded as it was; after failures the automatic check and download wait 15 minutes, doubled for
+  each further failure in a row, at most 24 hours ("Check for an update now" does not wait); a
+  download that broke off goes on from where it stopped (`Range`); before it starts the phone needs
+  the rest of the APK plus 20 MB free ("Not enough free space for the update (<n> MB needed)."). The
+  Settings line says what kind of failure it was ("Could not reach GitHub. Beamline will try again
+  later.", "The download was damaged. Beamline will download it again.", "This release has no version
+  for this phone.", "Could not read the update information. Beamline will try again later."). Only a
+  file that is not a newer Beamline signed like this one is refused, and never fetched again (a newer
+  release replaces it): "The downloaded update could not be used and was deleted. Beamline waits for
+  the next release."; Settings then says "Beamline <v> could not be used on this phone. Waiting for
+  the next release." Check now runs one check at a time (the row waits while one runs).
 - **Install**: never while guiding, one at a time. The map shows a chip "Beamline 0.1.25 is ready ·
-  Install", and Settings an Install button beside "Check for an update now" (0.1.28); a tap installs (the release notes are on the release page, not in the app yet). Leaving
-  the app also installs, but only when it can be silent (not a setting: the owner's answer 2); on
+  Install", and Settings an Install button beside "Check for an update now" (0.1.28); a tap installs. Since 0.1.43
+  (audit F18) Settings shows the release's notes under the line ("What's new: ...", at most 4 lines). Leaving
+  the app also installs, but only when it can be silent (not a setting: the owner's answer 2), only while "Check for
+  app updates" is on (F18), and not for a version that failed twice in this process (F13); on
   Android 8-11 only the tap installs. If Android still asks while the app is in the background, the
-  dialog cannot open there: the session is dropped and the chip offers it again.
+  dialog cannot open there: the session is dropped, the chip offers it again, and leaving the app does not try that
+  version again in this process (F17; the file's check is also kept, not read again at each leave). Android's own
+  answers are said and never refuse the version (F13): a full phone "Not enough free space to install the update.
+  Free some space, then tap Install.", a blocked install "Android blocked the update. Try again from Settings.",
+  the user's no "The update was not installed. Tap Install to try again.". While Android installs, the chip reads
+  "Installing Beamline <v>…" (not a button; F16); while guiding it stays hidden and Settings says "Beamline <v> is
+  ready. It installs after your trip." The "Updated to" chip goes after 10 s (F18).
 - Android asks the user to allow "Install unknown apps" for Beamline once (Settings opens at the
-  right page). The first update is confirmed by the user in a system dialog. From then on, on
+  right page). Since 0.1.43 (audit F16) a dialog explains it first ("To install updates, Android needs your OK for
+  Beamline to install apps. Turn on Allow from this source on the next screen, then come back.", Continue or Cancel;
+  only from the chip or Settings, never while guiding), and the install goes on by itself when the user comes back
+  with the permission within 5 minutes. The first update is confirmed by the user in a system dialog. From then on, on
   Android 12 and later, Beamline is the app that installed itself, so it can ask Android to install
   later updates without the dialog (`PackageInstaller`, `USER_ACTION_NOT_REQUIRED`); Android may
   still ask in some cases, and the app then shows the dialog.

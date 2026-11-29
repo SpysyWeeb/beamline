@@ -10,6 +10,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import io.github.spysyweeb.beamline.app.BuildConfig
@@ -62,10 +63,24 @@ class AppUpdates(private val app: android.content.Context, private val scope: Co
     /** True while an activity of the app is started (MainActivity.onStart to onStop): Android's dialog may open. */
     @Volatile var foreground: Boolean = false
 
-    /** An install session is committed and its result not back yet (UpdateReceiver). */
-    private val installing = java.util.concurrent.atomic.AtomicBoolean(false)
-    /** Failed installs of a version in this process; the second failure refuses the version. */
+    /** An install session is being written or committed and its result is not back yet (UpdateReceiver). Audit F16: the chip says so. */
+    private val _installing = MutableStateFlow(false)
+    val installing: StateFlow<Boolean> = _installing.asStateFlow()
+
+    /** Audit F16 (0.1.43): the dialog that explains Android's "Install unknown apps" page before it opens. */
+    private val _askPermission = MutableStateFlow(false)
+    val askPermission: StateFlow<Boolean> = _askPermission.asStateFlow()
+    /** When Continue opened that page (monotonic); the install goes on by itself when the user is back in time. */
+    @Volatile private var permissionAskedAtMs: Long? = null
+
+    /** Failed installs of a version in this process (audit F13: two stop the silent install on leaving, nothing more). */
     private val failures = HashMap<Long, Int>()
+    /** Audit F17: versions whose silent install Android wanted confirmed while the app was in the background (this process). */
+    private val silentRefused = HashSet<Long>()
+    /** Audit F17: the last file checked and its answer, by (path, length, last modified). */
+    private var checked: Pair<Triple<String, Long, Long>, String?>? = null
+    /** Audit F17: one Check now at a time. */
+    private val checkJob = OneJob()
 
     fun dismissUpdatedNote() {
         _updatedNote.value = null
@@ -77,17 +92,20 @@ class AppUpdates(private val app: android.content.Context, private val scope: Co
         if (!allowed) return
         scope.launch(Dispatchers.IO) {
             lock.withLock {
+                _problem.value = null   // audit F14: an old install problem does not outlive a new check
                 u.check(force = false)
                 if (u.state.value is AppUpdater.State.Available && unmetered() && !guiding()) u.download()
             }
         }
     }
 
-    /** Settings' "Check now": asks at once and downloads on any network (the user's tap). */
+    /** Settings' "Check now": asks at once and downloads on any network (the user's tap); a tap while one runs does nothing (F17). */
     fun checkNow(guiding: () -> Boolean) {
         val u = updater ?: return
-        scope.launch(Dispatchers.IO) {
+        if (UpdateTexts.checking(u.state.value)) return
+        checkJob.launch(scope, Dispatchers.IO) {
             lock.withLock {
+                _problem.value = null
                 u.check(force = true)
                 if (u.state.value is AppUpdater.State.Available && !guiding()) u.download()
             }
@@ -95,35 +113,40 @@ class AppUpdates(private val app: android.content.Context, private val scope: Co
     }
 
     /**
-     * Installs a downloaded update: on the chip's tap ([activity] given: the first update shows Android's
-     * dialogs) or when the user leaves the app ([activity] null: only when it can be silent). Never while
-     * guiding.
+     * Installs a downloaded update: on the chip's tap or Settings' Install ([activity] given: the first update shows Android's
+     * dialogs) or when the user leaves the app ([activity] null: only when it can be silent, and not for a version that
+     * failed twice or that Android wanted confirmed in the background in this process: F13, F17). Never while guiding.
+     * Audit F16: without Android's "Install unknown apps" permission a dialog explains it first ([askPermission]).
      */
     fun install(activity: Activity?, guiding: Boolean) {
         val u = updater ?: return
-        if (state.value !is AppUpdater.State.Ready) return
-        if (guiding || installing.get()) return
-        if (activity == null && !canBeSilent()) return
+        val r = state.value as? AppUpdater.State.Ready ?: return
+        if (guiding || _installing.value) return
+        if (activity == null) {
+            val v = r.update.versionCode
+            if ((failures[v] ?: 0) >= 2 || v in silentRefused || !canBeSilent()) return
+        }
         val pm = app.packageManager
         if (!pm.canRequestPackageInstalls()) {
-            // Android asks once whether Beamline may install apps ("Install unknown apps")
-            activity?.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${app.packageName}")))
+            if (activity != null) _askPermission.value = true
             return
         }
         scope.launch(Dispatchers.IO) { lock.withLock {
             // under the lock: no check or download runs meanwhile, and the state is read again
             val ready = u.state.value as? AppUpdater.State.Ready ?: return@withLock
-            if (!installing.compareAndSet(false, true)) return@withLock
-            val bad = checkFile(ready.file)
-            if (bad != null) {
-                _problem.value = bad
-                u.refuse(ready.update.versionCode, ready.file)
-                installing.set(false)
-                return@withLock
-            }
-            _problem.value = null
+            if (!_installing.compareAndSet(false, true)) return@withLock
+            _problem.value = null   // audit F14
+            var committed = false
             var id = -1
+            // audit F15: whatever throws here, the flag is reset and the problem said; only a file that is not a newer
+            // Beamline signed like this one is refused
             try {
+                val bad = checkFileOnce(ready.file)
+                if (bad != null) {
+                    _problem.value = bad
+                    u.refuse(ready.update.versionCode, ready.file)
+                    return@withLock
+                }
                 val installer = pm.packageInstaller
                 // a session left by an earlier attempt (the process ended, a dialog never opened) goes first
                 installer.mySessions.forEach { s -> try { installer.abandonSession(s.sessionId) } catch (_: Exception) {} }
@@ -142,28 +165,74 @@ class AppUpdates(private val app: android.content.Context, private val scope: Co
                     val pi = PendingIntent.getBroadcast(app, id, Intent(app, UpdateReceiver::class.java).setPackage(app.packageName), flags)
                     s.commit(pi.intentSender)
                 }
+                committed = true
             } catch (e: Exception) {
                 Log.w(TAG, "install failed: ${e.javaClass.simpleName}") // log-ok: an exception's class
                 if (id >= 0) try { pm.packageInstaller.abandonSession(id) } catch (_: Exception) {}
                 _problem.value = TEXT_INSTALL_FAILED
-                installing.set(false)
+            } finally {
+                if (!committed) _installing.value = false
             }
         } }
     }
 
+    /** Audit F16: Continue on the dialog: Android's page opens; back with the permission, the install goes on ([onResume]). */
+    fun openPermissionPage(activity: Activity) {
+        _askPermission.value = false
+        permissionAskedAtMs = SystemClock.elapsedRealtime()
+        try {
+            activity.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${app.packageName}")))
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "install permission page not opened: ${e.javaClass.simpleName}") // log-ok: an exception's class
+            permissionAskedAtMs = null
+        }
+    }
+
+    /** Audit F16: Cancel on the dialog. */
+    fun cancelPermission() {
+        _askPermission.value = false
+    }
+
+    /** Audit F16: the activity is in front again: an install whose permission was just given goes on. */
+    fun onResume(activity: Activity, guiding: Boolean) {
+        val at = permissionAskedAtMs ?: return
+        if (!UpdateRules.continueAfterPermission(at, SystemClock.elapsedRealtime(), app.packageManager.canRequestPackageInstalls())) {
+            if (SystemClock.elapsedRealtime() - at > UpdateRules.PERMISSION_WAIT_MS) permissionAskedAtMs = null
+            return
+        }
+        permissionAskedAtMs = null
+        install(activity, guiding)
+    }
+
     /**
-     * UpdateReceiver: Android answered the install. [aborted]: the user said no or the dialog could not
-     * open (the chip stays for another try); otherwise a failure: shown, and a second failure of the same
-     * version refuses it (a newer release replaces it). Success needs nothing: Android replaced the app.
+     * UpdateReceiver: Android answered the install with [status] (PackageInstaller.EXTRA_STATUS). [background]: Android wanted
+     * the user to confirm while the app was in the background, so the dialog did not open (F17: that version is not tried
+     * silently again in this process; nothing is said). Otherwise [InstallOutcome]: only a file Android cannot use for this
+     * app is refused (F13); a full phone, a blocked or failed install, or the user's no is said and can be tried again.
      */
-    fun installEnded(success: Boolean, aborted: Boolean) {
-        installing.set(false)
-        if (success || aborted) return
+    fun installEnded(status: Int, background: Boolean = false) {
+        _installing.value = false
         val ready = state.value as? AppUpdater.State.Ready ?: return
-        _problem.value = TEXT_INSTALL_FAILED
-        val n = (failures[ready.update.versionCode] ?: 0) + 1
-        failures[ready.update.versionCode] = n
-        if (n >= 2) scope.launch(Dispatchers.IO) { lock.withLock { updater?.refuse(ready.update.versionCode, ready.file) } }
+        val v = ready.update.versionCode
+        if (background) {
+            silentRefused += v
+            return
+        }
+        val o = InstallOutcome.of(status)
+        if (o == InstallOutcome.SUCCESS) return
+        _problem.value = o.text
+        if (o == InstallOutcome.ABORTED) return
+        failures[v] = (failures[v] ?: 0) + 1
+        if (o.refuses) scope.launch(Dispatchers.IO) { lock.withLock { updater?.refuse(v, ready.file) } }
+    }
+
+    /** Audit F17: [checkFile], once per file as it is on disk (a silent attempt after each backgrounding read the APK anew). */
+    private fun checkFileOnce(file: File): String? {
+        val key = Triple(file.path, file.length(), file.lastModified())
+        checked?.takeIf { it.first == key }?.let { return it.second }
+        val answer = checkFile(file)
+        checked = key to answer
+        return answer
     }
 
     /** Silent installs need Android 12+ and Beamline as the app that installed the current version. */
@@ -217,7 +286,13 @@ class AppUpdates(private val app: android.content.Context, private val scope: Co
     companion object {
         private const val TAG = "Beamline.update"
         const val TEXT_UPDATED = "Updated to"
-        const val TEXT_BAD_FILE = "The downloaded update was not right and was deleted. Beamline will try again."
+        /** Audit F14 (0.1.43): a refused version is never tried again; the next release replaces it. */
+        const val TEXT_BAD_FILE = "The downloaded update could not be used and was deleted. Beamline waits for the next release."
         const val TEXT_INSTALL_FAILED = "The update could not be installed. Try again from Settings."
+        /** Audit F13 (0.1.43): the installer's own reasons, said; the version is not refused for them. */
+        const val TEXT_STORAGE = "Not enough free space to install the update. Free some space, then tap Install."
+        const val TEXT_BLOCKED = "Android blocked the update. Try again from Settings."
+        /** Audit F16 (0.1.43): the user said no in Android's dialog. */
+        const val TEXT_NOT_INSTALLED = "The update was not installed. Tap Install to try again."
     }
 }

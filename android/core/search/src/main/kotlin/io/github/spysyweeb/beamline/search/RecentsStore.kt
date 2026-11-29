@@ -26,6 +26,10 @@ import kotlinx.serialization.json.longOrNull
  * listed with source RECENT. A saved place (source SAVED) is never added (rule SP31 of
  * docs/architecture-saved-places.md). Thread-safe; never logs, and the file's text never reaches
  * an exception (PV2).
+ *
+ * Audit F56: each place of the file is read on its own; one that cannot be read is skipped and the
+ * others are kept. When anything in the file could not be read, the file is copied to
+ * `<name>.broken` when it is read (so before the next write replaces it).
  */
 internal class RecentsStore(
     private val file: File,
@@ -34,7 +38,7 @@ internal class RecentsStore(
     writer: Executor,
 ) {
     private val lock = Any()
-    private val state = MutableStateFlow(read(file, max))
+    private val state = MutableStateFlow(readKeepingBroken(file, max))
     private val out = LatestTextWriter(file, writer)
     val places: StateFlow<List<Place>> = state.asStateFlow()
 
@@ -90,33 +94,61 @@ internal class RecentsStore(
             ),
         ).toString()
 
-        /** The list in [file]; empty when it is missing or broken in any way. */
-        fun read(file: File, max: Int): List<Place> {
-            if (!file.isFile) return emptyList()
+        /** The suffix of the copy kept of a file that could not be read whole (audit F56). */
+        const val BROKEN_SUFFIX = ".broken"
+
+        /** The list in [file]; empty when it is missing or cannot be read at all; a place that cannot be read is skipped. */
+        fun read(file: File, max: Int): List<Place> = readAll(file, max).first
+
+        /** [read], and whether anything in the file could not be read (audit F56). */
+        private fun readAll(file: File, max: Int): Pair<List<Place>, Boolean> {
+            if (!file.isFile) return emptyList<Place>() to false
             return try {
-                decode(file.readText(Charsets.UTF_8)).take(max)
+                val (places, skipped) = decodeEach(file.readText(Charsets.UTF_8))
+                places.take(max) to skipped
             } catch (_: Exception) {
-                emptyList()   // broken: reads as empty (the parser's message holds file text; it is dropped, PV2)
+                emptyList<Place>() to true   // broken: reads as empty (the parser's message holds file text; it is dropped, PV2)
             }
         }
 
-        fun decode(text: String): List<Place> {
+        /** [read]; a file with something that could not be read is copied to `<name>.broken` first (audit F56). */
+        private fun readKeepingBroken(file: File, max: Int): List<Place> {
+            val (places, broken) = readAll(file, max)
+            if (broken) runCatching { file.copyTo(File(file.path + BROKEN_SUFFIX), overwrite = true) }
+            return places
+        }
+
+        /** The places of a recents file, every one that can be read (audit F56: one bad place no longer empties the list). */
+        fun decode(text: String): List<Place> = decodeEach(text).first
+
+        /** The places of [text] that can be read, and whether one could not; throws when the file itself is not a recents file. */
+        private fun decodeEach(text: String): Pair<List<Place>, Boolean> {
             val o = Json.parseToJsonElement(text).jsonObject
             require(o["format"]?.jsonPrimitive?.content == FORMAT) { "not a recents file" }
-            return o["places"]!!.jsonArray.map { e ->
-                val p = e.jsonObject
-                val lat = p["lat"]!!.jsonPrimitive.double
-                val lon = p["lon"]!!.jsonPrimitive.double
-                require(lat in -90.0..90.0 && lon in -180.0..180.0) { "bad point" }
-                val name = p["name"]!!.jsonPrimitive.also { require(it.isString) { "bad name" } }.content
-                Place(
-                    name = name, point = GeoPoint(lat, lon), source = PlaceSource.RECENT,
-                    subtitle = p["subtitle"]?.jsonPrimitive?.content,
-                    categoryId = p["category"]?.jsonPrimitive?.content,
-                    searchId = p["search_id"]?.jsonPrimitive?.longOrNull,
-                    packId = p["pack_id"]?.jsonPrimitive?.content,
-                )
+            var skipped = false
+            val places = o["places"]!!.jsonArray.mapNotNull { e ->
+                try {
+                    place(e.jsonObject)
+                } catch (_: Exception) {
+                    skipped = true   // this place only (its text is dropped, PV2)
+                    null
+                }
             }
+            return places to skipped
+        }
+
+        private fun place(p: JsonObject): Place {
+            val lat = p["lat"]!!.jsonPrimitive.double
+            val lon = p["lon"]!!.jsonPrimitive.double
+            require(lat in -90.0..90.0 && lon in -180.0..180.0) { "bad point" }
+            val name = p["name"]!!.jsonPrimitive.also { require(it.isString) { "bad name" } }.content
+            return Place(
+                name = name, point = GeoPoint(lat, lon), source = PlaceSource.RECENT,
+                subtitle = p["subtitle"]?.jsonPrimitive?.content,
+                categoryId = p["category"]?.jsonPrimitive?.content,
+                searchId = p["search_id"]?.jsonPrimitive?.longOrNull,
+                packId = p["pack_id"]?.jsonPrimitive?.content,
+            )
         }
     }
 }

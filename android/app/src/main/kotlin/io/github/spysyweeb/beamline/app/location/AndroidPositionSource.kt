@@ -2,7 +2,10 @@ package io.github.spysyweeb.beamline.app.location
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationListener
@@ -18,6 +21,9 @@ import io.github.spysyweeb.beamline.location.PositionSource
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * Positions from Android's own LocationManager (no Google Play services): the satellite provider,
@@ -44,6 +50,30 @@ class AndroidPositionSource(private val context: Context) : PositionSource {
     @Volatile
     var testAccuracyM: Float? = null
 
+    private val _locationOn = MutableStateFlow(locationEnabled())
+
+    /**
+     * Audit F87 (0.1.43): the phone's location switch is on. Kept current by Android's MODE_CHANGED and PROVIDERS_CHANGED
+     * broadcasts (registered for the process, the system's only), the listener's provider callbacks and [refreshLocationOn]
+     * (the activity, at each start). Start and Resume ask for it, and guidance says when it goes off.
+     */
+    val locationOn: StateFlow<Boolean> = _locationOn.asStateFlow()
+
+    fun refreshLocationOn() {
+        _locationOn.value = locationEnabled()
+    }
+
+    init {
+        try {
+            val filter = IntentFilter(LocationManager.MODE_CHANGED_ACTION).apply { addAction(LocationManager.PROVIDERS_CHANGED_ACTION) }
+            ContextCompat.registerReceiver(context, object : BroadcastReceiver() {
+                override fun onReceive(c: Context, intent: Intent) = refreshLocationOn()
+            }, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "location switch not watched: ${e.javaClass.simpleName}") // log-ok: an exception's class name
+        }
+    }
+
     /** Precise location: the only grant that lets guidance start (an approximate fix is never a `gps` fix, G1). */
     fun hasFinePermission(): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
@@ -69,8 +99,9 @@ class AndroidPositionSource(private val context: Context) : PositionSource {
             // Needed below API 30, where these are abstract.
             @Deprecated("Deprecated in Android")
             override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
-            override fun onProviderEnabled(provider: String) = Unit
-            override fun onProviderDisabled(provider: String) = Unit
+            // F87: the location switch, also while no broadcast came yet
+            override fun onProviderEnabled(provider: String) = refreshLocationOn()
+            override fun onProviderDisabled(provider: String) = refreshLocationOn()
         }
         try {
             providers.mapNotNull { lm.getLastKnownLocation(it) }.maxByOrNull { it.elapsedRealtimeNanos }?.let {

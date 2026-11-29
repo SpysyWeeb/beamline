@@ -845,6 +845,29 @@ class AlongStreetTest {
         }
     }
 
+    /**
+     * S2 (0.1.43): a town and its ZIP after the street ("120 example rd, exampleton, pa 16998"): the engine reads both as
+     * the place, so its street rows are exact (today every row matched any one word) and the number is looked up along
+     * the street, where the census's other spelling has it. The engine runs here: a made-up pack ([MiniPack]).
+     */
+    @Test
+    fun aTypedTownAndZipGetTheAnswerAlongTheStreet() {
+        val d = File(dir, "zip").also { it.mkdirs() }
+        SearchService(SearchEngine(MiniPack.search(d, lines = true).path), AddressIndex(MiniPack.addresses(d, along = true).path)).use { s ->
+            for (q in listOf("120 example rd, exampleton, pa 16998", "120 example rd exampleton 16998", "120 Example Road, Exampleton 16998")) {
+                val engine = s.engine.search(q, null, null, 10)
+                assertEquals("exact", engine.results.first { it.kind == SearchResult.Kind.STREET }.tier, q)
+                assertEquals("Exampleton", engine.namedPlace?.name, q)
+                assertEquals(listOf("Exampleton", "16998"), engine.parse.filter { it.role == "place" }.map { it.match }, q)
+                val a = s.search(q, null, null, 10).results[0]
+                assertEquals(SearchResult.Kind.ADDRESS, a.kind, q)
+                assertEquals(AddressIndex.MATCH_ALONG, a.tier, q)
+                assertEquals("120 Exampel Rd", a.title, q)
+                assertEquals(true, a.address!!.localityMatch, q)
+            }
+        }
+    }
+
     /** (5) Nothing changes when the engine already located the house, or the street is only a word of the query. */
     @Test
     fun nothingChangesWhenTheEngineLocatedTheHouse() {

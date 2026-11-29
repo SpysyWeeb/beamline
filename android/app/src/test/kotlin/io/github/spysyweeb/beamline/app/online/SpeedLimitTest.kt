@@ -33,6 +33,8 @@ class SpeedLimitTest {
     @Volatile private var wayVersion = 4
     @Volatile private var wayTags = """"highway":"secondary","name":"Main Street","maxspeed":"35 mph""""
     @Volatile private var mapStatus = 200
+    /** 0.1.43 (S5): another map answer than [map] (the divided road). */
+    @Volatile private var mapOverride: String? = null
 
     private fun map() = """{"version":"0.6","elements":[
         {"type":"node","id":1,"lat":40.0,"lon":-77.0020},{"type":"node","id":2,"lat":40.0,"lon":-77.0},
@@ -51,7 +53,7 @@ class SpeedLimitTest {
             val path = ex.requestURI.path
             seen += Seen(ex.requestMethod, path, ex.requestURI.query, body)
             val (status, answer) = when {
-                path == "/api/0.6/map.json" -> mapStatus to (if (mapStatus == 200) map() else "")
+                path == "/api/0.6/map.json" -> mapStatus to (if (mapStatus == 200) mapOverride ?: map() else "")
                 path == "/api/0.6/way/500.json" -> 200 to """{"version":"0.6","elements":[{"type":"way","id":500,"version":$wayVersion,"nodes":[1,2,3],"tags":{$wayTags}}]}"""
                 path == "/api/0.6/changeset/create" -> 200 to "910"
                 path == "/api/0.6/way/500" -> 200 to (wayVersion + 1).toString()
@@ -100,6 +102,99 @@ class SpeedLimitTest {
         // a way one of whose points did not come is not measured (its line would be a wrong one)
         assertNull(SpeedLimits.roadAt(map().replace("""{"type":"node","id":2,"lat":40.0,"lon":-77.0},""", ""), 40.00003, -77.0007, null)
             ?.takeIf { it.ref.toString() == "w500" })
+    }
+
+    /**
+     * 0.1.43 (S5): a made-up divided road: Test Highway's northbound carriageway (way 600, one-way, drawn north) and its
+     * southbound one (way 601, one-way, drawn south) 20 m to the west; the point 5 m west of the northbound one.
+     */
+    private fun divided(southTags: String = """"highway":"primary","name":"Test Highway","oneway":"yes"""",
+                        southNodes: String = "12,13") = """{"version":"0.6","elements":[
+        {"type":"node","id":10,"lat":40.0,"lon":-77.0},{"type":"node","id":11,"lat":40.002,"lon":-77.0},
+        {"type":"node","id":12,"lat":40.002,"lon":-77.000235},{"type":"node","id":13,"lat":40.0,"lon":-77.000235},
+        {"type":"way","id":600,"version":1,"nodes":[10,11],"tags":{"highway":"primary","name":"Test Highway","oneway":"yes","maxspeed":"55 mph"}},
+        {"type":"way","id":601,"version":1,"nodes":[$southNodes],"tags":{$southTags}}
+    ]}"""
+
+    private val pLat = 40.001
+    private val pLon = -77.0000587
+
+    @Test
+    fun theCarriagewayOfTheWayTheDriverWent() {
+        // no heading: the nearest, as before
+        assertEquals("w600", SpeedLimits.roadAt(divided(), pLat, pLon, "Test Highway")!!.ref.toString())
+        // heading south: the southbound carriageway, though it is farther
+        assertEquals("w601", SpeedLimits.roadAt(divided(), pLat, pLon, "Test Highway", headingDeg = 180)!!.ref.toString())
+        assertEquals("w601", SpeedLimits.roadAt(divided(), pLat, pLon, null, headingDeg = 135)!!.ref.toString(), "within 60 degrees")
+        assertEquals("w600", SpeedLimits.roadAt(divided(), pLat, pLon, "Test Highway", headingDeg = 10)!!.ref.toString())
+        // across both (east): none fits, so the nearest
+        assertEquals("w600", SpeedLimits.roadAt(divided(), pLat, pLon, "Test Highway", headingDeg = 90)!!.ref.toString())
+        // drawn north but one-way against its drawing (oneway=-1): it is the southbound one
+        val minus = divided(""""highway":"primary","name":"Test Highway","oneway":"-1"""", "13,12")
+        assertEquals("w601", SpeedLimits.roadAt(minus, pLat, pLon, null, headingDeg = 180)!!.ref.toString())
+        assertEquals("w600", SpeedLimits.roadAt(minus, pLat, pLon, null, headingDeg = 0)!!.ref.toString())
+        // a motorway is one-way without the tag; with oneway=no it goes both ways
+        val motorway = divided(""""highway":"motorway","name":"Test Highway"""")
+        assertEquals("w601", SpeedLimits.roadAt(motorway, pLat, pLon, null, headingDeg = 180)!!.ref.toString())
+        assertEquals("w600", SpeedLimits.roadAt(motorway, pLat, pLon, null, headingDeg = 0)!!.ref.toString())
+        // a two-way road fits both ways: the nearest that fits
+        val twoWay = divided(""""highway":"primary","name":"Test Highway"""")
+        assertEquals("w600", SpeedLimits.roadAt(twoWay, pLat, pLon, null, headingDeg = 0)!!.ref.toString(), "both fit north: the nearer")
+        assertEquals("w601", SpeedLimits.roadAt(twoWay, pLat, pLon, null, headingDeg = 180)!!.ref.toString(), "the two-way one fits south")
+        // a roundabout is one-way along its drawing
+        val round = divided(""""highway":"primary","name":"Test Highway","junction":"roundabout"""", "13,12")
+        assertEquals("w600", SpeedLimits.roadAt(round, pLat, pLon, null, headingDeg = 180)!!.ref.toString(), "neither fits: the nearest")
+        assertEquals(60, SpeedLimits.HEADING_FIT_DEG)
+    }
+
+    @Test
+    fun aFixStartedWithAHeadingFindsThatCarriageway(@TempDir dir: File) = runBlocking {
+        mapOverride = divided()
+        val store = OutboxStore(File(dir, "o.json"))
+        val s = SpeedSession(pLat, pLon, "Test Highway", null, null, http, store, sender(store), this, Dispatchers.IO, headingDeg = 180)
+        s.load()
+        s.settle(SpeedPhase.LOADING)
+        assertEquals("w601", s.road?.ref.toString())
+        // the heading of a pick is kept with it
+        val pick = OutboxItem("p1", pLat, pLon, OnlineTexts.speedPicked(55), "Test Highway", 1L, OutboxState.REVIEW, speedMph = 55, headingDeg = 180)
+        store.add(pick)
+        assertEquals(180, OutboxStore(File(dir, "o.json")).byId("p1")!!.headingDeg)
+        store.add(pick.copy(id = "p2", headingDeg = null))
+        assertNull(OutboxStore(File(dir, "o.json")).byId("p2")!!.headingDeg)
+    }
+
+    /** 0.1.43 (F79): picks made together are one; the picker's limits; a pick's row is neutral and not "waiting". */
+    @Test
+    fun picksMadeTogetherAreOne(@TempDir dir: File) {
+        assertEquals((5..85 step 5).toList(), SpeedLimits.CHOICES)
+        assertTrue(75 in SpeedLimits.CHOICES && 80 in SpeedLimits.CHOICES && 85 in SpeedLimits.CHOICES)
+        val store = OutboxStore(File(dir, "o.json"))
+        fun pick(id: String, mph: Int, ms: Long, lat: Double = 40.0, heading: Int? = null) =
+            OutboxItem(id, lat, -77.0, OnlineTexts.speedPicked(mph), "Main Street", ms, OutboxState.REVIEW, speedMph = mph, atPlace = true, headingDeg = heading)
+        assertNull(store.putPick(pick("p1", 45, 0)))
+        // 50 m and a minute later: the second takes the first's place, and the first comes back for Undo
+        assertEquals("p1", store.putPick(pick("p2", 50, 60_000, lat = 40.00045))?.id)
+        assertEquals(listOf("p2"), store.items.value.map { it.id })
+        assertEquals(50, OutboxStore(File(dir, "o.json")).byId("p2")!!.speedMph)
+        // 300 m on: another pick
+        assertNull(store.putPick(pick("p3", 55, 120_000, lat = 40.0032)))
+        // eleven minutes later at that spot: another
+        assertNull(store.putPick(pick("p4", 55, 120_000 + 11 * 60_000, lat = 40.0032)))
+        assertEquals(listOf("p4", "p3", "p2"), store.items.value.map { it.id })
+        // the other way along a divided road: another
+        val other = OutboxStore(File(dir, "other.json"))
+        assertNull(other.putPick(pick("n", 55, 0, heading = 0)))
+        assertNull(other.putPick(pick("s", 45, 30_000, heading = 180)))
+        assertEquals(2, other.items.value.size)
+        // My reports: its own words, the neutral colour, and not counted as waiting
+        val p = store.byId("p4")!!
+        assertEquals("Picked while driving: open it when you've stopped.", OnlineTexts.state(p, sending = false))
+        assertFalse(OnlineTexts.warns(p))
+        assertTrue(OnlineTexts.warns(p.copy(speedMph = null)), "an item to look at again is still in the error colour")
+        assertTrue(OnlineTexts.warns(OutboxItem("r", 40.0, -77.0, "t", null, 1L, OutboxState.REFUSED, status = 400)))
+        val sentNote = OutboxItem("s", 40.0, -77.0, "t", null, 1L, OutboxState.SENT, noteId = 1, sentMs = 2)
+        assertEquals("1 picked · 1 sent", OnlineTexts.reportsCount(listOf(p, sentNote)))
+        assertEquals("1 waiting · 2 picked", OnlineTexts.reportsCount(listOf(p, p.copy(id = "x"), sentNote.copy(id = "w", state = OutboxState.WAITING))))
     }
 
     @Test
@@ -178,7 +273,7 @@ class SpeedLimitTest {
         assertTrue(store.add(pick.copy(id = "p2", createdMs = 2)))
         store.delete("p2")
         assertEquals("Speed limit", OnlineTexts.kind(pick))
-        assertEquals("Picked while driving: open it to check the road and send it", OnlineTexts.state(pick, sending = false))
+        assertEquals("Picked while driving: open it when you've stopped.", OnlineTexts.state(pick, sending = false))
         // nothing of it goes to OSM by itself: not as a note, not as an edit
         sender(store).sendWaiting()
         assertTrue(seen.isEmpty(), seen.joinToString { it.path })
@@ -259,6 +354,25 @@ class SpeedLimitTest {
         assertFalse(UploadChecks.atPlace(false, false, again.stored, again.pendingChanges), "another limit than the one picked there: asked again")
     }
 
+    /** 0.1.43 (F74): OSM busy is not "No connection": each has its words. */
+    @Test
+    fun aBusyOsmIsNotNoConnection(@TempDir dir: File) = runBlocking {
+        val store = OutboxStore(File(dir, "o.json"))
+        mapStatus = 503
+        val busy = SpeedSession(40.00003, -77.0007, null, null, null, http, store, sender(store), this, Dispatchers.IO)
+        busy.load()
+        busy.settle(SpeedPhase.LOADING)
+        assertEquals(OnlineTexts.SPEED_BUSY, busy.noneText)
+        assertEquals("OpenStreetMap is busy, so the road could not be read. Try again in a few minutes.", OnlineTexts.SPEED_BUSY)
+        // no server at all: no connection
+        val nowhere = OsmServer("http://127.0.0.1:9", "https://web.test", local = true)
+        val off = SpeedSession(40.00003, -77.0007, null, null, null, OsmHttp(nowhere, "0.1.43", { true }), store, sender(store), this, Dispatchers.IO)
+        off.load()
+        off.settle(SpeedPhase.LOADING)
+        assertEquals(SpeedPhase.OFFLINE, off.phase)
+        assertEquals(OnlineTexts.SPEED_OFFLINE, off.noneText)
+    }
+
     @Test
     fun noRoadNoConnectionAndARoadChangedMeanwhile(@TempDir dir: File) = runBlocking {
         val store = OutboxStore(File(dir, "o.json"))
@@ -270,7 +384,8 @@ class SpeedLimitTest {
         val down = SpeedSession(40.00003, -77.0007, null, null, null, http, store, sender(store), this, Dispatchers.IO)
         down.load()
         down.settle(SpeedPhase.LOADING)
-        assertEquals(SpeedPhase.OFFLINE, down.phase)
+        // 0.1.43 (F74): OSM answering 503 is busy, not "No connection" (aBusyOsmIsNotNoConnection)
+        assertEquals(SpeedPhase.BUSY, down.phase)
         mapStatus = 200
         // somebody changes the way between the summary and the upload: the fix comes back to be checked again
         val s = SpeedSession(40.00003, -77.0007, null, null, null, http, store, sender(store), this, Dispatchers.IO)

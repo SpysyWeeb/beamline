@@ -74,8 +74,9 @@ import kotlin.math.roundToLong
  *
  * Robustness: an unexpected exception (a follower, the trip file, a bug) never leaves the session's
  * thread, where it would end the app in the middle of a drive. Each intent, fix and tick runs in a
- * guard that keeps the session going with the next one, and the scope's handler catches the rest;
- * both record only the exception's class name in [failures] (the tests require it empty). Expected
+ * guard that keeps the session going with the next one, every launched job in one that also puts the
+ * session back where it can go on (launchGuarded, audit F37), and the scope's handler catches the rest;
+ * all record only the exception's class name in [failures] (the tests require it empty). Expected
  * failures are handled where they happen: a trip.json that cannot be written is skipped (R1 is
  * best effort), a follower that cannot be made from a route is an ENGINE problem.
  */
@@ -151,6 +152,31 @@ internal class SessionCore(
             failures += e.javaClass.name
         }
     }
+
+    /**
+     * Audit F37: every job the session launches runs through here. An unexpected exception (never a
+     * cancellation) is recorded in [failures] (its class name only, PV2), then [onFail] puts the session
+     * back where it can go on, in a batch of its own (the job's own batches may have published half their
+     * work): planning, Start and Resume end with a problem Retry clears, a re-route counts as a failed
+     * attempt (O7), a change is undone (C3). [onFail] gets the job, to clear its field while it holds it.
+     */
+    private fun launchGuarded(onFail: (Job) -> Unit = {}, block: suspend CoroutineScope.() -> Unit): Job = scope.launch {
+        try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            failures += e.javaClass.name
+            val self = coroutineContext[Job]
+            if (self != null) guarded { onFail(self) }
+        }
+    }
+
+    /** The planning error of a job that failed unexpectedly (audit F37): Retry plans again. */
+    private fun engineProblem() = TripProblem(ProblemKind.ENGINE, ENGINE_TEXT, true)
+
+    /** While guided: a change, a re-route or a best order is running (TripState.replanning), after a job failed unexpectedly (audit F37). */
+    private fun replanningNow() = changeJob != null || rerouteJob != null || orderJob != null
 
     @Volatile
     private var closed = false
@@ -299,12 +325,22 @@ internal class SessionCore(
     private var awayFromEnd = false
     private var lastSaveMs = 0L
     private var problemClearAt: Long? = null
+    /**
+     * Audit F38 (C3): the notice [setProblem] shows for planning.problem_hold_s, and the problem it covered (a
+     * re-route's own, OUTSIDE_INSTALLED_MAPS say), which comes back when the notice goes in REROUTING.
+     */
+    private var heldProblem: TripProblem? = null
+    private var heldOver: TripProblem? = null
+    /** Audit F83 (A3): when the destination was reached; ARRIVED ends by itself arrival.auto_end_s later (onTick). */
+    private var arrivedAtMs: Long? = null
     private var estimateJob: Job? = null
     /** Item 47: the destination a swap made of the current position (a second swap starts from the position again). */
     private var swappedPosition: Place? = null
     /** Audit F31: [swappedPosition] of a route closed by End, for its Undo. */
     private var closedSwap: Place? = null
     private var estimateAtMs = 0L
+    /** Play test (0.1.43): the fix the last estimate was worked out from ([ESTIMATE_MOVED_M]). */
+    private var estimateFrom: LatLon? = null
 
     // item 51 (rule C8): the detours of a list of places and the route with one of them added
     private var detourJob: Job? = null
@@ -313,7 +349,7 @@ internal class SessionCore(
     private var previewJob: Job? = null
 
     init {
-        scope.launch {
+        launchGuarded {
             guarded { startUp() }
             installed.collect { guarded { onInstalled(it) } }
         }
@@ -321,7 +357,7 @@ internal class SessionCore(
 
     fun send(intent: NavIntent) {
         if (closed) return
-        scope.launch { guarded { handle(intent) } }
+        launchGuarded { guarded { handle(intent) } }
     }
 
     /**
@@ -332,7 +368,7 @@ internal class SessionCore(
     fun close() {
         if (closed) return
         closed = true
-        scope.launch {
+        launchGuarded {
             guarded {
                 // Start or Resume waiting for the engine gives its hold back when cancelled (or, when its
                 // answer is already on its way, when it sees [closed])
@@ -436,7 +472,8 @@ internal class SessionCore(
             NavIntent.End -> end()
             NavIntent.UndoEnd -> endedBefore?.let(::undoEnd)
             NavIntent.Done -> if (st.phase == Phase.ARRIVED) finishGuidance()
-            NavIntent.Resume -> if (st.phase == Phase.RESUME_OFFERED) resume(Phase.RESUME_OFFERED, resumeSimulation())
+            // audit F12: Continue tapped again while one works (waiting for a fix, planning) is not a new Resume
+            NavIntent.Resume -> if (st.phase == Phase.RESUME_OFFERED && !st.replanning) resume(Phase.RESUME_OFFERED, resumeSimulation())
             NavIntent.DiscardResume -> if (st.phase == Phase.RESUME_OFFERED) {
                 clearTrip()
                 toIdle()
@@ -448,14 +485,18 @@ internal class SessionCore(
      * Item 47: a drive time for the place window's Directions. IDLE only (a trip's own times are on
      * its cards), from an acceptable fix, inside the installed routing, with the default route type
      * and the user's options; the same place asked again within [ESTIMATE_FRESH_MS] is not asked
-     * again. Its answer is dropped when a trip has begun meanwhile.
+     * again while the phone is within [ESTIMATE_MOVED_M] of where it was worked out from (play test,
+     * 0.1.43: the time follows the phone as the window's distance does). Its answer is dropped when a
+     * trip has begun meanwhile.
      */
     private fun estimate(place: Place) {
         if (st.phase != Phase.IDLE) return
         val at = GeoPoint(place.point.lat, place.point.lon)
         val now = clock.elapsedMs()
-        if (st.estimate?.point == at && now - estimateAtMs < ESTIMATE_FRESH_MS) return
-        val fix = acceptableOrigin(positions.latest.value) ?: return
+        val fix = acceptableOrigin(positions.latest.value)
+        val stayed = fix == null || estimateFrom.let { it != null && Geo.distanceM(it, LatLon(fix.lat, fix.lon)) < ESTIMATE_MOVED_M }
+        if (st.estimate?.point == at && now - estimateAtMs < ESTIMATE_FRESH_MS && stayed) return
+        fix ?: return
         val inst = installed.value
         val set = inst.routing ?: return
         if (!set.covers(at) || !set.covers(GeoPoint(fix.lat, fix.lon))) return
@@ -467,11 +508,16 @@ internal class SessionCore(
         val stops = listOf(stopFromFix(fix), placeStop(TripStop(place)))
         val rev = st.revision
         estimateJob?.cancel()
-        estimateJob = scope.launch {
+        // audit F37: an estimate that fails unexpectedly gives no time (never an older place's)
+        estimateJob = launchGuarded(onFail = { self ->
+            if (estimateJob === self) estimateJob = null
+            if (rev == st.revision && st.phase == Phase.IDLE && st.estimate != null) st = st.copy(estimate = null)
+        }) {
             val r = withContext(routingDispatcher) { service.plan(inst.generation, set, stops, preset) }
             batch {
                 if (rev != st.revision || st.phase != Phase.IDLE) return@batch
                 estimateAtMs = clock.elapsedMs()
+                estimateFrom = LatLon(fix.lat, fix.lon)
                 st = st.copy(estimate = (r as? PlanResult.Ok)?.let { DriveEstimate(at, it.route.timeS, it.route.lengthM) })
             }
         }
@@ -530,7 +576,7 @@ internal class SessionCore(
         val s = settings.settings.value
         val type = s.routeType.takeIf { id -> presets.offered().any { it.id == id } } ?: presets.default.routeType
         // a stored type that is not offered (Eco, or Shortest, which left in batch D) is replaced in settings too
-        if (type != s.routeType) settings.update { it.copy(routeType = type) }
+        if (type != s.routeType) writeSettings { it.copy(routeType = type) }
         planned = emptyList()
         st = st.copy(phase = Phase.PLANNING, revision = st.revision + 1, origin = Origin.CurrentPosition, stops = stops,
             routeType = type, options = RouteOptions(s.avoidHighways, s.avoidTolls), choices = emptyList(),
@@ -552,15 +598,16 @@ internal class SessionCore(
     }
 
     /**
-     * A change of the stops (C1): refused for reached stops and above planning.max_stops
-     * (TOO_MANY_STOPS); before guidance a re-plan of every offered type (C2), during guidance a
-     * re-plan from the car with the trip's type (C3).
+     * A change of the stops (C1): refused for reached stops and above planning.max_stops stops not
+     * reached (TOO_MANY_STOPS; audit F38: a reached stop is no longer planned, so it does not count);
+     * before guidance a re-plan of every offered type (C2), during guidance a re-plan from the car
+     * with the trip's type (C3).
      */
     private fun changeStops(change: (List<TripStop>) -> List<TripStop>?) {
         val phase = st.phase
         if (phase != Phase.PLANNING && phase != Phase.CHOOSING && phase != Phase.GUIDING && phase != Phase.REROUTING) return
         val next = change(st.stops) ?: return
-        if (next.size > rules.maxStops) {
+        if (next.count { !it.reached } > rules.maxStops) {
             setProblem(TripProblem(ProblemKind.TOO_MANY_STOPS, "A trip can have up to ${rules.maxStops} stops.", false), hold = true)
             return
         }
@@ -580,12 +627,12 @@ internal class SessionCore(
     private fun setRouteType(typeId: String) {
         if (presets.offered().none { it.id == typeId }) return
         when (st.phase) {
-            Phase.IDLE, Phase.RESUME_OFFERED -> settings.update { it.copy(routeType = typeId) }
+            Phase.IDLE, Phase.RESUME_OFFERED -> writeSettings { it.copy(routeType = typeId) }
             Phase.PLANNING, Phase.CHOOSING -> {
                 // item 51: the selected route (the line the detours are measured on) and the trip's type change
                 dropStopWork()
                 // every offered type is planned already (P2): select the card holding it (P4, C7)
-                settings.update { it.copy(routeType = typeId) }
+                writeSettings { it.copy(routeType = typeId) }
                 val holding = st.choices.firstOrNull { typeId in it.typeIds }
                 st = when {
                     holding != null -> st.copy(routeType = typeId, selectedChoiceId = holding.id)
@@ -598,7 +645,7 @@ internal class SessionCore(
             Phase.GUIDING, Phase.REROUTING -> if (typeId != st.routeType) {
                 // the change first: it keeps the settings as they were, for its undo (C3)
                 changeDuringGuidance(st.stops, typeId, st.options, ReplaceReason.OPTIONS_CHANGED)
-                settings.update { it.copy(routeType = typeId) }
+                writeSettings { it.copy(routeType = typeId) }
             }
             Phase.ARRIVED -> Unit
         }
@@ -606,16 +653,16 @@ internal class SessionCore(
 
     private fun setOptions(options: RouteOptions) {
         when (st.phase) {
-            Phase.IDLE, Phase.RESUME_OFFERED -> settings.update { it.copy(avoidHighways = options.avoidHighways, avoidTolls = options.avoidTolls) }
+            Phase.IDLE, Phase.RESUME_OFFERED -> writeSettings { it.copy(avoidHighways = options.avoidHighways, avoidTolls = options.avoidTolls) }
             Phase.PLANNING, Phase.CHOOSING -> if (options != st.options) {
-                settings.update { it.copy(avoidHighways = options.avoidHighways, avoidTolls = options.avoidTolls) }
+                writeSettings { it.copy(avoidHighways = options.avoidHighways, avoidTolls = options.avoidTolls) }
                 st = st.copy(options = options)
                 replanBeforeGuidance()
             }
             Phase.GUIDING, Phase.REROUTING -> if (options != st.options) {
                 // the change first: it keeps the settings as they were, for its undo (C3)
                 changeDuringGuidance(st.stops, st.routeType, options, ReplaceReason.OPTIONS_CHANGED)
-                settings.update { it.copy(avoidHighways = options.avoidHighways, avoidTolls = options.avoidTolls) }
+                writeSettings { it.copy(avoidHighways = options.avoidHighways, avoidTolls = options.avoidTolls) }
             }
             Phase.ARRIVED -> Unit
         }
@@ -628,7 +675,7 @@ internal class SessionCore(
         // item 51: the chosen route is the line the detours and the preview's "now" are read from
         dropStopWork()
         val type = if (st.routeType in c.typeIds) st.routeType else c.typeIds.first()
-        if (type != settings.settings.value.routeType) settings.update { it.copy(routeType = type) }
+        if (type != settings.settings.value.routeType) writeSettings { it.copy(routeType = type) }
         st = st.copy(selectedChoiceId = id, routeType = type)
         askLights()
     }
@@ -641,7 +688,7 @@ internal class SessionCore(
                 rerouteAt = null
                 requestReroute(user = true)
             }
-            Phase.RESUME_OFFERED -> resume(Phase.RESUME_OFFERED, resumeSimulation())
+            Phase.RESUME_OFFERED -> if (!st.replanning) resume(Phase.RESUME_OFFERED, resumeSimulation()) // audit F12
             else -> Unit
         }
     }
@@ -797,7 +844,12 @@ internal class SessionCore(
         val preset = presets.compose(st.routeType, optionIds(st.options))
         // a matrix is an estimate: each place's own point (no door, no ties); the preview and AddStop use the planner
         val targets = places.map { Stop(LatLon(RouteSimulator.round6(it.point.lat), RouteSimulator.round6(it.point.lon))) }
-        detourJob = scope.launch {
+        // audit F37: detours that fail unexpectedly are done with what they had (the others not worked out: null)
+        detourJob = launchGuarded(onFail = { self ->
+            if (detourJob === self) detourJob = null
+            val d = st.detours
+            if (d != null && d.requestId == id && !d.done) st = st.copy(detours = d.copy(done = true))
+        }) {
             val added = MutableList<Double?>(n) { null }
             var legS: Double? = null
             val chunks = (0 until n).chunked(DETOUR_CHUNK)
@@ -810,7 +862,7 @@ internal class SessionCore(
                     if (!fits()) {
                         // its own placeholder goes with it (never left not done with no job behind it)
                         if (st.detours?.requestId == id) st = st.copy(detours = null)
-                        return@launch
+                        return@launchGuarded
                     }
                     val row = toPlaces?.firstOrNull()
                     // that leg's time now, from the same matrix (so a place on the route reads about 0)
@@ -840,7 +892,7 @@ internal class SessionCore(
             return
         }
         val next = st.stops.toMutableList().apply { add(StopLeg.insertIndex(this), TripStop(place)) }
-        if (next.size > rules.maxStops) {
+        if (next.count { !it.reached } > rules.maxStops) {
             // only this problem means AddStop would be refused (C1)
             st = st.copy(stopPreview = StopPreview(place, null, null, busy = false,
                 problem = TripProblem(ProblemKind.TOO_MANY_STOPS, "A trip can have up to ${rules.maxStops} stops.", false)))
@@ -860,18 +912,23 @@ internal class SessionCore(
         fun dropOwn() {
             if (st.stopPreview?.place == place) st = st.copy(stopPreview = null)
         }
-        previewJob = scope.launch {
+        // audit F37: a look that fails unexpectedly is not left busy: it says the route could not be planned
+        previewJob = launchGuarded(onFail = { self ->
+            if (previewJob === self) previewJob = null
+            val p = st.stopPreview
+            if (p != null && p.place == place && p.busy) st = st.copy(stopPreview = StopPreview(place, null, null, busy = false, problem = engineProblem()))
+        }) {
             // before guidance the stops are built as runPlanning's first request: a point of interest by its door
             if (!guiding0) learnDoors(next.map { it.place })
             val (stops, preset) = batch {
                 if (!fits()) {
                     dropOwn()
-                    return@launch
+                    return@launchGuarded
                 }
                 val origin = if (guiding0) carOrigin() else originNow()
                 if (origin == null) {
                     st = st.copy(stopPreview = StopPreview(place, null, null, busy = false, problem = TripProblem(ProblemKind.NO_POSITION, NO_POSITION_TEXT, true)))
-                    return@launch
+                    return@launchGuarded
                 }
                 val unreached = next.filter { !it.reached }
                 // while guiding as C3 will send them: the decided ends of the trip's stops, the new place as the planner decides it
@@ -882,7 +939,7 @@ internal class SessionCore(
             batch {
                 if (!fits()) {
                     dropOwn()
-                    return@launch
+                    return@launchGuarded
                 }
                 st = st.copy(stopPreview = when (r) {
                     is PlanResult.Ok -> {
@@ -920,7 +977,13 @@ internal class SessionCore(
             endOriginWait()
         }
         val rev = st.revision
-        planJob = scope.launch {
+        // audit F37: a plan that fails unexpectedly ends CHOOSING with a problem Retry clears, never PLANNING for ever
+        planJob = launchGuarded(onFail = { self ->
+            if (planJob === self) planJob = null
+            if (rev == st.revision && (st.phase == Phase.PLANNING || st.phase == Phase.CHOOSING)) {
+                st = st.copy(phase = Phase.CHOOSING, replanning = false, gps = GpsState.OFF, problem = engineProblem())
+            }
+        }) {
             delay(rules.planCoalesceMs)
             if (rev == st.revision) runPlanning(rev)
         }
@@ -939,7 +1002,7 @@ internal class SessionCore(
      */
     private suspend fun waitForOriginFix(): Fix? {
         waitJob?.cancel()
-        val collecting = scope.launch { positions.fixes().collect { } }
+        val collecting = launchGuarded { positions.fixes().collect { } }
         waitJob = collecting
         batch { if (st.phase == Phase.PLANNING || st.phase == Phase.RESUME_OFFERED) st = st.copy(gps = GpsState.WAITING) }
         try {
@@ -1026,30 +1089,56 @@ internal class SessionCore(
 
     /**
      * Where customers go into the trip's points of interest (docs/next-round.md item 28; [doorOf]): the
-     * door found for a place and the installed data it was read from, null when it has none. A place is
-     * asked once per installed generation ([learnDoors]); a trip rarely has more than a few places.
+     * door found for a place, the installed data it was read from and when ([Clock.elapsedMs]), a null
+     * door when it has none. A door found is kept for the installed generation, "no door" for
+     * [NO_DOOR_KEEP_MS] ([learnDoors]); a trip rarely has more than a few places.
      */
-    private val doors = HashMap<Place, Pair<Long, GeoPoint?>>()
+    private class DoorRead(val generation: Long, val door: GeoPoint?, val atMs: Long)
+    private val doors = HashMap<Place, DoorRead>()
+
+    /** True when [place]'s door is to be read (again) for [generation] at [nowMs] ([doors]). */
+    private fun doorUnread(place: Place, generation: Long, nowMs: Long): Boolean {
+        val d = doors[place] ?: return true
+        return d.generation != generation || (d.door == null && nowMs - d.atMs >= NO_DOOR_KEEP_MS)
+    }
 
     /**
      * Reads the doors of the trip's points of interest not asked yet ([doors]), on the routing thread
      * (a search-pack read of a few milliseconds each). Call before the stops of a plan are built
-     * ([placeStop]); a failed read counts as no door.
+     * ([placeStop]); a failed read counts as no door for this plan. Audit F56: a failed read is not
+     * kept (a pack busy or broken for a moment is not "no door" for the whole generation): the next
+     * plan asks again. A read that found no door is kept as one for [NO_DOOR_KEEP_MS] only: the door
+     * hub answers so, without failing, while it refuses a pack after a failed open (audit F54), and
+     * tries the pack again after that while.
      */
     private suspend fun learnDoors(places: List<Place> = st.stops.map { it.place }) {
         val inst = installed.value
-        val todo = places.distinct().filter { StopTies.isPointOfInterest(it) && doors[it]?.first != inst.generation }
+        val askedAtMs = clock.elapsedMs()
+        val todo = places.distinct().filter { StopTies.isPointOfInterest(it) && doorUnread(it, inst.generation, askedAtMs) }
         if (todo.isEmpty()) return
-        val found = withContext(routingDispatcher) { todo.map { p -> runCatching { doorOf(p, inst) }.getOrNull() } }
+        val found = withContext(routingDispatcher) {
+            todo.map { p ->
+                try {
+                    Result.success(doorOf(p, inst))
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Result.failure(e)
+                }
+            }
+        }
         if (doors.size > 64) doors.clear()
-        todo.zip(found).forEach { (p, d) -> doors[p] = inst.generation to d }
+        for ((p, d) in todo.zip(found)) {
+            // a failed read leaves no door behind (not an older generation's either): asked again next time
+            if (d.isSuccess) doors[p] = DoorRead(inst.generation, d.getOrNull(), askedAtMs) else doors.remove(p)
+        }
     }
 
     /** A trip's place as a stop: tied to its address street when it names one, not tied when it is a map point, in its lot when it is a point of interest ([StopTies]), by its door when one was found ([learnDoors]). */
     private fun placeStop(s: TripStop) =
         Stop(LatLon(s.place.point.lat, s.place.point.lon), street = StopTies.street(s.place), tied = !StopTies.isMapPoint(s.place),
             pointOfInterest = StopTies.isPointOfInterest(s.place),
-            door = doors[s.place]?.second?.takeIf { StopTies.isPointOfInterest(s.place) }?.let { LatLon(it.lat, it.lon) })
+            door = doors[s.place]?.door?.takeIf { StopTies.isPointOfInterest(s.place) }?.let { LatLon(it.lat, it.lon) })
 
     private fun noRoutingProblem() = TripProblem(ProblemKind.OUTSIDE_INSTALLED_MAPS, NO_ROUTING_TEXT, true)
 
@@ -1093,9 +1182,13 @@ internal class SessionCore(
                 publishChoices(answers, unreached, replaceOld = firstPublish, final = final)
                 firstPublish = false
                 if (final) {
-                    val anyOk = answers.any { it.second is PlanResult.Ok }
-                    st = st.copy(phase = Phase.CHOOSING, replanning = false,
-                        problem = if (anyOk) null else problemOf((answers.first().second as PlanResult.Failed).problem))
+                    // no card (every type failed, or audit F37: no route's card could be made): the first type's problem
+                    val first = answers.first().second
+                    st = st.copy(phase = Phase.CHOOSING, replanning = false, problem = when {
+                        planned.isNotEmpty() -> null
+                        first is PlanResult.Failed -> problemOf(first.problem)
+                        else -> engineProblem()
+                    })
                     askLights()
                 }
             }
@@ -1106,6 +1199,8 @@ internal class SessionCore(
      * P3 (same route = one choice with every type id) and P4 (the selection holds the trip's type).
      * Until the [final] answer the trip's type is kept even when no choice holds it yet (its answer
      * may come later); then a type no choice holds gives way to the selected card's first (C7).
+     * Audit F37: a route whose card cannot be made (an unexpected failure, recorded in [failures]) counts
+     * as a type that found no route; the others publish.
      */
     private fun publishChoices(answers: List<Pair<String, PlanResult>>, legStops: List<Int>, replaceOld: Boolean, final: Boolean) {
         val groups = ArrayList<Pair<MutableList<String>, PlanResult.Ok>>()
@@ -1115,14 +1210,17 @@ internal class SessionCore(
             if (same != null) same.first += type else groups += mutableListOf(type) to r
         }
         val old = if (replaceOld) emptyList() else planned
-        val next = groups.map { (types, r) ->
+        val next = groups.mapNotNull { (types, r) ->
             val existing = old.firstOrNull { it.plan === r }
             if (existing != null && existing.choice.typeIds == types) existing
-            else {
+            else try {
                 val id = existing?.choice?.id ?: ++choiceSeq
                 // audit F40, P34: the steps preview names the stops and the lot turns at once (no engine needed)
                 Planned(Views.choice(id, types.toList(), r.route, r.warnings.map { it.userText }, bannerRules,
                     legPlaces = legStops.map { st.stops[it].place }, lotLegs = lotLegsOf(r)), r.route, r, legStops)
+            } catch (e: Exception) {
+                failures += e.javaClass.name
+                null
             }
         }
         planned = next
@@ -1131,7 +1229,7 @@ internal class SessionCore(
         val selected = choices.firstOrNull { type in it.typeIds } ?: choices.firstOrNull()
         if (final && selected != null && type !in selected.typeIds) {
             type = selected.typeIds.first()
-            if (type != settings.settings.value.routeType) settings.update { it.copy(routeType = type) }
+            if (type != settings.settings.value.routeType) writeSettings { it.copy(routeType = type) }
         }
         // audit F40: the packs-changed notice stays while planning goes on (until the last answer)
         val keep = st.problem?.takeIf { !final && it.kind == ProblemKind.PACKS_CHANGED }
@@ -1152,10 +1250,11 @@ internal class SessionCore(
         val inst = installed.value
         val set = inst.routing ?: return
         val rev = st.revision
-        lightsJob = scope.launch {
+        // audit F37: lights that fail unexpectedly leave the steps as they are (Start walks the route again)
+        lightsJob = launchGuarded(onFail = { self -> if (lightsJob === self) lightsJob = null }) {
             val lights = withContext(routingDispatcher) { service.lights(inst.generation, set, p.route) }
             batch {
-                if (rev != st.revision || st.phase != Phase.CHOOSING) return@launch
+                if (rev != st.revision || st.phase != Phase.CHOOSING) return@launchGuarded
                 planned = planned.map { q -> if (q.plan === p.plan) q.withLights(lights, q.legStops.map { st.stops[it].place }, bannerRules) else q }
                 st = st.copy(choices = planned.map { it.choice })
             }
@@ -1182,7 +1281,7 @@ internal class SessionCore(
         lastGeneration = set.generation
         if (prev == null || prev == set.generation) return
         when (st.phase) {
-            Phase.IDLE, Phase.RESUME_OFFERED -> scope.launch { withContext(routingDispatcher) { service.close() } }
+            Phase.IDLE, Phase.RESUME_OFFERED -> launchGuarded { withContext(routingDispatcher) { service.close() } }
             Phase.PLANNING, Phase.CHOOSING -> {
                 planned = emptyList()
                 st = st.copy(choices = emptyList(), selectedChoiceId = null)
@@ -1191,7 +1290,7 @@ internal class SessionCore(
             }
             else -> Unit // changes are held during a trip (2.2 rule 4)
         }
-        if (set.routing == null) scope.launch { withContext(routingDispatcher) { service.close() } }
+        if (set.routing == null) launchGuarded { withContext(routingDispatcher) { service.close() } }
     }
 
     // ================================================================================== stop order (C6)
@@ -1207,12 +1306,22 @@ internal class SessionCore(
         orderJob?.cancel()
         val guiding = phase == Phase.GUIDING || phase == Phase.REROUTING
         val carPoint = if (guiding) (lastDeciding ?: lastUsable)?.let { LatLon(it.lat, it.lon) } ?: return else null
-        orderJob = scope.launch {
+        // audit F37: a best order that fails unexpectedly is refused as one that finds no order
+        orderJob = launchGuarded(onFail = { self ->
+            if (orderJob === self) orderJob = null
+            if (rev == st.revision) {
+                st = st.copy(replanning = if (guiding()) replanningNow() else false)
+                setProblem(TripProblem(ProblemKind.NO_ROUTE, NO_ORDER_TEXT, false), hold = true)
+            } else if (guiding()) {
+                st = st.copy(replanning = replanningNow())
+                publish()
+            }
+        }) {
             val now = if (guiding) null else originNow()
             val fix = if (!guiding && now == null) waitForOriginFix() else null
             val (preset, points) = batch {
-                val originPoint: LatLon = carPoint ?: (now ?: originAfterWait(rev, fix))?.point ?: return@launch
-                if (rev != st.revision) return@launch
+                val originPoint: LatLon = carPoint ?: (now ?: originAfterWait(rev, fix))?.point ?: return@launchGuarded
+                if (rev != st.revision) return@launchGuarded
                 st = st.copy(replanning = true)
                 presets.compose(st.routeType, optionIds(st.options)) to (listOf(originPoint) + unreached.map { placeStop(st.stops[it]).point })
             }
@@ -1231,12 +1340,12 @@ internal class SessionCore(
                         st = st.copy(replanning = changeJob != null || rerouteJob != null)
                         publish()
                     }
-                    return@launch
+                    return@launchGuarded
                 }
                 st = st.copy(replanning = false)
                 if (order == null) {
                     setProblem(TripProblem(ProblemKind.NO_ROUTE, NO_ORDER_TEXT, false), hold = true)
-                    return@launch
+                    return@launchGuarded
                 }
                 // order[0] is the origin; the others are 1-based indexes into [unreached]
                 val reordered = order.order.drop(1).map { st.stops[unreached[it - 1]] }
@@ -1244,7 +1353,7 @@ internal class SessionCore(
                 if (next == st.stops) {
                     // audit F36: nothing to change; said, not silent
                     setProblem(TripProblem(ProblemKind.NO_ROUTE, ALREADY_BEST_TEXT, false), hold = true)
-                    return@launch
+                    return@launchGuarded
                 }
                 changeStops { next }
                 // play test P49: Best order says what it did (the stops editor's "Stops reordered."); changeStops
@@ -1283,7 +1392,11 @@ internal class SessionCore(
         // for it and uses its answer instead of walking the route a second time (one walk queued or running)
         val walk = lightsJob
         startJob?.cancel()
-        startJob = scope.launch {
+        // audit F37: a Start that fails unexpectedly stays CHOOSING with a problem Retry clears (its finally gives the hold back)
+        startJob = launchGuarded(onFail = { self ->
+            if (startJob === self) startJob = null
+            if (rev == st.revision && st.phase == Phase.CHOOSING) st = st.copy(replanning = false, problem = engineProblem())
+        }) {
             // the hold until guidance holds it ([hold]); given back on every other way out: an older
             // revision, close(), a cancellation while the engine works, a failure (2.2 rule 4, P5)
             var held: AutoCloseable? = h
@@ -1298,11 +1411,11 @@ internal class SessionCore(
                     }
                 }
                 batch {
-                    if (closed || rev != st.revision || st.phase != Phase.CHOOSING) return@launch
+                    if (closed || rev != st.revision || st.phase != Phase.CHOOSING) return@launchGuarded
                     val g = osrm?.let { prepare(p.route, it, p.plan, p.legStops.map { i -> st.stops[i].place }) }
                     if (g == null) {
                         st = st.copy(replanning = false, problem = TripProblem(ProblemKind.ENGINE, ENGINE_TEXT, true))
-                        return@launch
+                        return@launchGuarded
                     }
                     hold = h
                     held = null
@@ -1323,7 +1436,13 @@ internal class SessionCore(
         // play test P27: every way back to RESUME_OFFERED copies this, so a failed resume is offered as simulated again
         st = st.copy(revision = rev, problem = null, origin = Origin.CurrentPosition, replanning = true, resumeSimulated = sim != null)
         startJob?.cancel()
-        startJob = scope.launch {
+        // audit F37 (and F12): a Resume that fails unexpectedly is offered again with a problem, so Continue works again
+        startJob = launchGuarded(onFail = { self ->
+            if (startJob === self) startJob = null
+            if (rev == st.revision && st.phase == from) {
+                st = st.copy(phase = Phase.RESUME_OFFERED, replanning = false, gps = GpsState.OFF, problem = engineProblem())
+            }
+        }) {
             val now = originNow()
             val fix = if (now == null) waitForOriginFix() else null
             learnDoors()
@@ -1332,16 +1451,16 @@ internal class SessionCore(
                 val inst = installed.value
                 val set = inst.routing
                 val (stops, unreached, preset, type) = batch {
-                    val origin = now ?: originAfterWait(rev, fix) ?: return@launch
-                    if (closed || rev != st.revision || st.phase != from) return@launch
+                    val origin = now ?: originAfterWait(rev, fix) ?: return@launchGuarded
+                    if (closed || rev != st.revision || st.phase != from) return@launchGuarded
                     if (set == null) {
                         st = st.copy(phase = Phase.RESUME_OFFERED, replanning = false, problem = noRoutingProblem())
-                        return@launch
+                        return@launchGuarded
                     }
                     held = holdPackChanges(HOLD_REASON)
                     if (held == null) {
                         st = st.copy(phase = Phase.RESUME_OFFERED, replanning = false, problem = TripProblem(ProblemKind.PACKS_BUSY, PACKS_BUSY_TEXT, true))
-                        return@launch
+                        return@launchGuarded
                     }
                     val unreached = st.stops.indices.filter { !st.stops[it].reached }
                     val type = st.routeType.takeIf { id -> presets.routeTypes.any { it.id == id } } ?: presets.default.routeType
@@ -1349,14 +1468,14 @@ internal class SessionCore(
                 }
                 val (r, osrm) = withContext(routingDispatcher) { service.planForGuidance(inst.generation, set!!, stops, preset) }
                 batch {
-                    if (closed || rev != st.revision || st.phase != from) return@launch
+                    if (closed || rev != st.revision || st.phase != from) return@launchGuarded
                     st = st.copy(routeType = type)
                     keepEnds(unreached.map { st.stops[it].place }, r)
                     val g = if (r is PlanResult.Ok && osrm != null) prepare(r.route, osrm, r, unreached.map { st.stops[it].place }) else null
                     if (g == null) {
                         st = st.copy(phase = Phase.RESUME_OFFERED, replanning = false, problem = (r as? PlanResult.Failed)?.problem?.let(::problemOf)
                             ?: TripProblem(ProblemKind.ENGINE, ENGINE_TEXT, true))
-                        return@launch
+                        return@launchGuarded
                     }
                     hold = held
                     held = null
@@ -1394,12 +1513,14 @@ internal class SessionCore(
     /**
      * A route ready to guide: its line, its banners (B1, B6, built once per route), its follower
      * and the stop each leg ends at. Null when the follower cannot be made from it (a follower that
-     * refuses the OSRM answer): the caller treats that as an engine failure, never a crash.
+     * refuses the OSRM answer), or (audit F37) its card or banners cannot: the caller treats that as
+     * an engine failure, never a crash.
      */
     private fun prepare(route: Route, answer: GuideAnswer, plan: PlanResult.Ok, legPlaces: List<Place>): Guided? {
         val osrm = answer.osrm
         val geo: RouteGeometry
         val banners: List<BannerView>
+        val choice: RouteChoice
         val follower: RouteFollower
         // the legs whose stop ends in its lot (the plan's ends, the origin first)
         val lotLegs = lotLegsOf(plan)
@@ -1407,14 +1528,14 @@ internal class SessionCore(
             geo = RouteGeometry(route)
             // item 22, play test P34: the lot turn, "At the light" and each arrival's stop name
             banners = Views.decorate(Views.banners(route, bannerRules), geo, legPlaces, lotLegs, answer.lights)
+            // audit F40: the guided route's steps in the banner's words too (before the follower: nothing to close)
+            choice = Views.choice(++choiceSeq, listOf(st.routeType), route, plan.warnings.map { it.userText }, bannerRules, legPlaces, lotLegs, answer.lights)
             follower = followers.create(FollowerRoute(route, osrm, plan.chosen.routeIndex), rules)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             return null
         }
-        // audit F40: the guided route's steps in the banner's words too
-        val choice = Views.choice(++choiceSeq, listOf(st.routeType), route, plan.warnings.map { it.userText }, bannerRules, legPlaces, lotLegs, answer.lights)
         return Guided(route, geo, banners, follower, choice, legPlaces, SpeedLimits.from(route, osrm, plan.chosen.routeIndex), answer.lanes, answer.lights)
     }
 
@@ -1456,7 +1577,10 @@ internal class SessionCore(
         outsideWaiting = false
         fixWaiting = false
         problemClearAt = null
+        heldProblem = null
+        heldOver = null
         awayFromEnd = false
+        arrivedAtMs = null
     }
 
     private fun startCollecting(sim: Simulation?) {
@@ -1468,8 +1592,8 @@ internal class SessionCore(
             RouteSimulator({ guided?.route ?: g.route }, sim.copy(lateralNoiseM = SimScripts.lateralNoiseM(sim)),
                 SimScripts.events(sim, g.route), clock)
         }
-        collectJob = scope.launch { source.fixes().collect { guarded { onFix(it) } } }
-        tickJob = scope.launch {
+        collectJob = launchGuarded { source.fixes().collect { guarded { onFix(it) } } }
+        tickJob = launchGuarded {
             val tick = (rules.tickS * 1000).roundToLong()
             while (true) {
                 delay(tick)
@@ -1499,6 +1623,7 @@ internal class SessionCore(
         guided = null
         simulation = null
         destination = null
+        arrivedAtMs = null
     }
 
     // ================================================================================== fixes (G, O, B, A, M)
@@ -1865,6 +1990,7 @@ internal class SessionCore(
             dropStopWork() // item 51: no stop is added in ARRIVED
             shownU = u
             shownM = 0.0
+            arrivedAtMs = clock.elapsedMs()
             st = st.copy(phase = Phase.ARRIVED, stops = stops, revision = st.revision + 1, replanning = false, problem = null)
             publish()
             emit(TripEvent.Arrived(name))
@@ -1890,6 +2016,14 @@ internal class SessionCore(
         val phase = st.phase
         if (phase != Phase.GUIDING && phase != Phase.REROUTING && phase != Phase.ARRIVED) return
         val now = clock.elapsedMs()
+        // A3 (audit F83): parked at the destination without Done, the trip ends by itself arrival.auto_end_s after the
+        // arrival as Done ends it (IDLE, hold released, positions no longer collected, GuidanceEnded); 0: never
+        val arrivedAt = arrivedAtMs
+        if (phase == Phase.ARRIVED && arrivedAt != null && rules.arriveAutoEndS > 0.0 &&
+            now - arrivedAt >= (rules.arriveAutoEndS * 1000).roundToLong()) {
+            finishGuidance()
+            return
+        }
         val last = lastUsable
         gps = when {
             last == null -> GpsState.WAITING
@@ -1931,10 +2065,18 @@ internal class SessionCore(
         if ((phase == Phase.GUIDING || phase == Phase.REROUTING) && now - lastSaveMs >= (rules.resumeRefreshS * 1000).roundToLong()) {
             saveTrip()
         }
-        // C3: a change's problem shows for planning.problem_hold_s
+        // C3: a change's problem shows for planning.problem_hold_s; audit F38: in REROUTING too, where the re-route's
+        // own problem it covered shows again (null: "Finding a new route..."); a problem set meanwhile stays
         problemClearAt?.let { if (now >= it) {
             problemClearAt = null
-            if (st.phase == Phase.GUIDING) st = st.copy(problem = null)
+            val held = heldProblem
+            val over = heldOver
+            heldProblem = null
+            heldOver = null
+            if (held != null && st.problem === held) {
+                if (st.phase == Phase.GUIDING) st = st.copy(problem = null)
+                else if (st.phase == Phase.REROUTING) st = st.copy(problem = over)
+            }
         } }
         publish()
     }
@@ -1991,11 +2133,26 @@ internal class SessionCore(
         val seq = ++rerouteSeq
         st = st.copy(replanning = true)
         publish()
-        rerouteJob = scope.launch {
+        // audit F37: a re-route whose answer cannot be guided (an unexpected failure after the engine) counts as a
+        // failed attempt (O7), so the next one is asked; never REROUTING with rerouteJob set for ever
+        rerouteJob = launchGuarded(onFail = { self ->
+            if (rerouteJob === self) rerouteJob = null
+            if (seq == rerouteSeq && st.phase == Phase.REROUTING) {
+                attempts++
+                val tp = engineProblem()
+                st = st.copy(replanning = replanningNow(), problem = tp)
+                rerouteAt = if (attempts < rules.rerouteMaxAttempts) clock.elapsedMs() + (rules.rerouteRetryS * 1000).roundToLong() else null
+                publish()
+                emit(TripEvent.RerouteFailed(tp))
+            } else if (guiding()) {
+                st = st.copy(replanning = replanningNow())
+                publish()
+            }
+        }) {
             val (r, osrm) = withContext(routingDispatcher) { service.planForGuidance(inst.generation, set, stops, preset) }
             batch {
                 rerouteJob = null
-                if (seq != rerouteSeq || st.phase != Phase.REROUTING) return@launch
+                if (seq != rerouteSeq || st.phase != Phase.REROUTING) return@launchGuarded
                 onRerouteAnswer(r, osrm, legPlaces)
             }
         }
@@ -2077,20 +2234,36 @@ internal class SessionCore(
         val legPlaces = unreached.map { stops[it].place }
         val origin = originFix?.let(::carStop) ?: Stop(g.geo.pointAt(carAlong()), radiusM = rules.rerouteOriginRadiusM)
         val preset = presets.compose(type, optionIds(options))
-        changeJob = scope.launch {
+        // audit F37: a change that fails unexpectedly is undone as a failed change (C3), never left replanning
+        changeJob = launchGuarded(onFail = { self ->
+            if (changeJob === self) changeJob = null
+            if (rev == st.revision && guided != null && changeOld != null) {
+                changeReason = null
+                undoChange()
+                val tp = engineProblem()
+                st = st.copy(replanning = replanningNow())
+                setProblem(tp, hold = true)
+                if (st.phase == Phase.REROUTING) rerouteAt = clock.elapsedMs()
+                emit(TripEvent.RerouteFailed(tp))
+            } else if (guiding()) {
+                st = st.copy(replanning = replanningNow())
+                publish()
+            }
+        }) {
             val (r, osrm) = if (set == null) PlanResult.Failed(RoutingProblem.OutsideInstalledMaps(emptyList(), 171), 0) to null
             else withContext(routingDispatcher) { service.planForGuidance(inst.generation, set, listOf(origin) + unreached.map { planStop(stops[it]) }, preset) }
             batch {
                 changeJob = null
-                if (rev != st.revision || guided == null) return@launch
+                if (rev != st.revision || guided == null) return@launchGuarded
                 val next = if (r is PlanResult.Ok && osrm != null) prepare(r.route, osrm, r, legPlaces) else null
                 val why = changeReason ?: reason
                 changeReason = null
                 if (next != null) {
                     keepEnds(legPlaces, r)
+                    // the route first: a route that cannot be installed leaves the change to undo (audit F37)
+                    installRoute(next)
                     changeOld = null
                     changeOldSettings = null
-                    installRoute(next)
                     fixWaiting = false
                     st = st.copy(phase = Phase.GUIDING, revision = st.revision + 1, replanning = false, problem = null)
                     saveTrip()
@@ -2124,21 +2297,36 @@ internal class SessionCore(
         val typeOrOptionsChanged = st.routeType != old.second || st.options != old.third
         st = st.copy(stops = stops, routeType = old.second, options = old.third, revision = st.revision + 1)
         if (typeOrOptionsChanged && oldSettings != null) {
-            settings.update { it.copy(routeType = oldSettings.routeType, avoidHighways = oldSettings.avoidHighways, avoidTolls = oldSettings.avoidTolls) }
+            writeSettings { it.copy(routeType = oldSettings.routeType, avoidHighways = oldSettings.avoidHighways, avoidTolls = oldSettings.avoidTolls) }
         }
     }
 
+    /**
+     * [p] shown now; with [hold] it is a notice that goes after planning.problem_hold_s (C3). Audit F38: the
+     * problem a notice covers is kept ([heldOver]; a second notice keeps the first one's), and the tick brings
+     * it back when the notice goes in REROUTING (onTick). A problem set meanwhile by other work wins.
+     */
     private fun setProblem(p: TripProblem, hold: Boolean) {
+        val before = st.problem
         st = st.copy(problem = p)
         problemClearAt = if (hold) clock.elapsedMs() + (rules.problemHoldS * 1000).roundToLong() else null
+        if (hold) {
+            if (heldProblem == null || before !== heldProblem) heldOver = before
+            heldProblem = p
+        } else {
+            heldProblem = null
+            heldOver = null
+        }
         if (hold && (st.phase == Phase.PLANNING || st.phase == Phase.CHOOSING)) {
             // before guidance there are no ticks: clear it with a timer
             val at = problemClearAt!!
-            scope.launch {
+            launchGuarded {
                 delay((rules.problemHoldS * 1000).roundToLong())
                 batch {
                     if (problemClearAt == at && st.problem == p) {
                         problemClearAt = null
+                        heldProblem = null
+                        heldOver = null
                         st = st.copy(problem = null)
                     }
                 }
@@ -2148,6 +2336,21 @@ internal class SessionCore(
     }
 
     // ================================================================================== state
+
+    /**
+     * Audit F82: every settings write of the session (the trip's type and options, C4, C7). A file that cannot be
+     * written (a full disk, a storage error) is counted in [failures] (its class name only) and the trip goes on:
+     * the setting keeps its old value (SettingsStore publishes a value only once it is written).
+     */
+    private fun writeSettings(change: (io.github.spysyweeb.beamline.settings.Settings) -> io.github.spysyweeb.beamline.settings.Settings) {
+        try {
+            settings.update(change)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            failures += e.javaClass.name
+        }
+    }
 
     /** R1: trip.json now. A file that cannot be written (a full disk) is skipped: guidance matters more than the resume offer. */
     private fun saveTrip() {
@@ -2226,10 +2429,17 @@ internal class SessionCore(
     companion object {
         /** Item 47: the same place asked again within this is not routed again. */
         const val ESTIMATE_FRESH_MS = 60_000L
+        /** Play test (0.1.43): ...unless the phone is this far or more from the fix the last estimate was worked out from. */
+        const val ESTIMATE_MOVED_M = 100.0
         /** Item 51 (rule C8): places per pair of matrix calls (each call its own job on the routing thread). */
         const val DETOUR_CHUNK = 10
         /** Item 51 (rule C8): the detour comes back to the trip's route this far past the farthest place (StopLeg.rejoin). */
         const val DETOUR_REJOIN_MARGIN_KM = 10.0
+        /**
+         * Audit F56: how long a "no door" answer is kept ([learnDoors]). The door hub answers so, without failing,
+         * while a pack is refused after a failed open, and tries it again after 30 s (SearchHub.OPEN_RETRY_MS).
+         */
+        const val NO_DOOR_KEEP_MS = 30_000L
         const val HOLD_REASON = "Not while guiding"
         /**
          * Item 47, P19: the destination a swap makes of the current position, and its second line. A past

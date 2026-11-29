@@ -88,8 +88,10 @@ private fun Result(text: String, link: String?, linkLabel: String, onOpenLink: (
     }
 }
 
+/** The summary with Upload; 0.1.43 (F72c): [problem] an Upload that could not be saved ("Could not save to My reports"). */
 @Composable
-private fun SummaryView(lines: List<String>, says: String?, nothing: Boolean, onBack: () -> Unit, onUpload: () -> Unit, modifier: Modifier) {
+private fun SummaryView(lines: List<String>, says: String?, nothing: Boolean, onBack: () -> Unit, onUpload: () -> Unit, modifier: Modifier,
+                        problem: String? = null) {
     Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (nothing) Text(OnlineTexts.NOTHING_CHANGED, style = MaterialTheme.typography.bodyLarge)
         Column(Modifier.testTag("edit-summary"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -97,6 +99,7 @@ private fun SummaryView(lines: List<String>, says: String?, nothing: Boolean, on
         }
         HorizontalDivider()
         if (says != null) Text(says, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        problem?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.testTag("summary-problem")) }
         Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp)) { Text(OnlineTexts.BACK_TO_FORM) }
             Spacer(Modifier.weight(1f))
@@ -170,8 +173,9 @@ fun EditPlaceScreen(
                 Spacer(Modifier.size(24.dp))
             }
             EditPhase.SUMMARY -> SummaryView(s.lines, if (s.hasChanges) OnlineTexts.summarySays(s.comment) else null, !s.hasChanges,
-                onBack = { s.backToForm() }, onUpload = onUpload, modifier = Modifier.weight(1f))
-            EditPhase.DONE, EditPhase.WAITING, EditPhase.REFUSED, EditPhase.GONE ->
+                onBack = { s.backToForm() }, onUpload = onUpload, modifier = Modifier.weight(1f), problem = s.saveProblem)
+            EditPhase.DONE, EditPhase.WAITING, EditPhase.WAITING_SIGN_IN, EditPhase.WAITING_BUSY, EditPhase.WAITING_NOT_SAVED,
+            EditPhase.REFUSED, EditPhase.GONE ->
                 EditOutcome(s.phase, s.already, s.goneItem, s.link, s.status, onOpenLink, onDelete, onClose)
         }
     }
@@ -191,7 +195,9 @@ internal fun EditOutcome(
     when (phase) {
         EditPhase.DONE -> if (already) Result(OnlineTexts.ALREADY_THERE, link, OnlineTexts.OPEN_NOTE, onOpenLink, onClose)
             else Result(OnlineTexts.DONE, link, OnlineTexts.OPEN_CHANGE, onOpenLink, onClose)
-        EditPhase.WAITING -> Result(OnlineTexts.EDIT_WAITING, null, "", onOpenLink, onClose)
+        // 0.1.43 (the fixer's review): why it waits
+        EditPhase.WAITING, EditPhase.WAITING_SIGN_IN, EditPhase.WAITING_BUSY, EditPhase.WAITING_NOT_SAVED ->
+            Result(OnlineTexts.waitingText(phase).orEmpty(), null, "", onOpenLink, onClose)
         EditPhase.REFUSED -> Result(OnlineTexts.editRefused(status), null, "", onOpenLink, onClose)
         EditPhase.GONE -> Gone(if (goneItem) OnlineTexts.EDIT_GONE_ITEM else OnlineTexts.EDIT_GONE, goneItem, onDelete, onClose)
         else -> Unit
@@ -266,10 +272,11 @@ fun AddPlaceScreen(
                 Button(onClick = { s.notDuplicates() }, modifier = Modifier.heightIn(min = 48.dp).testTag("add-not-duplicate")) { Text(OnlineTexts.NOT_DUPLICATE) }
             }
             AddPhase.SUMMARY -> SummaryView(s.lines, OnlineTexts.summarySays(s.commentPreview()), false,
-                onBack = { s.backToForm() }, onUpload = onUpload, modifier = Modifier.weight(1f))
+                onBack = { s.backToForm() }, onUpload = onUpload, modifier = Modifier.weight(1f), problem = s.saveProblem)
             AddPhase.DONE -> if (s.already) Result(OnlineTexts.ALREADY_THERE, s.link, OnlineTexts.OPEN_NOTE, onOpenLink, onClose)
                 else Result(OnlineTexts.ADD_DONE, s.link, OnlineTexts.OPEN_ADDED, onOpenLink, onClose)
-            AddPhase.WAITING -> Result(OnlineTexts.ADD_WAITING, null, "", onOpenLink, onClose)
+            AddPhase.WAITING, AddPhase.WAITING_SIGN_IN, AddPhase.WAITING_BUSY, AddPhase.WAITING_NOT_SAVED ->
+                Result(OnlineTexts.waitingText(s.phase).orEmpty(), null, "", onOpenLink, onClose)
             AddPhase.REFUSED -> Result(OnlineTexts.editRefused(s.status), null, "", onOpenLink, onClose)
         }
     }
@@ -279,8 +286,11 @@ fun AddPlaceScreen(
 /** The spot's line (item 25 b): checking, offline, the business(es) already here with the three answers, or an address alone. */
 @Composable
 private fun HereBlock(s: AddSession) {
-    if (s.checking) Text(OnlineTexts.ADD_CHECKING, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    else if (!s.osmRead) Text(OnlineTexts.ADD_OFFLINE, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+    // 0.1.43 (F74): checking, offline, or OSM busy
+    s.spotNotice?.let {
+        Text(it, style = MaterialTheme.typography.bodyMedium, color = if (s.checking) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
+            modifier = Modifier.testTag("add-spot-notice"))
+    }
     val here = s.here
     if (here.isNotEmpty()) {
         OutlinedCard(Modifier.fillMaxWidth().testTag("add-here")) {
@@ -366,18 +376,22 @@ fun UndoDialog(lines: List<String>, onAnswer: (undo: Boolean) -> Unit) {
     )
 }
 
-/** Signed out, "Edit on OpenStreetMap" or "Add a missing place" (answer 6; batch O3): sign in, or send a note instead. */
+/**
+ * Signed out, "Edit on OpenStreetMap" or "Add a missing place" (answer 6; batch O3): sign in, or send a note instead.
+ * 0.1.43 (audit F4): [speed], "Fix the speed limit": sign in or cancel (a limit is no note).
+ */
 @Composable
-fun SignInNeededDialog(onSignIn: () -> Unit, onNote: () -> Unit, onCancel: () -> Unit, adding: Boolean = false) {
+fun SignInNeededDialog(onSignIn: () -> Unit, onNote: () -> Unit, onCancel: () -> Unit, adding: Boolean = false, speed: Boolean = false) {
     AlertDialog(
         onDismissRequest = onCancel,
-        title = { Text(if (adding) OnlineTexts.SIGN_IN_ADD_TITLE else OnlineTexts.SIGN_IN_NEEDED_TITLE) },
-        text = { Text(if (adding) OnlineTexts.SIGN_IN_ADD else OnlineTexts.SIGN_IN_NEEDED) },
+        modifier = Modifier.testTag("sign-in-needed"),
+        title = { Text(if (speed) OnlineTexts.SIGN_IN_SPEED_TITLE else if (adding) OnlineTexts.SIGN_IN_ADD_TITLE else OnlineTexts.SIGN_IN_NEEDED_TITLE) },
+        text = { Text(if (speed) OnlineTexts.SIGN_IN_SPEED else if (adding) OnlineTexts.SIGN_IN_ADD else OnlineTexts.SIGN_IN_NEEDED) },
         confirmButton = { TextButton(onClick = onSignIn) { Text(OnlineTexts.SIGN_IN) } },
         dismissButton = {
             Row {
                 TextButton(onClick = onCancel) { Text(OnlineTexts.CANCEL) }
-                TextButton(onClick = onNote) { Text(OnlineTexts.SEND_NOTE_INSTEAD) }
+                if (!speed) TextButton(onClick = onNote) { Text(OnlineTexts.SEND_NOTE_INSTEAD) }
             }
         },
     )
@@ -403,11 +417,12 @@ fun SpeedLimitScreen(
         when (s.phase) {
             SpeedPhase.LOADING -> Busy(OnlineTexts.SPEED_LOADING)
             SpeedPhase.UPLOADING -> Busy(OnlineTexts.UPLOADING)
-            SpeedPhase.NO_ROAD, SpeedPhase.OFFLINE -> Column(Modifier.fillMaxWidth().padding(16.dp).testTag("speed-none"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(if (s.phase == SpeedPhase.OFFLINE) OnlineTexts.SPEED_OFFLINE else OnlineTexts.SPEED_NO_ROAD, style = MaterialTheme.typography.bodyLarge)
+            // 0.1.43 (F74): OSM busy has its own words, and Try again too
+            SpeedPhase.NO_ROAD, SpeedPhase.OFFLINE, SpeedPhase.BUSY -> Column(Modifier.fillMaxWidth().padding(16.dp).testTag("speed-none"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(s.noneText.orEmpty(), style = MaterialTheme.typography.bodyLarge)
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (s.isItem) OutlinedButton(onClick = onDelete, modifier = Modifier.heightIn(min = 48.dp)) { Text(OnlineTexts.DELETE) }
-                    if (s.phase == SpeedPhase.OFFLINE) OutlinedButton(onClick = { s.load() }, modifier = Modifier.heightIn(min = 48.dp)) { Text(OnlineTexts.SPEED_TRY_AGAIN) }
+                    if (s.phase != SpeedPhase.NO_ROAD) OutlinedButton(onClick = { s.load() }, modifier = Modifier.heightIn(min = 48.dp)) { Text(OnlineTexts.SPEED_TRY_AGAIN) }
                     Button(onClick = onClose, modifier = Modifier.heightIn(min = 48.dp)) { Text(OnlineTexts.CLOSE) }
                 }
             }
@@ -432,10 +447,11 @@ fun SpeedLimitScreen(
                 }
             }
             SpeedPhase.SUMMARY -> SummaryView(s.lines, OnlineTexts.summarySays(SpeedLimits.comment(s.road?.name, s.mph ?: 0)), false,
-                onBack = { s.backToPick() }, onUpload = onUpload, modifier = Modifier.weight(1f))
+                onBack = { s.backToPick() }, onUpload = onUpload, modifier = Modifier.weight(1f), problem = s.saveProblem)
             SpeedPhase.DONE -> if (s.already) Result(OnlineTexts.ALREADY_THERE, s.link, OnlineTexts.OPEN_NOTE, onOpenLink, onClose)
                 else Result(OnlineTexts.SPEED_DONE, s.link, OnlineTexts.OPEN_CHANGE, onOpenLink, onClose)
-            SpeedPhase.WAITING -> Result(OnlineTexts.EDIT_WAITING, null, "", onOpenLink, onClose)
+            SpeedPhase.WAITING, SpeedPhase.WAITING_SIGN_IN, SpeedPhase.WAITING_BUSY, SpeedPhase.WAITING_NOT_SAVED ->
+                Result(OnlineTexts.waitingText(s.phase).orEmpty(), null, "", onOpenLink, onClose)
             SpeedPhase.REFUSED -> Result(OnlineTexts.editRefused(s.status), null, "", onOpenLink, onClose)
         }
     }
@@ -457,6 +473,8 @@ private fun SpeedChoices(chosen: Int?, perRow: Int = 4, onPick: (Int) -> Unit) {
                     if (v == chosen) Button(onClick = { onPick(v) }, modifier = m, contentPadding = none) { Text("$v", style = MaterialTheme.typography.titleLarge, maxLines = 1, softWrap = false) }
                     else OutlinedButton(onClick = { onPick(v) }, modifier = m, contentPadding = none) { Text("$v", style = MaterialTheme.typography.titleLarge, maxLines = 1, softWrap = false) }
                 }
+                // 0.1.43 (F79, 5 to 85 mph): a last row that is not full keeps the buttons' width
+                repeat(perRow - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }

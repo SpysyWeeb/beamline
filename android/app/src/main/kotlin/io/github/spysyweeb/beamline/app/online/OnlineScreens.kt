@@ -39,6 +39,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.spysyweeb.beamline.ui.theme.BeamlineIcons
@@ -53,8 +55,9 @@ object OnlineTexts {
     const val OFFLINE_ONLY_TEXT = "Beamline makes no internet requests except the state downloads you start."
     const val ALLOW_ONLINE = "Allow online features"
     // Batch O2 (the owner's answers after batch H): no promise of finding places online until batch O4 brings it.
-    const val ALLOW_ONLINE_TEXT = "You can report map problems and fix places on OpenStreetMap. Beamline sends only " +
-        "what each feature needs, when you use it, and tells you what that is first."
+    // 0.1.43 (audit F18): allowing online features also allows the daily app and map update checks: it says so.
+    const val ALLOW_ONLINE_TEXT = "You can report map problems and fix places on OpenStreetMap. Beamline also checks once a day " +
+        "for app and map updates (you can turn that off in Settings). It sends only what each feature needs and tells you what that is first."
 
     const val SETTINGS_MAIN = "Online features"
     // P55 / F88: Settings' heading of the online switches; not "Online features", the main switch's own name
@@ -75,6 +78,110 @@ object OnlineTexts {
     const val SIGNING_IN = "Signing in..."
     fun signedIn(name: String) = "Signed in as $name"
     const val MY_REPORTS = "My reports"
+    // ---- 0.1.43 (audit F74): OSM busy, not "No connection"
+    const val SPEED_BUSY = "OpenStreetMap is busy, so the road could not be read. Try again in a few minutes."
+    const val EDIT_BUSY = "OpenStreetMap is busy: the form shows the values of your map. Before your edit goes, Beamline " +
+        "reads the place again, and if someone changed the same details asks you to look again."
+    const val ADD_BUSY = "OpenStreetMap is busy: checked with your map only. Beamline checks OpenStreetMap again before it goes."
+    // ---- 0.1.43 (audit F4): the speed limit needs the account
+    const val SIGN_IN_SPEED_TITLE = "Sign in to fix the limit"
+    const val SIGN_IN_SPEED = "Fixing a speed limit changes the road on OpenStreetMap, so it needs your OSM account. You sign in on " +
+        "OpenStreetMap's own page."
+    /** The bar after a limit picked while driving, signed out. */
+    const val SPEED_SAVED_SIGN_IN = "Kept in My reports. To send it later, sign in to OpenStreetMap in Settings."
+
+    /** 0.1.43 (audit F79): a limit picked while driving, not confirmed yet (it is no problem: the neutral colour, not "waiting"). */
+    fun isPick(i: OutboxItem): Boolean = i.isSpeed && !i.isEdit
+
+    /** A row's state line is in the error colour: refused, or to be looked at again (not a pick, F79). */
+    fun warns(i: OutboxItem): Boolean = (i.state == OutboxState.REFUSED || i.state == OutboxState.REVIEW) && !isPick(i)
+
+    // ---- 0.1.43 (audit F81): the hours editor's hints
+    val DAY_NAMES = listOf("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+    const val HOURS_ONE_DAY = "Each set of hours needs at least one day."
+    fun dayMoved(day: Int) = "${DAY_NAMES[day]} moved here from other hours."
+    const val HOURS_SET_REMOVED = "The other hours had no day left and were removed."
+    const val CLOSES_NEXT_DAY = "Closes the next day. Check this is right."
+
+    /** The line under an opening time that closes before it opens (the next day), or null. */
+    fun rangeNote(r: TimeRange): String? = if (r.nextDay) CLOSES_NEXT_DAY else null
+
+    // ---- 0.1.43 (audit F80): what came of an upload whose screen was left while it went
+    const val OUTCOME_DONE = "Your change is on OpenStreetMap."
+    const val OUTCOME_WAITING = "No connection: your change waits in My reports and goes when you're online."
+    const val OUTCOME_REFUSED = "OpenStreetMap did not accept your change. See My reports."
+
+    /** The fixer's review: an upload that waits for another reason than the connection says that reason ([waitingText]). */
+    fun uploadOutcome(p: EditPhase): String? = when (p) {
+        EditPhase.DONE -> OUTCOME_DONE
+        EditPhase.WAITING -> OUTCOME_WAITING
+        EditPhase.REFUSED -> OUTCOME_REFUSED
+        else -> waitingText(p)
+    }
+
+    fun uploadOutcome(p: AddPhase): String? = when (p) {
+        AddPhase.DONE -> OUTCOME_DONE
+        AddPhase.WAITING -> OUTCOME_WAITING
+        AddPhase.REFUSED -> OUTCOME_REFUSED
+        else -> waitingText(p)
+    }
+
+    fun uploadOutcome(p: SpeedPhase): String? = when (p) {
+        SpeedPhase.DONE -> OUTCOME_DONE
+        SpeedPhase.WAITING -> OUTCOME_WAITING
+        SpeedPhase.REFUSED -> OUTCOME_REFUSED
+        else -> waitingText(p)
+    }
+
+    // ---- 0.1.43 (the fixer's review of F5, F72): why a form's upload waits, on its result screen
+    /** The result screen's words of an edit that waits: no connection, signed out by OSM, OSM busy, not saved; null: it does not wait. */
+    fun waitingText(p: EditPhase): String? = when (p) {
+        EditPhase.WAITING -> EDIT_WAITING
+        EditPhase.WAITING_SIGN_IN -> SIGNED_OUT_BY_OSM
+        EditPhase.WAITING_BUSY -> NOTE_BUSY
+        EditPhase.WAITING_NOT_SAVED -> OUTBOX_NOT_SAVED
+        else -> null
+    }
+
+    fun waitingText(p: AddPhase): String? = when (p) {
+        AddPhase.WAITING -> ADD_WAITING
+        AddPhase.WAITING_SIGN_IN -> SIGNED_OUT_BY_OSM
+        AddPhase.WAITING_BUSY -> NOTE_BUSY
+        AddPhase.WAITING_NOT_SAVED -> OUTBOX_NOT_SAVED
+        else -> null
+    }
+
+    fun waitingText(p: SpeedPhase): String? = when (p) {
+        SpeedPhase.WAITING -> EDIT_WAITING
+        SpeedPhase.WAITING_SIGN_IN -> SIGNED_OUT_BY_OSM
+        SpeedPhase.WAITING_BUSY -> NOTE_BUSY
+        SpeedPhase.WAITING_NOT_SAVED -> OUTBOX_NOT_SAVED
+        else -> null
+    }
+
+    // ---- 0.1.43 (audit F81): My reports' buttons name their report
+    /** "your note about Test Cafe", "your edit of Test Cafe", "your speed limit fix on Main Street", "your new place Joe's". */
+    fun reportTitle(i: OutboxItem): String {
+        val p = i.placeName?.takeIf { it.isNotBlank() }
+        return when {
+            i.edit?.undoOf != null -> "your undo" + (p?.let { " of $it" } ?: "")
+            i.edit?.confirm != null -> "your hours check" + (p?.let { " of $it" } ?: "")
+            i.isSpeed -> "your speed limit fix" + (p?.let { " on $it" } ?: "")
+            i.isAdd -> "your new place" + (p?.let { " $it" } ?: "")
+            i.isEdit -> "your edit" + (p?.let { " of $it" } ?: "")
+            else -> "your note " + (p?.let { "about $it" } ?: "at a point on the map")
+        }
+    }
+
+    fun openOnOsm(i: OutboxItem): String = "Open ${reportTitle(i)} on OpenStreetMap"
+
+    fun removeFromList(i: OutboxItem): String = "Remove ${reportTitle(i)} from this list"
+    /** 0.1.43 (audit F5): OSM refused the account's token (revoked or expired); the account was dropped. */
+    const val SIGNED_OUT_BY_OSM = "OpenStreetMap signed you out. Sign in again in Settings to send your edits."
+    /** 0.1.43 (audit F72c): the outbox file could not be written. */
+    const val OUTBOX_NOT_SAVED = "Could not save to My reports. The phone may be out of space."
+    /** 0.1.43 (audit F72e): OSM answered with a passing error (5xx, 429): the item waits. */
+    const val NOTE_BUSY = "OpenStreetMap is busy. Your report waits in My reports and goes later."
 
     const val FORM_TITLE = "Report a problem"
     const val FORM_EDIT_TITLE = "Your note"
@@ -109,7 +216,8 @@ object OnlineTexts {
         val e = item.edit
         return when {
             sending -> "Sending..."
-            item.isSpeed && !item.isEdit -> "Picked while driving: open it to check the road and send it"
+            // 0.1.43 (F79): no problem, no "waiting": it waits for the driver to stop
+            item.isSpeed && !item.isEdit -> "Picked while driving: open it when you've stopped."
             item.state == OutboxState.WAITING && (item.isEdit || item.isAdd) && !signedIn -> "Waiting: sign in to OpenStreetMap to send it"
             item.state == OutboxState.WAITING -> "Waiting to be sent"
             // 0.1.41 (53d): an undo's own words
@@ -124,13 +232,28 @@ object OnlineTexts {
             // 0.1.41 (53a): deleted on OSM (REVIEW, or REFUSED by 0.1.40)
             item.isEdit && item.status == 410 -> GONE_STATE
             item.state == OutboxState.REVIEW -> "Changed on OpenStreetMap meanwhile: open it to look again"
-            else -> "Not accepted by OpenStreetMap (${item.status}). Change it or delete it."
+            else -> refusedText(item.status)
         }
+    }
+
+    /** 0.1.43 (audit F5): a refused item's row in plain words, by OSM's status. */
+    fun refusedText(status: Int?): String = when (status) {
+        400 -> "OpenStreetMap did not accept it as written. Change it or delete it."
+        403 -> "OpenStreetMap did not allow it for your account. Delete it, or check your account on openstreetmap.org."
+        404, 410 -> "No longer on OpenStreetMap. You can delete it."
+        else -> "Not accepted by OpenStreetMap ($status). Change it or delete it."
+    }
+
+    /** The fixer's review of F5: a refused undo's row in plain words by status (an undo cannot be changed, only deleted). */
+    private fun undoRefusedText(status: Int?): String = when (status) {
+        400 -> "OpenStreetMap did not accept the undo as written. Delete it."
+        403, 404, 410 -> refusedText(status)
+        else -> "Not accepted by OpenStreetMap ($status). Delete it."
     }
 
     /** 0.1.41 (53d): an undo's row once it went (or not). */
     private fun undoState(item: OutboxItem, e: EditData): String = when {
-        item.state == OutboxState.REFUSED -> "Not accepted by OpenStreetMap (${item.status}). Delete it."
+        item.state == OutboxState.REFUSED -> undoRefusedText(item.status)
         e.changeset != null && e.kept.isEmpty() -> "Undone · changeset ${e.changeset}"
         e.changeset != null -> "Undone · changeset ${e.changeset} · left as changed since: " + e.kept.map { PlaceEdits.label(it) }.distinct().joinToString(", ")
         item.status == 410 -> "Not undone: the place was deleted from OpenStreetMap"
@@ -297,7 +420,13 @@ object OnlineTexts {
     const val DONE = "Uploaded. Beamline shows your edit on this place until a map update brings it."
     const val OPEN_CHANGE = "Open the change on OpenStreetMap"
     const val EDIT_WAITING = "Your edit waits in My reports and goes by itself when you're online and Beamline is open."
-    fun editRefused(status: Int?) = "OpenStreetMap did not accept the edit ($status). See My reports."
+    /** The result screen of a refused edit, new place or speed limit fix; the fixer's review of F5: in plain words by status. */
+    fun editRefused(status: Int?) = when (status) {
+        400 -> "OpenStreetMap did not accept the edit as written. See My reports."
+        403 -> "OpenStreetMap did not allow the edit for your account. Check your account on openstreetmap.org."
+        404, 410 -> "No longer on OpenStreetMap, so the edit cannot go. See My reports."
+        else -> "OpenStreetMap did not accept the edit ($status). See My reports."
+    }
     const val CLOSE = "Close"
     const val BACK_TO_FORM = "Change"
     const val EDIT_NOTICE_TITLE = "Edits are public"
@@ -395,13 +524,14 @@ object OnlineTexts {
         "page; Beamline never sees your password.\n\nOr send a note instead, without an account: local mappers read it and add the place."
     const val MISSING_PLACE = "Missing place: "
 
-    /** The changeset's comment of a new place: "Added restaurant Joe's", "Added ATM". */
-    fun addComment(type: AddableType, name: String?) = "Added ${type.label.lowercase()}" + (name?.takeIf { it.isNotBlank() }?.let { " $it" } ?: "")
+    /** The changeset's comment of a new place: "Added restaurant Joe's", "Added ATM"; 0.1.43 (F77): at most 255 characters. */
+    fun addComment(type: AddableType, name: String?) =
+        OsmLimits.cut("Added ${type.label.lowercase()}" + (name?.takeIf { it.isNotBlank() }?.let { " $it" } ?: ""))
 
-    /** "Replaced Primo Tailoring with restaurant Joe's". */
+    /** "Replaced Primo Tailoring with restaurant Joe's"; 0.1.43 (F77): at most 255 characters. */
     fun replaceComment(oldName: String, next: Map<String, String>): String {
         val type = PlaceTypes.of(next)?.label?.lowercase() ?: "a place"
-        return "Replaced $oldName with $type" + (next["name"]?.let { " $it" } ?: "")
+        return OsmLimits.cut("Replaced $oldName with $type" + (next["name"]?.let { " $it" } ?: ""))
     }
 
     /** The summary of a new place (4.3): what it is, where, and every tag it gets. */
@@ -440,11 +570,50 @@ object OnlineTexts {
         if (keep.isNotEmpty()) add("Stays: " + keep.joinToString(", "))
     }
 
+    /** Settings' My reports line: "2 waiting · 1 sent"; 0.1.43 (F79): a limit picked while driving is "picked", not waiting. */
     fun reportsCount(items: List<OutboxItem>): String {
         if (items.isEmpty()) return "None yet"
-        val waiting = items.count { it.state != OutboxState.SENT }
-        val sent = items.size - waiting
-        return listOfNotNull(waiting.takeIf { it > 0 }?.let { "$it waiting" }, sent.takeIf { it > 0 }?.let { "$it sent" }).joinToString(" · ")
+        val sent = items.count { it.state == OutboxState.SENT }
+        val picked = items.count { it.state != OutboxState.SENT && isPick(it) }
+        val waiting = items.size - sent - picked
+        return listOfNotNull(
+            waiting.takeIf { it > 0 }?.let { "$it waiting" }, picked.takeIf { it > 0 }?.let { "$it picked" }, sent.takeIf { it > 0 }?.let { "$it sent" },
+        ).joinToString(" · ")
+    }
+}
+
+/** 0.1.43 (audit F81): what a tap on a My reports row does. */
+enum class RowTap {
+    /** Opens the item's form (it can still be changed). */
+    FORM,
+    /** Opens its link on OpenStreetMap (a sent one: the same as its button). */
+    LINK,
+    /** Nothing (going out now, an undo or a confirmation before it goes, a sent one without a link). */
+    NONE,
+}
+
+/** 0.1.43 (F81): the rule of a My reports row's tap, plain Kotlin. */
+object ReportRows {
+    fun tap(i: OutboxItem, busy: Boolean): RowTap {
+        if (busy) return RowTap.NONE
+        if (i.state == OutboxState.SENT) return if (i.link != null) RowTap.LINK else RowTap.NONE
+        val undo = i.edit?.undoOf != null
+        val confirmation = i.edit?.confirm != null
+        // 0.1.41: an undo, or a confirmation still to go, is no form to open
+        return if (i.editable && !undo && (!confirmation || i.state == OutboxState.REVIEW)) RowTap.FORM else RowTap.NONE
+    }
+}
+
+/** 0.1.43 (audit F80): the report form's Back, plain Kotlin. */
+object ReportForm {
+    /**
+     * Back asks first (the DiscardDialog) when the form holds something of the user's: a choice or words other than those
+     * it opened with ([startChoice], [startText], or the [item] being changed); an empty form, or one as it opened, closes.
+     */
+    fun asksOnBack(item: OutboxItem?, startChoice: String?, startText: String?, choice: String?, words: String): Boolean {
+        if (NoteText.compose(choice, words).isBlank()) return false
+        val startWords = item?.text ?: startText ?: ""
+        return choice != (if (item == null) startChoice else null) || words.trim() != startWords.trim()
     }
 }
 
@@ -503,15 +672,19 @@ fun ReportScreen(
     /** Item 32: a new report at a point on the map can fix the road's speed limit itself; null: not offered. */
     onSpeedLimit: (() -> Unit)? = null,
 ) {
-    BackHandler(onBack = onBack)
     var choice by rememberSaveable { mutableStateOf(startChoice) }
     var withName by rememberSaveable { mutableStateOf(item?.withName ?: true) }
     var words by rememberSaveable { mutableStateOf(item?.text ?: startText ?: "") }
     val text = NoteText.compose(choice, words)
+    // 0.1.43 (audit F80): Back with something typed or chosen asks first, as the edit forms do
+    var asking by rememberSaveable { mutableStateOf(false) }
+    val back = { if (ReportForm.asksOnBack(item, startChoice, startText, choice, words)) asking = true else onBack() }
+    BackHandler { back() }
+    if (asking) DiscardDialog(onDiscard = { asking = false; onBack() }, onKeep = { asking = false })
     Surface(Modifier.fillMaxSize().testTag("report-form"), color = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
             Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                IconButton(onClick = onBack) { Icon(BeamlineIcons.Back, contentDescription = "Back") }
+                IconButton(onClick = back) { Icon(BeamlineIcons.Back, contentDescription = "Back") }
                 Text(if (item == null) OnlineTexts.FORM_TITLE else OnlineTexts.FORM_EDIT_TITLE, style = MaterialTheme.typography.titleLarge)
             }
             Column(
@@ -585,6 +758,9 @@ fun NoteNoticeDialog(withName: Boolean = false, onAnswer: (send: Boolean) -> Uni
  * 0.1.41 (53d): a sent edit in [undoable] (the app's [Undo.offered], with the switch on and no trip guided)
  * offers "Undo" ([onUndo]); its buttons wrap. An undo and a confirmation of hours are never opened into a
  * form (a confirmation that came back, REVIEW, is): while one waits or was refused its row offers "Delete".
+ * 0.1.43: a limit picked while driving is in the neutral colour (F79); the buttons name their report for a screen
+ * reader, a sent row's tap opens its link as its button does (F81, [ReportRows]); [onRemove] gets the item removed
+ * (the app removes it and can offer Undo, [OutboxStore.restore]).
  */
 @Composable
 fun ReportsScreen(
@@ -618,11 +794,11 @@ fun ReportsScreen(
                     val busy = sending == i.id
                     val undo = i.edit?.undoOf != null
                     val confirmation = i.edit?.confirm != null
-                    // 0.1.41: an undo, or a confirmation still to go, is no form to open
-                    val opens = i.editable && !busy && !undo && (!confirmation || i.state == OutboxState.REVIEW)
+                    // 0.1.41: an undo, or a confirmation still to go, is no form to open; 0.1.43 (F81): a sent one opens its link
+                    val tap = ReportRows.tap(i, busy)
                     Column(
                         Modifier.fillMaxWidth().heightIn(min = 56.dp)
-                            .clickable(enabled = opens) { onOpen(i) }
+                            .clickable(enabled = tap != RowTap.NONE) { if (tap == RowTap.LINK) i.link?.let(onOpenLink) else onOpen(i) }
                             .padding(vertical = 10.dp)
                             .testTag("report-row-${i.id}"),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -631,16 +807,20 @@ fun ReportsScreen(
                         Text(OnlineTexts.kind(i) + " · " + OnlineTexts.where(i.lat, i.lon, i.placeName), style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(OnlineTexts.state(i, busy, signedIn), style = MaterialTheme.typography.bodyMedium,
-                            color = if (i.state == OutboxState.REFUSED || i.state == OutboxState.REVIEW) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+                            color = if (OnlineTexts.warns(i)) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
                         // 0.1.41 (53d): three buttons do not fit 360 dp in one row: they wrap
                         if (i.state == OutboxState.SENT) {
                             @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                i.link?.let { link -> TextButton(onClick = { onOpenLink(link) }, modifier = Modifier.heightIn(min = 48.dp)) { Text(OnlineTexts.OPEN_NOTE) } }
+                                i.link?.let { link ->
+                                    TextButton(onClick = { onOpenLink(link) }, modifier = Modifier.heightIn(min = 48.dp)
+                                        .semantics { contentDescription = OnlineTexts.openOnOsm(i) }) { Text(OnlineTexts.OPEN_NOTE) }
+                                }
                                 if (i.id in undoable) {
                                     TextButton(onClick = { onUndo(i) }, modifier = Modifier.heightIn(min = 48.dp).testTag("undo-${i.id}")) { Text(OnlineTexts.UNDO) }
                                 }
-                                TextButton(onClick = { onRemove(i) }, modifier = Modifier.heightIn(min = 48.dp)) { Text(OnlineTexts.REMOVE) }
+                                TextButton(onClick = { onRemove(i) }, modifier = Modifier.heightIn(min = 48.dp).testTag("remove-${i.id}")
+                                    .semantics { contentDescription = OnlineTexts.removeFromList(i) }) { Text(OnlineTexts.REMOVE) }
                             }
                         } else if (!busy && (undo || (confirmation && i.state != OutboxState.REVIEW))) {
                             // before it goes an undo or a confirmation can be deleted (it opens no form)

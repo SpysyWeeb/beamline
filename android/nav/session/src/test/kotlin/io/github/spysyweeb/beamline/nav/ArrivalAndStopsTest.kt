@@ -1,6 +1,7 @@
 package io.github.spysyweeb.beamline.nav
 
 import io.github.spysyweeb.beamline.api.data.InstalledSet
+import io.github.spysyweeb.beamline.api.data.RoutingSet
 import io.github.spysyweeb.beamline.api.model.GeoPoint
 import io.github.spysyweeb.beamline.api.model.Place
 import io.github.spysyweeb.beamline.api.model.PlaceSource
@@ -11,9 +12,11 @@ import io.github.spysyweeb.beamline.api.nav.ProblemKind
 import io.github.spysyweeb.beamline.api.nav.ReplaceReason
 import io.github.spysyweeb.beamline.api.nav.RouteOptions
 import io.github.spysyweeb.beamline.api.nav.TripEvent
+import io.github.spysyweeb.beamline.api.nav.TripStop
 import io.github.spysyweeb.beamline.location.Fix
 import io.github.spysyweeb.beamline.routing.engine.EngineException
 import io.github.spysyweeb.beamline.routing.model.Route
+import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -23,6 +26,8 @@ import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.io.File
+import java.nio.file.Files
 
 /** Rules A1-A3 (arrival) and C1-C7 (stops, changes, route type), docs/architecture.md 3.4, on the exit 24 trip (A4: ArrivalReachTest). */
 class ArrivalAndStopsTest {
@@ -162,6 +167,37 @@ class ArrivalAndStopsTest {
         assertEquals(1, h.released)
     }
 
+    /** Audit F83 (0.1.43): a car parked at the destination without a tap on Done does not keep the trip, the GPS and the hold for ever. */
+    @Test
+    fun `A3 ARRIVED ends by itself after arrival auto_end_s`() = sessionTest(puck = false) { h ->
+        h.guideExit24()
+        h.toLastStretch()
+        h.at(m(4) - 20.0)
+        assertEquals(Phase.ARRIVED, h.phase())
+        h.advance(299_000)                                     // no fix: parked, the phone on the seat
+        assertEquals(Phase.ARRIVED, h.phase(), "299 s after the arrival")
+        assertEquals(0, h.released)
+        assertTrue(h.pushed.flow.subscriptionCount.value > 0, "positions are still collected in ARRIVED")
+        h.advance(2_000)
+        assertEquals(Phase.IDLE, h.phase(), "arrival.auto_end_s (300 s) after the arrival")
+        assertTrue(h.events.last() is TripEvent.GuidanceEnded)
+        assertEquals(1, h.released, "the pack-change hold is given back")
+        assertNull(h.state.guidance)
+        h.advance(6_000)                                       // the shared source stops 5 s after its last collector
+        assertEquals(0, h.pushed.flow.subscriptionCount.value, "no position collection after the end")
+    }
+
+    @Test
+    fun `A3 arrival auto_end_s 0 never ends ARRIVED by itself`() = sessionTest(rules = GuidanceRules.bundled().withoutLead().copy(arriveAutoEndS = 0.0)) { h ->
+        h.guideExit24()
+        h.toLastStretch()
+        h.at(m(4) - 20.0)
+        h.advance(900_000)
+        assertEquals(Phase.ARRIVED, h.phase())
+        h.send(NavIntent.Done)
+        assertEquals(Phase.IDLE, h.phase())
+    }
+
     @Test
     fun `C1 add, move and remove stops before guidance, at most 9, the last is the destination`() = sessionTest { h ->
         h.planExit24()
@@ -179,6 +215,81 @@ class ArrivalAndStopsTest {
         assertEquals("A trip can have up to 9 stops.", h.state.problem!!.text)
         h.send(NavIntent.End)                                  // before the coalesced plan runs
         assertEquals(Phase.IDLE, h.phase())
+    }
+
+    /**
+     * Audit F38 (rule C1): planning.max_stops counts the stops not reached. A trip resumed with five stops reached
+     * and one to go takes eight more (nine not reached); the changes wait for their routes, shown at once (C3).
+     */
+    @Test
+    fun `C1 the stop limit counts only stops not reached - 9 stops, 5 reached, AddStop is accepted`() = runTest {
+        val dir = Files.createTempDirectory("c1-reached").toFile()
+        val wall = 1_763_280_000_000L
+        val reached = (0 until 5).map { TripStop(Place("Reached $it", GeoPoint(42.03 + it * 0.001, -80.1), PlaceSource.MAP_PIN), reached = true) }
+        TripStore(File(dir, "trip.json")).save(TripSnapshot(wall - 60_000L, reached + TripStop(Data.DOWNS_DRIVE), "fastest", RouteOptions()))
+        val h = Harness(this, dir = dir, wallStartMs = wall)
+        try {
+            assertEquals(Phase.RESUME_OFFERED, h.phase())
+            h.gps(Data.EXIT24_ORIGIN.point.lat, Data.EXIT24_ORIGIN.point.lon, 8f, 10f, 57f)
+            h.send(NavIntent.Resume)
+            h.advance(500)
+            assertEquals(Phase.GUIDING, h.phase(), "${h.state.problem}")
+            h.assertAllRecorded()
+            h.engine.failWhen = { EngineException(442, "No path could be found for input") }   // no change is answered here
+            h.routingGate.gated = true
+            fun newStop(i: Int) = Place("Stop $i", GeoPoint(42.04 + i * 0.001, -80.09), PlaceSource.MAP_PIN)
+            for (i in 0 until 3) h.send(NavIntent.AddStop(newStop(i)))
+            assertEquals(9, h.state.stops.size)
+            assertNull(h.state.problem)
+            h.send(NavIntent.AddStop(newStop(3)))
+            assertEquals(10, h.state.stops.size, "5 not reached: accepted (${h.state.problem})")
+            assertNull(h.state.problem)
+            for (i in 4 until 8) h.send(NavIntent.AddStop(newStop(i)))
+            assertEquals(14, h.state.stops.size)
+            assertEquals(9, h.state.stops.count { !it.reached })
+            h.send(NavIntent.AddStop(newStop(8)))
+            assertEquals(14, h.state.stops.size, "a tenth stop not reached is refused")
+            assertEquals(ProblemKind.TOO_MANY_STOPS, h.state.problem!!.kind)
+            assertEquals("A trip can have up to 9 stops.", h.state.problem!!.text)
+            h.routingGate.release()
+            h.run()
+            assertEquals(6, h.state.stops.size, "the change found no route: the guided route's stops again")
+            h.assertAllRecorded()
+        } finally {
+            h.close()
+        }
+    }
+
+    /**
+     * Audit F38 (rule C3): a notice shown while REROUTING (a tenth stop refused while outside the installed maps)
+     * goes after planning.problem_hold_s and the re-route's own problem shows again.
+     */
+    @Test
+    fun `C3 a notice in REROUTING goes after problem_hold_s and the re-route's problem is back`() = sessionTest { h ->
+        h.guideExit24()
+        h.drive(500.0, 600.0)
+        val all = Harness.paOh()
+        val here = RoutingSet.level2TileId(GeoPoint(EXIT24.pointAt(700.0).lat, EXIT24.pointAt(700.0).lon))
+        h.installed.value = InstalledSet(generation = 1, scanned = true, routing = all.copy(level2Tiles = all.level2Tiles - here))
+        for (i in 0 until 5) h.at(625.0 + 25.0 * i, sideM = 80.0)   // off I-90, outside the installed maps (O8)
+        assertEquals(Phase.REROUTING, h.phase())
+        val outside = h.state.problem!!
+        assertEquals(ProblemKind.OUTSIDE_INSTALLED_MAPS, outside.kind)
+        h.engine.failWhen = { EngineException(442, "No path could be found for input") }
+        h.routingGate.gated = true                                 // the changes wait for their routes
+        for (i in 0 until 8) h.send(NavIntent.AddStop(Place("Stop $i", GeoPoint(42.04 + i * 0.001, -80.09), PlaceSource.MAP_PIN)))
+        assertEquals(9, h.state.stops.size)
+        assertEquals(outside, h.state.problem)
+        h.send(NavIntent.AddStop(PEACH_STOP))
+        assertEquals(ProblemKind.TOO_MANY_STOPS, h.state.problem!!.kind)
+        h.advance(7_000)
+        assertEquals(ProblemKind.TOO_MANY_STOPS, h.state.problem!!.kind, "shown for planning.problem_hold_s")
+        h.advance(2_000)
+        assertEquals(Phase.REROUTING, h.phase())
+        assertEquals(outside, h.state.problem, "the problem the notice covered is back")
+        h.routingGate.release()
+        h.run()
+        assertEquals(1, h.state.stops.size, "the change found no route: undone")
     }
 
     @Test

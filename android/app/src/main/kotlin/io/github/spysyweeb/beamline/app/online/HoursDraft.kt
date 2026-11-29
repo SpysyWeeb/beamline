@@ -89,6 +89,27 @@ data class HoursDraft(
 
     private fun phSpans(): List<IntRange> = if (phAllDay) listOf(0 until 1440) else WeekHours.merge(phRanges.map { it.span() })
 
+    /** 0.1.43 (audit F81): what a day chip's tap did: the draft after it and the hint to show under the hours (null: none). */
+    data class DayTap(val draft: HoursDraft, val notice: String?)
+
+    /**
+     * A tap on [day]'s chip in group [gi] (a day has one group): on, it leaves the group, unless it is the group's only day
+     * (then nothing changes and [OnlineTexts.HOURS_ONE_DAY] says why); off, it joins the group, leaving the group it was in
+     * ([OnlineTexts.dayMoved]), which is removed when it had no other day ([OnlineTexts.HOURS_SET_REMOVED]).
+     */
+    fun tapDay(gi: Int, day: Int): DayTap {
+        val g = groups[gi]
+        if (day in g.days) {
+            if (g.days.size == 1) return DayTap(this, OnlineTexts.HOURS_ONE_DAY)
+            return DayTap(copy(groups = groups.mapIndexed { i, x -> if (i == gi) g.copy(days = g.days - day) else x }), null)
+        }
+        val from = groups.indexOfFirst { day in it.days }
+        val next = groups.mapIndexed { i, x -> if (i == gi) g.copy(days = (g.days + day).sorted()) else x.copy(days = x.days - day) }
+        val removed = from >= 0 && next[from].days.isEmpty()
+        val notice = if (from < 0) null else OnlineTexts.dayMoved(day) + if (removed) " " + OnlineTexts.HOURS_SET_REMOVED else ""
+        return DayTap(copy(groups = next.filter { it.days.isNotEmpty() }), notice)
+    }
+
     /** Days in no group (shown as Closed). */
     fun closedDays(): List<Int> = (0 until 7).filter { d -> groups.none { d in it.days } }
 

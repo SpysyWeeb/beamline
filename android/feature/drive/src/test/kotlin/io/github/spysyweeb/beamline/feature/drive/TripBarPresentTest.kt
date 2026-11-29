@@ -1,7 +1,11 @@
 package io.github.spysyweeb.beamline.feature.drive
 
+import io.github.spysyweeb.beamline.api.model.GeoPoint
+import io.github.spysyweeb.beamline.api.nav.LiveBanner
+import io.github.spysyweeb.beamline.api.nav.ManeuverKind
 import io.github.spysyweeb.beamline.api.nav.Phase
 import io.github.spysyweeb.beamline.api.nav.ProblemKind
+import io.github.spysyweeb.beamline.api.nav.RouteStep
 import io.github.spysyweeb.beamline.api.nav.TripProblem
 import io.github.spysyweeb.beamline.api.nav.TripStop
 import io.github.spysyweeb.beamline.feature.drive.Exit24.downsDrive
@@ -108,5 +112,45 @@ class TripBarPresentTest {
     fun `the Simulated badge only on a simulated drive`() {
         assertTrue(present(guiding(simulated = true)).guidance!!.tripBar.simulated)
         assertFalse(present(guiding(simulated = false)).guidance!!.tripBar.simulated)
+    }
+
+    /** A made-up route of six steps: depart, four turns (the banner's maneuvers 1 to 4 of Exit24), the arrival. */
+    private val stepped = Exit24.fastest.copy(
+        steps = listOf(
+            RouteStep(ManeuverKind.DEPART, "Head northeast", listOf("Made-up Rd"), 1200.0, GeoPoint(42.03, -80.13)),
+            RouteStep(ManeuverKind.FORK_RIGHT, "Exit 24", listOf("US 19", "Peach St"), 421.6, GeoPoint(42.04, -80.11)),
+            RouteStep(ManeuverKind.LEFT, "Turn left", listOf("US 19", "Peach St", "General Strong Vincent Memorial Hwy"), 356.0, GeoPoint(42.045, -80.10)),
+            RouteStep(ManeuverKind.RIGHT, "Turn right", listOf("Downs Dr"), 391.0, GeoPoint(42.05, -80.09)),
+            RouteStep(ManeuverKind.LEFT, "Turn left", listOf("Made-up Ln"), 0.4, GeoPoint(42.052, -80.08)),
+            RouteStep(ManeuverKind.ARRIVE_RIGHT, "Arrive, on the right", emptyList(), 0.0, GeoPoint(42.053, -80.0796)),
+        ),
+    )
+
+    /**
+     * Audit F35 (0.1.43): the trip bar carries the steps still ahead, from the banner's maneuver (BannerView.maneuverIndex,
+     * all legs flattened: route.steps has one step per maneuver) to the arrival, in the preview's words.
+     */
+    @Test
+    fun `F35 the trip bar's steps are the route's steps from the banner's maneuver on, as the preview words them`() {
+        // the preview's own rows of the same route (item 47), to compare with
+        val preview = present(Exit24.choosing(choices = listOf(stepped))).planning!!.steps
+        assertEquals(6, preview.size)
+        // GUIDING at maneuver 3 (Exit24.rightView): steps 3..end
+        val at3 = present(guiding(banner = Exit24.frame3, route = stepped)).guidance!!.tripBar.steps
+        assertEquals(preview.drop(3), at3)
+        assertEquals(listOf("Turn right onto Downs Dr", "Turn left onto Made-up Ln", "Arrive, on the right"), at3.map { it.text.replace(Presentation.NO_BREAK_SPACE, ' ') })
+        assertEquals(listOf("0.2 mi", "", ""), at3.map { it.distanceText })
+        // at maneuver 1 (the exit): five steps ahead, the exit first
+        assertEquals(preview.drop(1), present(guiding(banner = Exit24.frame1, route = stepped)).guidance!!.tripBar.steps)
+        // no banner yet (a start, a new route before its first fix), REROUTING, ARRIVED: none
+        assertEquals(emptyList<StepUi>(), present(guiding(banner = null, route = stepped)).guidance!!.tripBar.steps)
+        assertEquals(emptyList<StepUi>(), present(guiding(banner = Exit24.frame3, route = stepped, phase = Phase.REROUTING)).guidance!!.tripBar.steps)
+        assertEquals(emptyList<StepUi>(), present(guiding(banner = LiveBanner(Exit24.arriveView, 10.0, false), route = stepped, phase = Phase.ARRIVED)).guidance!!.tripBar.steps)
+        // a route without steps, or a banner past them: none, nothing guessed
+        assertEquals(emptyList<StepUi>(), present(guiding(banner = Exit24.frame3)).guidance!!.tripBar.steps)
+        val beyond = LiveBanner(Exit24.rightView.copy(maneuverIndex = 9), 300.0, false)
+        assertEquals(emptyList<StepUi>(), present(guiding(banner = beyond, route = stepped)).guidance!!.tripBar.steps)
+        // the list above the bar closes by itself 15 s after it opened or was last scrolled
+        assertEquals(15_000L, STEPS_OPEN_MS)
     }
 }
