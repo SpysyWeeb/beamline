@@ -24,3 +24,6 @@ android/.idea/
 .idea/
 Thumbs.db
 .DS_Store
+
+# Private notes for Claude Code on the owner's PC (never committed)
+CLAUDE.local.md
