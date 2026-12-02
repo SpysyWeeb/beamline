@@ -52,16 +52,18 @@ CMDLINE_TOOLS = {
 }
 BASE_URL = "https://dl.google.com/android/repository/"
 
-# SDK package path -> pinned revision (stable channel, 2026-11-15).
+# SDK package path -> pinned revision (stable channel, 2026-11-15; platform-tools and emulator 2026-12-01).
 # Keep in step with android/gradle/libs.versions.toml (compileSdk, targetSdk, buildTools).
+# Google's repository offers only the newest platform-tools and emulator: when a pin is no longer offered the
+# install is refused below; take the new revision from `android sdk list --all` and update the pin.
 PACKAGES_BUILD = {
-    "platform-tools": "37.0.1",
+    "platform-tools": "37.0.3",
     "platforms/android-36": "2",          # targetSdk 36 (Google Play target since 2026-08-31)
     "platforms/android-37.0": "2",        # compileSdk 37: current AndroidX libraries require it
     "build-tools/36.0.0": "36.0.0",       # default build-tools of Android Gradle Plugin 9.5
 }
 PACKAGES_EMULATOR = {
-    "emulator": "37.2.13",
+    "emulator": "37.3.10",
     "system-images/android-36/default/x86_64": "2",  # AOSP image: no Google apps that phone home
 }
 
@@ -203,7 +205,12 @@ def main() -> int:
     if not a.no_emulator:
         wanted.update(PACKAGES_EMULATOR)
     run(cli + ["sdk", "install", *[f"{p}@{v}" for p, v in wanted.items()]])
-    run(cli + ["sdk", "list"])
+    # The CLI only says "No url for <package>. Ignoring." and exits 0 when a pinned revision is gone.
+    listed = run(cli + ["sdk", "list"])
+    missing = [f"{p}@{v}" for p, v in wanted.items() if not re.search(rf"^\s*{re.escape(p)}\s", listed, re.M)]
+    if missing:
+        sys.exit("not installed: " + ", ".join(missing) + ". The pinned revision is probably no longer offered: "
+                 "see `android sdk list --all` and update the pins at the top of this script.")
 
     print("disk use:")
     for child in sorted(sdk.iterdir()):

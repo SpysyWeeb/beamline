@@ -37,18 +37,21 @@ gradle_stale() {   # <dir> <key> <pid> <time>
   fi
 }
 
-mypid=$(cat /proc/$$/winpid 2>/dev/null || echo 0)
+mypid=$(bl_own_pid)
 slot_wait gradle 3 gradle_stale "$mypid" - 7 "${BL_SLOT_WAIT:-360}" gradle.sh || exit 75
 slot=$SLOT
 trap 'rm -rf "$slot"' EXIT
 trap 'exit 130' INT TERM HUP
 
 mkdir -p "$BL_REPO/data/gradle/$BL_KEY"
+# The Kotlin folder is given whole: the Kotlin compiler resolves a relative one against the Gradle
+# daemon's own folder, not android/ (on Linux the daemon cannot change its working folder).
 cd "$BL_REPO/android" || exit 2
-./gradlew \
+# Through sh: the wrapper has no execute bit in git (the repository began on Windows).
+sh ./gradlew \
   --project-cache-dir "../data/gradle/$BL_KEY/cache" \
   "-Pbeamline.buildRoot=../data/gradle/$BL_KEY/build" \
-  "-Pkotlin.project.persistent.dir=../data/gradle/$BL_KEY/kotlin" \
+  "-Pkotlin.project.persistent.dir=$BL_REPO/data/gradle/$BL_KEY/kotlin" \
   --configure-on-demand \
   -Dorg.gradle.daemon.idletimeout=600000 \
   "$@"

@@ -23,7 +23,7 @@ heavy_stale() {   # <dir> <key> <pid> <time>
   fi
 }
 
-mypid=$(cat /proc/$$/winpid 2>/dev/null || echo 0)
+mypid=$(bl_own_pid)
 slot_wait heavy 1 heavy_stale "$mypid" - "${BL_NEED_GB:-8}" "${BL_SLOT_WAIT:-480}" heavy.sh || exit 75
 slot=$SLOT
 trap 'rm -rf "$slot"' EXIT

@@ -1,7 +1,7 @@
 # Source this file (after env.sh). Slot locks for a parallel round, under data/locks/.
 #
 # A slot is a folder  data/locks/<kind>-slot-<n>  with one file `owner`:
-#     <key> <windows pid or 0> <unix time taken> <extra or -> <GB it is expected to use>
+#     <key> <pid or 0> <unix time taken> <extra or -> <GB it is expected to use>
 # Slots are taken and given up only while holding  data/locks/mutex  (mkdir is atomic), so two
 # tracks can never take the same slot, and a slot whose owner is gone can be taken over safely.
 #
@@ -22,15 +22,28 @@ _bl_now() { date +%s; }
 
 _bl_mtime() { stat -c %Y "$1" 2>/dev/null || echo 0; }
 
-# True when a Windows process with this pid exists.
+# True when a process with this pid exists (a Windows pid under Git Bash, the shell's own pid elsewhere).
 bl_pid_alive() {
   [ -n "$1" ] && [ "$1" != 0 ] || return 1
-  tasklist //FI "PID eq $1" //NH 2>/dev/null | grep -q "[[:space:]]$1[[:space:]]"
+  if [ -n "$BL_WINDOWS" ]; then
+    tasklist //FI "PID eq $1" //NH 2>/dev/null | grep -q "[[:space:]]$1[[:space:]]"
+  else
+    kill -0 "$1" 2>/dev/null
+  fi
 }
 
-# Free physical memory in whole GB (what Task Manager calls "available").
+# The calling script's pid, in the form bl_pid_alive tests (0 when it cannot be told).
+bl_own_pid() {
+  if [ -n "$BL_WINDOWS" ]; then cat /proc/$$/winpid 2>/dev/null || echo 0; else echo $$; fi
+}
+
+# Free physical memory in whole GB (what Task Manager calls "available"; MemAvailable on Linux).
 bl_free_gb() {
-  powershell.exe -NoProfile -Command "[int][math]::Floor((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1MB)" 2>/dev/null | tr -d '\r'
+  if [ -n "$BL_WINDOWS" ]; then
+    powershell.exe -NoProfile -Command "[int][math]::Floor((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1MB)" 2>/dev/null | tr -d '\r'
+  else
+    awk '/^MemAvailable:/ { print int($2 / 1048576) }' /proc/meminfo 2>/dev/null
+  fi
 }
 
 _bl_mutex_take() {

@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -61,6 +62,21 @@ def apksigner() -> Path:
     raise SystemExit("apksigner not found in the SDK's newest build-tools")
 
 
+def java_env() -> dict[str, str]:
+    """The environment for apksigner, which starts `java` from PATH: on a PC without one, the JDK of
+    JAVA_HOME or of beamline.jdk in android/local.properties (as tools/round/env.sh does) is put on PATH."""
+    env = dict(os.environ)
+    if shutil.which("java"):
+        return env
+    lp = (REPO / "android/local.properties").read_text(encoding="utf-8")
+    m = re.search(r"^beamline\.jdk=(.+)$", lp, re.M)
+    jdk = env.get("JAVA_HOME") or (m.group(1).strip().replace("\\:", ":").replace("\\\\", "/") if m else "")
+    if not jdk or not (Path(jdk) / "bin").is_dir():
+        raise SystemExit("no java on PATH: install a JDK 17+, or set JAVA_HOME or beamline.jdk in android/local.properties")
+    env["PATH"] = str(Path(jdk) / "bin") + os.pathsep + env.get("PATH", "")
+    return env
+
+
 def build(out: Path, name: str) -> dict[str, Path]:
     files = {}
     for abi, file in ((None, f"beamline-{name}.apk"), (ABI, f"beamline-{name}-arm64.apk")):
@@ -73,7 +89,7 @@ def build(out: Path, name: str) -> dict[str, Path]:
 
 
 def check_apk(path: Path, abi: str, signer: Path, code: int, name: str) -> None:
-    res = subprocess.run([str(signer), "verify", "--print-certs", str(path)], capture_output=True, text=True)
+    res = subprocess.run([str(signer), "verify", "--print-certs", str(path)], capture_output=True, text=True, env=java_env())
     if res.returncode != 0 or f"certificate SHA-256 digest: {OWNER_CERT_SHA256}" not in res.stdout:
         raise SystemExit(f"{path.name}: not signed by the owner's certificate (is android/local.properties' key set?)")
     abis = {n.split("/")[1] for n in zipfile.ZipFile(path).namelist() if n.startswith("lib/") and n.count("/") >= 2}

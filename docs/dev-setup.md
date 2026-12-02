@@ -1,8 +1,9 @@
 # Setting up a PC to work on Beamline
 
-How to go from a fresh Windows PC to building, testing and releasing Beamline. Written for the move to a
-new machine in 2026-11; every step is something the old machine had. `android/README.md` has the build
-details; this file is the order to do things in.
+How to go from a fresh PC to building, testing and releasing Beamline. Written for the move to a new
+machine in 2026-11; every step is something the old machine had. `android/README.md` has the build
+details; this file is the order to do things in. The steps are written for Windows; "On Linux" notes say
+where a Linux PC differs.
 
 ## 1. Tools
 
@@ -13,6 +14,10 @@ details; this file is the order to do things in.
 - **Android SDK:** from the repo root, `python tools/fetch_android_sdk.py --accept-licenses` (read Google's
   SDK terms first; that flag means you accept them). It installs the pinned platforms, build-tools, the
   emulator and the `android-36` x86_64 system image, by default in `%LOCALAPPDATA%/Android/Sdk`.
+- **On Linux:** any `sh`, Python 3.12 or newer, `git` and `gh`; the SDK goes to `~/Android/Sdk`; the
+  emulator needs `/dev/kvm`. A PC with no `java` on PATH and no `JAVA_HOME` names a JDK in
+  `android/local.properties` instead (`beamline.jdk`, section 3). The round scripts pick the Windows or
+  the Linux commands themselves.
 - Optional, for building state packs on the PC (`packbuilder/`): the `tools/fetch_*.py` scripts fetch the
   map, routing and SQLite tools; packs are normally built on GitHub by the `beamline-packs` repository.
 
@@ -23,8 +28,19 @@ git clone https://github.com/SpysyWeeb/beamline.git
 cd beamline
 git config user.name SpysyWeeb
 git config user.email SpysyWeeb@users.noreply.github.com
-python android/scripts/sync_assets.py
 ```
+
+The map style is in git. The whole-US overview map the app ships with is not
+(`android/app/assets-local/`): take it from the newest published APK, then check both copies:
+
+```
+gh release download --repo SpysyWeeb/beamline --pattern "beamline-*-arm64.apk" -D data/apk-latest
+mkdir -p android/app/assets-local/basemap
+unzip -j data/apk-latest/beamline-*-arm64.apk "assets/basemap/*" -d android/app/assets-local/basemap
+python android/scripts/sync_assets.py check       # "in sync"
+```
+
+Without it every build of the app stops with "No overview map".
 
 `.gitattributes` stores LF; Windows checkouts may show "CRLF will be replaced by LF" warnings, which are
 harmless.
@@ -41,6 +57,10 @@ beamline.addressesDb=C\:/<repo>/data/addresses/pa-addresses-slim.sqlite
 Escape the drive colon (`C\:`) in every path (lint's PropertyEscape check). The catalog line lets debug
 builds download state packs from the public catalog (without it, debug builds have downloads off; the
 development server of `android/README.md` "Run" is the other choice).
+
+On Linux the paths are plain (`sdk.dir=/home/<you>/Android/Sdk`), and a PC without `java` on PATH adds
+`beamline.jdk=<a JDK 17+ folder>` (for example one Gradle downloaded into `~/.gradle/jdks/`):
+`tools/round/env.sh` starts Gradle and `avdmanager` with it.
 
 Releases also need the owner's signing key: `beamline.releaseKeystore`, `beamline.releaseKeyAlias` and
 `beamline.releaseKeyPassword`. The key file and its password are private: the owner brings them; they are

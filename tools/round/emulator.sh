@@ -27,14 +27,28 @@ avd_home="$HOME/.android/avd"
 
 attached() { adb devices 2>/dev/null | grep -q "^$1[[:space:]]"; }
 
+# Linux and macOS: the pids of the emulator processes (qemu-system-*, emulator) started with -avd <name>.
+emu_pids() {
+  ps -eo pid=,comm=,args= 2>/dev/null | awk -v avd="$1" \
+    '$2 ~ /^(qemu-system|emulator)/ { for (i = 3; i < NF; i++) if ($i == "-avd" && $(i + 1) == avd) { print $1; break } }'
+}
+
 # True when an emulator process for this AVD exists.
 proc_running() {
-  powershell.exe -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name like 'qemu-system%' or Name = 'emulator.exe'\" | ForEach-Object { \$_.CommandLine }" 2>/dev/null \
-    | tr -d '\r' | grep -q -- "-avd $1\( \|\$\)"
+  if [ -n "$BL_WINDOWS" ]; then
+    powershell.exe -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name like 'qemu-system%' or Name = 'emulator.exe'\" | ForEach-Object { \$_.CommandLine }" 2>/dev/null \
+      | tr -d '\r' | grep -q -- "-avd $1\( \|\$\)"
+  else
+    [ -n "$(emu_pids "$1")" ]
+  fi
 }
 
 kill_procs() {
-  powershell.exe -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name like 'qemu-system%' or Name = 'emulator.exe'\" | Where-Object { \$_.CommandLine -match '-avd $1( |\$)' } | ForEach-Object { Stop-Process -Id \$_.ProcessId -Force -ErrorAction SilentlyContinue }" >/dev/null 2>&1
+  if [ -n "$BL_WINDOWS" ]; then
+    powershell.exe -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name like 'qemu-system%' or Name = 'emulator.exe'\" | Where-Object { \$_.CommandLine -match '-avd $1( |\$)' } | ForEach-Object { Stop-Process -Id \$_.ProcessId -Force -ErrorAction SilentlyContinue }" >/dev/null 2>&1
+  else
+    for _p in $(emu_pids "$1"); do kill -9 "$_p" 2>/dev/null; done
+  fi
 }
 
 power_off() {   # <serial> <avd>
@@ -66,7 +80,8 @@ emu_stale() {   # <dir> <key> <pid> <time> <port>
 make_avd() {
   [ -d "$avd_home/$BL_AVD.avd" ] && return 0
   echo "emulator.sh: creating AVD $BL_AVD"
-  echo no | avdmanager.bat create avd -n "$BL_AVD" -k "system-images;android-36;default;x86_64" -d medium_phone >/dev/null 2>&1
+  if [ -n "$BL_WINDOWS" ]; then avdmanager=avdmanager.bat; else avdmanager=avdmanager; fi
+  echo no | "$avdmanager" create avd -n "$BL_AVD" -k "system-images;android-36;default;x86_64" -d medium_phone >/dev/null 2>&1
   cfg="$avd_home/$BL_AVD.avd/config.ini"
   [ -f "$cfg" ] || { echo "emulator.sh: avdmanager did not create $BL_AVD" >&2; return 1; }
   for kv in hw.ramSize=3072 hw.gpu.enabled=yes hw.gpu.mode=host disk.dataPartition.size=10G; do
@@ -97,11 +112,19 @@ case "$cmd" in
     if attached "$serial" || proc_running "$BL_AVD"; then
       echo "emulator.sh: $BL_AVD is already running"
     else
-      emu_exe=$(cygpath -w "$BL_SDK/emulator/emulator.exe")
-      log_w=$(cygpath -w "$out/emulator.log")
-      # Start-Process detaches it from this shell, so it outlives the command that started it.
-      powershell.exe -NoProfile -Command "Start-Process -FilePath '$emu_exe' -ArgumentList '-avd','$BL_AVD','-port','$BL_PORT','-no-window','-gpu','host','-memory','3072','-no-snapshot','-no-boot-anim','-no-audio' -WindowStyle Hidden -RedirectStandardOutput '$log_w' -RedirectStandardError '$log_w.err'" \
-        || { slot_release emulator "$BL_KEY"; echo "emulator.sh: could not start the emulator" >&2; exit 1; }
+      if [ -n "$BL_WINDOWS" ]; then
+        emu_exe=$(cygpath -w "$BL_SDK/emulator/emulator.exe")
+        log_w=$(cygpath -w "$out/emulator.log")
+        # Start-Process detaches it from this shell, so it outlives the command that started it.
+        powershell.exe -NoProfile -Command "Start-Process -FilePath '$emu_exe' -ArgumentList '-avd','$BL_AVD','-port','$BL_PORT','-no-window','-gpu','host','-memory','3072','-no-snapshot','-no-boot-anim','-no-audio' -WindowStyle Hidden -RedirectStandardOutput '$log_w' -RedirectStandardError '$log_w.err'" \
+          || { slot_release emulator "$BL_KEY"; echo "emulator.sh: could not start the emulator" >&2; exit 1; }
+      else
+        [ -x "$BL_SDK/emulator/emulator" ] \
+          || { slot_release emulator "$BL_KEY"; echo "emulator.sh: no emulator in the SDK ($BL_SDK/emulator)" >&2; exit 1; }
+        # Its own session and no terminal, so it outlives the command that started it.
+        setsid nohup "$BL_SDK/emulator/emulator" -avd "$BL_AVD" -port "$BL_PORT" -no-window -gpu host -memory 3072 \
+          -no-snapshot -no-boot-anim -no-audio > "$out/emulator.log" 2> "$out/emulator.log.err" < /dev/null &
+      fi
     fi
     if wait_boot; then
       echo "emulator.sh: $serial ($BL_AVD) is ready; slot $(basename "$SLOT")"
