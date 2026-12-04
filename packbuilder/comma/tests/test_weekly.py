@@ -67,17 +67,18 @@ class FakeSteps:
     fixtures (a step in `broken` writes a broken part and still exits 0), the phone's checks write
     passing results, and a step in `fail` exits 1 having done nothing. A step in `hang` is the real
     weekly.step running a command that sleeps, under the time limit it was given. Every call is
-    recorded, with its time limit (self.limits)."""
+    recorded, with its time limit (self.limits) and environment (self.envs)."""
 
     def __init__(self, fail=(), broken=(), missing=(), catalog_check_fails=False, hang=(), state_skipped=()):
         self.calls, self.fail, self.broken, self.missing = [], set(fail), set(broken), set(missing)
         self.catalog_check_fails, self.hang, self.limits = catalog_check_fails, set(hang), {}
-        self.cmds, self.state_skipped = {}, list(state_skipped)
+        self.cmds, self.envs, self.state_skipped = {}, {}, list(state_skipped)
 
     def __call__(self, run, name, cmd, env=None, check=True, time_limit_s=None):
         self.calls.append(name)
         self.limits[name] = time_limit_s
         self.cmds[name] = [str(c) for c in cmd]
+        self.envs[name] = env
         if name in self.hang:
             return REAL_STEP(run, name, SLEEPER, env, check, time_limit_s)
         weekly.LOGS.mkdir(parents=True, exist_ok=True)
@@ -3740,10 +3741,29 @@ class RunOptions(WeeklyTest):
         self.assertEqual(self.run_json()["routing_pack"], {"source": "routing-job", "folder": "in/routing",
                                                            "report": "in/routing/routing-report.json"})
         self.assertTrue(self.result()["ok"])
+        # the routing builder's config step writes the build config the route check's engine config starts
+        # from (the routing job does not hand it over): once, before any build and so before the route check
+        self.assertEqual(steps.calls.count("routing-config"), 1)
+        self.assertLess(steps.calls.index("routing-config"), steps.calls.index("map-sources"))
+        self.assertLess(steps.calls.index("routing-config"), steps.calls.index("check-routes-pa"))
+        self.assertEqual(steps.cmds["routing-config"], [str(weekly.py("routing")), "packbuilder/routing/build.py",
+                                                        "config"])
+        self.assertEqual(steps.envs["routing-config"], weekly.base_env(self.run_json()))   # the builder's own
+
+    def test_a_failed_routing_config_fails_the_run_before_the_build(self):
+        steps = FakeSteps(fail={"routing-config"})
+        with self.assertRaises(SystemExit) as cm:
+            self.run_build(steps, routing_from=self.routing_job_folder())
+        self.assertIn("routing-config", str(cm.exception))
+        self.assertEqual(steps.calls, ["routing-config"])             # no build time spent, no check run
+        r = self.result()
+        self.assertEqual((r["ok"], r["failed_stage"]), (False, "routing"))
+        self.assertIn("step routing-config failed", r["error"])
 
     def test_without_routing_from_the_routing_part_is_built_here(self):
         steps = self.run_build()
-        self.assertIn("routing", steps.calls)
+        self.assertEqual(steps.calls.count("routing"), 1)
+        self.assertNotIn("routing-config", steps.calls)            # the builder's "all" wrote its config
         self.assertEqual(steps.cmds["routing"][-2:], ["packbuilder/routing/build.py", "all"])
         self.assertNotIn("--routing-report", steps.cmds["check-state-pa"])   # the builder wrote no report here
 
