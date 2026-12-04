@@ -686,18 +686,21 @@ class StatesPresenterTest {
         }
     }
 
-    /** F67: "Free up space" asks Android for what is missing (need less free), never for nothing or for the whole need. */
+    /**
+     * F67: "Free up space" asks Android for the whole need (the bytes that must be free), never for need less free:
+     * EXTRA_REQUESTED_BYTES is the total the app wants to allocate, and the storage page works out what is missing.
+     */
     @Test
-    fun freeUpSpaceCarriesWhatIsMissing() {
+    fun freeUpSpaceAsksForTheWholeNeed() {
         // the sheet: needs about 1.9 GB (1,948,270,524 bytes), 0.8 GB free
         val short = StatesPresenter.present(input(selected = "PA", sheet = true, free = 800_000_000)).sheet!!
-        assertEquals(StatesEvent.FreeUpSpace(1_148_270_524), short.primary!!.event)
-        // the paused card: the job's own figures (1.9 GB needed, 0.8 GB free)
+        assertEquals(StatesEvent.FreeUpSpace(1_948_270_524), short.primary!!.event)
+        // the paused card: the job's own need (1.9 GB needed, 0.8 GB free)
         val paused = StatesPresenter.jobUi(job(JobPhase.PAUSED, pause = PauseReason.NO_SPACE), input())
-        assertEquals(StatesEvent.FreeUpSpace(1_100_000_000), paused.actions.first { it.label == "Free up space" }.event)
-        // more free than needed by now: nothing is asked for
+        assertEquals(StatesEvent.FreeUpSpace(1_900_000_000), paused.actions.first { it.label == "Free up space" }.event)
+        // more free than needed by now: still the need (the storage page shows there is enough)
         val freed = StatesPresenter.jobUi(job(JobPhase.PAUSED, pause = PauseReason.NO_SPACE).copy(freeBytes = 2_000_000_000), input())
-        assertEquals(StatesEvent.FreeUpSpace(0), freed.actions.first { it.label == "Free up space" }.event)
+        assertEquals(StatesEvent.FreeUpSpace(1_900_000_000), freed.actions.first { it.label == "Free up space" }.event)
     }
 
     /** F70 part 1: after a failed update the row is an installed row again; the failed card stays until OK. */

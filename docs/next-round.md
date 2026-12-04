@@ -1041,7 +1041,7 @@ not break across two lines in the banner; the results view shows at most the 20 
     Settings opens its Edit menu [F97]. States and downloads: each tap on "Search states" brings the field up [F65]; the list
     follows every selection, the same state again too, an update shows "↻" on the map, and a pan while zoomed
     in no longer leaves the map blank when the finger lifts [F66]; Free up
-    space asks Android for what is missing, with two fallbacks [F67]; a failed update leaves a normal row, a
+    space asks Android for the whole need, with two fallbacks [F67]; a failed update leaves a normal row, a
     paused update says so, the Update sheet's house-number box is its own, Check again says "Checking the
     list…" and then the time, and stopping an update says the state stays [F70]; TalkBack reads the job
     card's title, not every tick, a greyed Update says why, and "... is ready" or a failure come with the
@@ -1072,8 +1072,8 @@ not break across two lines in the banner; the results view shows at most the 20 
     button on a failed route sheet, and with it naming the missing state ("Install the Ohio map") [F89 part
     3]; a pin on a lake of an installed state still says "Outside the installed maps" in its window [F89
     part 6]; what only a real phone shows: a pinch while following, a pin from a long press low on the map,
-    the sound of "... is ready", and whether the phone's storage page takes the bytes Free up space sends
-    as what is missing, as the app means them, or as the whole need [F62, F67, F71]; a double tap while the
+    the sound of "... is ready", and whether the phone's storage page reads the bytes Free up space sends
+    (the whole need, as Android's documentation asks) as the total [F62, F67, F71]; a double tap while the
     map follows a moving position still loses its zoom at the next position [F62]. Older than 0.1.44 and
     seen in its checks: after Download on the States screen the new job's card is added above the part of
     the list in view, so it is not seen until the list is scrolled up; while guiding, a place window opens

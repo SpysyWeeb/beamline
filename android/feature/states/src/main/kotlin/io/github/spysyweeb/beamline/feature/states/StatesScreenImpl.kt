@@ -211,7 +211,7 @@ internal fun StatesScreenImpl(getPacks: GetPacks, mode: StatesMode, onClose: () 
             StatesEvent.Cancel -> core.screen.update { it.copy(dialog = Dialog.CancelJob) }
             StatesEvent.ConfirmCancel -> core.cancel()
             StatesEvent.Dismiss -> core.dismiss()
-            // F67: Android's storage page asked for what is missing; no such page: the storage settings; neither: a line
+            // F67: Android's storage page asked for the whole need (the total, as its documentation says); no such page: the storage settings; neither: a line
             is StatesEvent.FreeUpSpace -> if (!firstThatOpens(
                     { storagePage.launch(Intent(StorageManager.ACTION_MANAGE_STORAGE).putExtra(StorageManager.EXTRA_REQUESTED_BYTES, e.bytes)) },
                     { context.startActivity(Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS)) },

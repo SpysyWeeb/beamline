@@ -143,8 +143,8 @@ below are Pennsylvania's: 548 MB measured (appendix A) plus a placeholder of 31 
    - **Not enough space** (the estimate of 2.6 is above the free space): the "On this phone" line
      becomes "Needs about 1.9 GB free. This phone has 0.8 GB free." and the button **[Free up
      space]** (opens the system storage screen, `ACTION_MANAGE_STORAGE` with
-     `EXTRA_REQUESTED_BYTES`); [Cancel]. Free up space asks Android for the bytes that are missing
-     (need less free, not the whole need); no such page: the storage settings; neither: the line
+     `EXTRA_REQUESTED_BYTES`); [Cancel]. Free up space asks Android for the whole need, the total its
+     documentation asks for (not need less free); no such page: the storage settings; neither: the line
      "Couldn't open the phone's storage settings. Free up space in the phone's Settings app." (0.1.44,
      audit F67). The same holds for 1.4's Not enough space.
    - **While the list is still loading** (a tap on the map or a row before it arrives): the sheet

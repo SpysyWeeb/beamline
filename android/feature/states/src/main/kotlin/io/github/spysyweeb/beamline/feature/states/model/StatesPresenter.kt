@@ -39,7 +39,7 @@ sealed interface StatesEvent {
     data object Cancel : StatesEvent
     data object ConfirmCancel : StatesEvent
     data object Dismiss : StatesEvent
-    /** [bytes]: what is missing (need less free), asked of Android's storage page. */
+    /** [bytes]: the whole need (the bytes that must be free), the total Android's storage page is asked for. */
     data class FreeUpSpace(val bytes: Long) : StatesEvent
     data object CheckAgain : StatesEvent
     data class Remove(val packId: String) : StatesEvent
@@ -665,7 +665,7 @@ object StatesPresenter {
             }
             short -> {
                 connection = null
-                primary = Action(Texts.FREE_UP_SPACE, StatesEvent.FreeUpSpace(maxOf(0L, need - input.freeBytes)))
+                primary = Action(Texts.FREE_UP_SPACE, StatesEvent.FreeUpSpace(need))
                 second = Action(Texts.CANCEL, StatesEvent.CloseSheet)
             }
             !input.network.connected -> {
@@ -803,7 +803,7 @@ object StatesPresenter {
             }
             JobPhase.PAUSED -> when (job.pause) {
                 PauseReason.NO_SPACE -> JobUi(Texts.NOT_ENOUGH_SPACE, Texts.needsFree(name, job.needBytes ?: 0, job.freeBytes ?: input.freeBytes), null, fraction(job),
-                    listOf(Action(Texts.FREE_UP_SPACE, StatesEvent.FreeUpSpace(maxOf(0L, (job.needBytes ?: 0L) - (job.freeBytes ?: input.freeBytes)))), cont, cancel))
+                    listOf(Action(Texts.FREE_UP_SPACE, StatesEvent.FreeUpSpace(job.needBytes ?: 0L)), cont, cancel))
                 PauseReason.SERVER_UNREACHABLE -> JobUi(Texts.UNREACHABLE, Texts.progressKept(done, total), null, fraction(job), listOf(cont, cancel))
                 PauseReason.CLOCK -> JobUi(Texts.DOWNLOAD_PAUSED, Texts.CLOCK_DOWNLOAD, null, fraction(job), listOf(cont, cancel))
                 PauseReason.KEEPS_STOPPING -> JobUi(Texts.DOWNLOAD_PAUSED, Texts.closedTwice(name), null, fraction(job), listOf(cont, cancel))
