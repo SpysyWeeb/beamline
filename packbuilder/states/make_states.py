@@ -13,6 +13,11 @@ keyed by the USPS code in lower case:
   osm_relation      the id of the state's admin_level 4 relation, copied from the relations file by iso
                     (default relations.json beside this file; a state without one is an error)
   counties          the sorted three-digit COUNTYFP codes of the state's records in the county file
+  counties_unorganized
+                    the sorted codes of those that have no county government and boundary of their own:
+                    every Census Area (LSAD 05; only Alaska has them), and the single county equivalent
+                    of a state that has exactly one (the District of Columbia, which is its own county
+                    equivalent); [] for every other state
   bbox              [west, south, east, north] of the state's outline in the state file, rounded
                     outward to 0.01; the parts of an outline that lie wholly east of 0 degrees are left
                     out when the outline also has parts west of 0 (only Alaska: its islands beyond the
@@ -43,6 +48,7 @@ RELATIONS = HERE / "relations.json"
 FORMAT = "beamline-states/1"
 LAST_STATEFP = 56   # 01 to 56: the 50 states and DC; 60 and above are the territories
 POLYGON = 5         # shapefile shape type; 0 is a null shape
+CENSUS_AREA = "05"  # the county file's LSAD of a Census Area, a statistical county equivalent
 
 
 def zip_member(z: zipfile.ZipFile, suffix: str) -> bytes:
@@ -167,6 +173,7 @@ def build(county_zip: Path, state_zip: Path, relations_file: Path) -> tuple[dict
         codes = sorted(c["COUNTYFP"] for c in mine)
         if len(set(codes)) != len(codes):
             raise SystemExit(f"{usps}: a COUNTYFP twice in {county_zip.name}")
+        unorganized = list(codes) if len(codes) == 1 else sorted(c["COUNTYFP"] for c in mine if c["LSAD"] == CENSUS_AREA)
         if iso not in relations["relations"]:
             raise SystemExit(f"{usps}: no relation for {iso} in {relations_file.name}")
         if not parts:
@@ -177,6 +184,7 @@ def build(county_zip: Path, state_zip: Path, relations_file: Path) -> tuple[dict
             dropped[key] = left_out
         states[key] = {"usps": usps, "fips": fips, "name": name, "slug": slug(name), "iso": iso,
                        "osm_relation": relations["relations"][iso], "counties": codes,
+                       "counties_unorganized": unorganized,
                        "bbox": bbox, "mid_lat": mid_lat(bbox)}
     if counties:
         raise SystemExit(f"{county_zip.name}: counties of STATEFP {', '.join(sorted(counties))}, "

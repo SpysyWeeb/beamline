@@ -47,6 +47,19 @@
     "282",
     "290"
    ],
+   "counties_unorganized": [
+    "016",
+    "050",
+    "063",
+    "066",
+    "070",
+    "105",
+    "158",
+    "180",
+    "198",
+    "240",
+    "290"
+   ],
    "fips": "02",
    "iso": "US-AK",
    "mid_lat": 61,
@@ -131,6 +144,7 @@
     "131",
     "133"
    ],
+   "counties_unorganized": [],
    "fips": "01",
    "iso": "US-AL",
    "mid_lat": 33,
@@ -223,6 +237,7 @@
     "147",
     "149"
    ],
+   "counties_unorganized": [],
    "fips": "05",
    "iso": "US-AR",
    "mid_lat": 35,
@@ -255,6 +270,7 @@
     "025",
     "027"
    ],
+   "counties_unorganized": [],
    "fips": "04",
    "iso": "US-AZ",
    "mid_lat": 34,
@@ -330,6 +346,7 @@
     "113",
     "115"
    ],
+   "counties_unorganized": [],
    "fips": "06",
    "iso": "US-CA",
    "mid_lat": 37,
@@ -411,6 +428,7 @@
     "123",
     "125"
    ],
+   "counties_unorganized": [],
    "fips": "08",
    "iso": "US-CO",
    "mid_lat": 39,
@@ -437,6 +455,7 @@
     "180",
     "190"
    ],
+   "counties_unorganized": [],
    "fips": "09",
    "iso": "US-CT",
    "mid_lat": 42,
@@ -453,6 +472,9 @@
     39.0
    ],
    "counties": [
+    "001"
+   ],
+   "counties_unorganized": [
     "001"
    ],
    "fips": "11",
@@ -475,6 +497,7 @@
     "003",
     "005"
    ],
+   "counties_unorganized": [],
    "fips": "10",
    "iso": "US-DE",
    "mid_lat": 39,
@@ -559,6 +582,7 @@
     "131",
     "133"
    ],
+   "counties_unorganized": [],
    "fips": "12",
    "iso": "US-FL",
    "mid_lat": 28,
@@ -735,6 +759,7 @@
     "319",
     "321"
    ],
+   "counties_unorganized": [],
    "fips": "13",
    "iso": "US-GA",
    "mid_lat": 33,
@@ -757,6 +782,7 @@
     "007",
     "009"
    ],
+   "counties_unorganized": [],
    "fips": "15",
    "iso": "US-HI",
    "mid_lat": 24,
@@ -873,6 +899,7 @@
     "195",
     "197"
    ],
+   "counties_unorganized": [],
    "fips": "19",
    "iso": "US-IA",
    "mid_lat": 42,
@@ -934,6 +961,7 @@
     "085",
     "087"
    ],
+   "counties_unorganized": [],
    "fips": "16",
    "iso": "US-ID",
    "mid_lat": 45,
@@ -1053,6 +1081,7 @@
     "201",
     "203"
    ],
+   "counties_unorganized": [],
    "fips": "17",
    "iso": "US-IL",
    "mid_lat": 40,
@@ -1162,6 +1191,7 @@
     "181",
     "183"
    ],
+   "counties_unorganized": [],
    "fips": "18",
    "iso": "US-IN",
    "mid_lat": 40,
@@ -1284,6 +1314,7 @@
     "207",
     "209"
    ],
+   "counties_unorganized": [],
    "fips": "20",
    "iso": "US-KS",
    "mid_lat": 39,
@@ -1421,6 +1452,7 @@
     "237",
     "239"
    ],
+   "counties_unorganized": [],
    "fips": "21",
    "iso": "US-KY",
    "mid_lat": 38,
@@ -1502,6 +1534,7 @@
     "125",
     "127"
    ],
+   "counties_unorganized": [],
    "fips": "22",
    "iso": "US-LA",
    "mid_lat": 31,
@@ -1533,6 +1566,7 @@
     "025",
     "027"
    ],
+   "counties_unorganized": [],
    "fips": "25",
    "iso": "US-MA",
    "mid_lat": 42,
@@ -1574,6 +1608,7 @@
     "047",
     "510"
    ],
+   "counties_unorganized": [],
    "fips": "24",
    "iso": "US-MD",
    "mid_lat": 39,
@@ -1607,6 +1642,7 @@
     "029",
     "031"
    ],
+   "counties_unorganized": [],
    "fips": "23",
    "iso": "US-ME",
    "mid_lat": 45,
@@ -1707,6 +1743,7 @@
     "163",
     "165"
    ],
+   "counties_unorganized": [],
    "fips": "26",
    "iso": "US-MI",
    "mid_lat": 45,
@@ -1811,6 +1848,7 @@
     "171",
     "173"
    ],
+   "counties_unorganized": [],
    "fips": "27",
    "iso": "US-MN",
    "mid_lat": 46,
@@ -1943,6 +1981,7 @@
     "229",
     "510"
    ],
+   "counties_unorganized": [],
    "fips": "29",
    "iso": "US-MO",
    "mid_lat": 38,
@@ -2042,6 +2081,7 @@
     "161",
     "163"
    ],
+   "counties_unorganized": [],
    "fips": "28",
    "iso": "US-MS",
    "mid_lat": 33,
@@ -2115,6 +2155,7 @@
     "109",
     "111"
    ],
+   "counties_unorganized": [],
    "fips": "30",
    "iso": "US-MT",
    "mid_lat": 47,
@@ -2232,6 +2273,7 @@
     "197",
     "199"
    ],
+   "counties_unorganized": [],
    "fips": "37",
    "iso": "US-NC",
    "mid_lat": 35,
@@ -2302,6 +2344,7 @@
     "103",
     "105"
    ],
+   "counties_unorganized": [],
    "fips": "38",
    "iso": "US-ND",
    "mid_lat": 47,
@@ -2412,6 +2455,7 @@
     "183",
     "185"
    ],
+   "counties_unorganized": [],
    "fips": "31",
    "iso": "US-NE",
    "mid_lat": 42,
@@ -2439,6 +2483,7 @@
     "017",
     "019"
    ],
+   "counties_unorganized": [],
    "fips": "33",
    "iso": "US-NH",
    "mid_lat": 44,
@@ -2477,6 +2522,7 @@
     "039",
     "041"
    ],
+   "counties_unorganized": [],
    "fips": "34",
    "iso": "US-NJ",
    "mid_lat": 40,
@@ -2527,6 +2573,7 @@
     "059",
     "061"
    ],
+   "counties_unorganized": [],
    "fips": "35",
    "iso": "US-NM",
    "mid_lat": 34,
@@ -2561,6 +2608,7 @@
     "033",
     "510"
    ],
+   "counties_unorganized": [],
    "fips": "32",
    "iso": "US-NV",
    "mid_lat": 39,
@@ -2640,6 +2688,7 @@
     "121",
     "123"
    ],
+   "counties_unorganized": [],
    "fips": "36",
    "iso": "US-NY",
    "mid_lat": 43,
@@ -2745,6 +2794,7 @@
     "173",
     "175"
    ],
+   "counties_unorganized": [],
    "fips": "39",
    "iso": "US-OH",
    "mid_lat": 40,
@@ -2839,6 +2889,7 @@
     "151",
     "153"
    ],
+   "counties_unorganized": [],
    "fips": "40",
    "iso": "US-OK",
    "mid_lat": 35,
@@ -2892,6 +2943,7 @@
     "069",
     "071"
    ],
+   "counties_unorganized": [],
    "fips": "41",
    "iso": "US-OR",
    "mid_lat": 44,
@@ -2976,6 +3028,7 @@
     "131",
     "133"
    ],
+   "counties_unorganized": [],
    "fips": "42",
    "iso": "US-PA",
    "mid_lat": 41,
@@ -2998,6 +3051,7 @@
     "007",
     "009"
    ],
+   "counties_unorganized": [],
    "fips": "44",
    "iso": "US-RI",
    "mid_lat": 42,
@@ -3061,6 +3115,7 @@
     "089",
     "091"
    ],
+   "counties_unorganized": [],
    "fips": "45",
    "iso": "US-SC",
    "mid_lat": 34,
@@ -3144,6 +3199,7 @@
     "135",
     "137"
    ],
+   "counties_unorganized": [],
    "fips": "46",
    "iso": "US-SD",
    "mid_lat": 44,
@@ -3256,6 +3312,7 @@
     "187",
     "189"
    ],
+   "counties_unorganized": [],
    "fips": "47",
    "iso": "US-TN",
    "mid_lat": 36,
@@ -3527,6 +3584,7 @@
     "505",
     "507"
    ],
+   "counties_unorganized": [],
    "fips": "48",
    "iso": "US-TX",
    "mid_lat": 31,
@@ -3573,6 +3631,7 @@
     "055",
     "057"
    ],
+   "counties_unorganized": [],
    "fips": "49",
    "iso": "US-UT",
    "mid_lat": 40,
@@ -3723,6 +3782,7 @@
     "830",
     "840"
    ],
+   "counties_unorganized": [],
    "fips": "51",
    "iso": "US-VA",
    "mid_lat": 38,
@@ -3754,6 +3814,7 @@
     "025",
     "027"
    ],
+   "counties_unorganized": [],
    "fips": "50",
    "iso": "US-VT",
    "mid_lat": 44,
@@ -3810,6 +3871,7 @@
     "075",
     "077"
    ],
+   "counties_unorganized": [],
    "fips": "53",
    "iso": "US-WA",
    "mid_lat": 47,
@@ -3899,6 +3961,7 @@
     "139",
     "141"
    ],
+   "counties_unorganized": [],
    "fips": "55",
    "iso": "US-WI",
    "mid_lat": 45,
@@ -3971,6 +4034,7 @@
     "107",
     "109"
    ],
+   "counties_unorganized": [],
    "fips": "54",
    "iso": "US-WV",
    "mid_lat": 39,
@@ -4011,6 +4075,7 @@
     "043",
     "045"
    ],
+   "counties_unorganized": [],
    "fips": "56",
    "iso": "US-WY",
    "mid_lat": 43,

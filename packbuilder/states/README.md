@@ -12,10 +12,17 @@ program from three published inputs and committed; nobody edits it by hand.
 | `iso` | `US-` and the postal code, the state's ISO 3166-2 code |
 | `osm_relation` | the OpenStreetMap relation of the state's boundary (admin_level 4) whose `ISO3166-2` tag is `iso` |
 | `counties` | the three-digit Census codes of the state's counties and county equivalents, sorted (3,144 in all; Connecticut has its 9 planning regions, 110 to 190; Virginia its 95 counties and 38 independent cities) |
+| `counties_unorganized` | those of `counties` that have no county boundary of their own, sorted: every Census Area (county file LSAD 05; Alaska's 11) and the one county equivalent of a state that has only one (the District of Columbia's 001); `[]` for the other 49 states |
 | `bbox` | [west, south, east, north] of the state's outline in the Census state file, rounded outward to 0.01 degree |
 | `mid_lat` | the middle of the rounded `bbox`'s south and north, (south + north) / 2, rounded half up to a whole degree (Pennsylvania: 41) |
 
 `source` names the two Census files with their SHA-256 and the day the relation ids were read.
+
+`counties_unorganized` exists because the builders' checks compare county counts with the county
+boundaries found in OpenStreetMap. A Census Area is a part of Alaska's Unorganized Borough that the
+Census Bureau draws for its statistics only: it has no government and no boundary of its own, so
+OpenStreetMap maps Alaska's boroughs but not its Census Areas; and the District of Columbia is
+its own single county equivalent, so there is no county boundary inside it.
 
 ## Who reads it
 

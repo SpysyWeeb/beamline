@@ -70,21 +70,27 @@ def box(w, s, e, n):
     return [(w, s), (e, s), (e, n), (w, n), (w, s)]
 
 
-# New York, Puerto Rico (a territory) and Alaska, in that order. Alaska's outline has a mainland part, a part
+# New York, Puerto Rico (a territory), Alaska and the District of Columbia, in that order. Alaska's outline has a mainland part, a part
 # west of 0 near the 180th meridian and an island part beyond it (stored with longitudes 172 to 180), made
 # to reach further south and north than the others so that it would show on every side of the box.
-STATE_ROWS = [["36", "NY", "New York"], ["72", "PR", "Puerto Rico"], ["02", "AK", "Alaska"]]
+STATE_ROWS = [["36", "NY", "New York"], ["72", "PR", "Puerto Rico"], ["02", "AK", "Alaska"],
+              ["11", "DC", "District of Columbia"]]
 OUTLINES = [
     [box(-79.7621, 40.4961, -71.8562, 45.0158), box(-75.0, 42.0, -74.0, 43.0)],   # outer ring and a hole
     [box(-67.95, 17.88, -65.22, 18.52)],
     [box(-168.1, 54.3, -129.9701, 71.4401), box(-179.2311, 51.1752, -176.0, 52.0), box(172.44, 50.0, 179.77, 80.0)],
+    [box(-77.1198, 38.7916, -76.9094, 38.9955)],
 ]
-COUNTY_FIELDS = [("STATEFP", 2), ("COUNTYFP", 3), ("NAME", 20), ("STUSPS", 2), ("STATE_NAME", 20)]
-COUNTY_ROWS = [["36", "005", "Bronx", "NY", "New York"], ["36", "001", "Albany", "NY", "New York"],
-               ["36", "999", "Gone", "NY", "New York"], ["72", "001", "Adjuntas", "PR", "Puerto Rico"],
-               ["02", "016", "Aleutians West", "AK", "Alaska"], ["02", "013", "Aleutians East", "AK", "Alaska"],
-               ["36", "003", "Allegany", "NY", "New York"]]
-RELATIONS = {"read": "2026-01-02", "relations": {"US-AK": 1116270, "US-NY": 61320, "US-PR": 4422604}}
+# LSAD: 06 county, 05 Census Area, 04 borough, 13 municipio; 00 is carried by the District of Columbia and by
+# Carson City, so one New York county carries it too.
+COUNTY_FIELDS = [("STATEFP", 2), ("COUNTYFP", 3), ("NAME", 20), ("STUSPS", 2), ("STATE_NAME", 20), ("LSAD", 2)]
+COUNTY_ROWS = [["36", "005", "Bronx", "NY", "New York", "00"], ["36", "001", "Albany", "NY", "New York", "06"],
+               ["36", "999", "Gone", "NY", "New York", "06"], ["72", "001", "Adjuntas", "PR", "Puerto Rico", "13"],
+               ["02", "016", "Aleutians West", "AK", "Alaska", "05"], ["02", "013", "Aleutians East", "AK", "Alaska", "04"],
+               ["36", "003", "Allegany", "NY", "New York", "06"],
+               ["11", "001", "District of Columbia", "DC", "District of Columbia", "00"]]
+RELATIONS = {"read": "2026-01-02",
+             "relations": {"US-AK": 1116270, "US-DC": 162069, "US-NY": 61320, "US-PR": 4422604}}
 
 
 class Generator(unittest.TestCase):
@@ -111,13 +117,19 @@ class Generator(unittest.TestCase):
 
     def test_table(self):
         table, dropped = self.build()
-        self.assertEqual(["ak", "ny"], list(table["states"]), "the territory is dropped; the keys are sorted")
-        ny, ak = table["states"]["ny"], table["states"]["ak"]
+        self.assertEqual(["ak", "dc", "ny"], list(table["states"]), "the territory is dropped; the keys are sorted")
+        ny, ak, dc = table["states"]["ny"], table["states"]["ak"], table["states"]["dc"]
         self.assertEqual({"usps": "NY", "fips": "36", "name": "New York", "slug": "new-york", "iso": "US-NY",
-                          "osm_relation": 61320, "counties": ["001", "003", "005"],
+                          "osm_relation": 61320, "counties": ["001", "003", "005"], "counties_unorganized": [],
                           "bbox": [-79.77, 40.49, -71.85, 45.02], "mid_lat": 43}, ny,
-                         "slug rule, sorted counties (a deleted record left out), bbox rounded outward, mid_lat half up")
+                         "slug rule, sorted counties (a deleted record left out), bbox rounded outward, mid_lat half up; "
+                         "a county with LSAD 00 in a state of several counties is not unorganized")
         self.assertEqual(["013", "016"], ak["counties"])
+        self.assertEqual(["016"], ak["counties_unorganized"], "the Census Area (LSAD 05)")
+        self.assertEqual({"usps": "DC", "fips": "11", "name": "District of Columbia", "slug": "district-of-columbia",
+                          "iso": "US-DC", "osm_relation": 162069, "counties": ["001"], "counties_unorganized": ["001"],
+                          "bbox": [-77.12, 38.79, -76.9, 39.0], "mid_lat": 39}, dc,
+                         "a state with exactly one county equivalent: it is unorganized")
         self.assertEqual([-179.24, 51.17, -129.97, 71.45], ak["bbox"],
                          "the island part beyond 180 degrees is left out, on all four sides of the box")
         self.assertEqual(61, ak["mid_lat"])
@@ -154,7 +166,7 @@ class Generator(unittest.TestCase):
         self.assertEqual(wrong, out.read_bytes(), "--check writes nothing")
 
     def test_county_code_twice_is_an_error(self):
-        self.write_counties(COUNTY_ROWS + [["36", "001", "Albany again", "NY", "New York"]])
+        self.write_counties(COUNTY_ROWS + [["36", "001", "Albany again", "NY", "New York", "06"]])
         with self.assertRaises(SystemExit) as e:
             self.build()
         self.assertIn("COUNTYFP twice", str(e.exception))
@@ -203,6 +215,15 @@ class CommittedTable(unittest.TestCase):
         counts = {"pa": 67, "oh": 88, "ca": 58, "ct": 9, "dc": 1, "hi": 5, "la": 64, "va": 133, "ak": 30}
         self.assertEqual(counts, {k: len(STATES[k]["counties"]) for k in counts})
         self.assertEqual([str(c) for c in range(110, 200, 10)], STATES["ct"]["counties"], "Connecticut's planning regions")
+
+    def test_counties_unorganized(self):
+        self.assertEqual(["016", "050", "063", "066", "070", "105", "158", "180", "198", "240", "290"],
+                         STATES["ak"]["counties_unorganized"], "Alaska's Census Areas")
+        self.assertEqual(["001"], STATES["dc"]["counties_unorganized"])
+        for key, s in STATES.items():
+            self.assertTrue(set(s["counties_unorganized"]) <= set(s["counties"]), key)
+            if key not in ("ak", "dc"):
+                self.assertEqual([], s["counties_unorganized"], key)
 
     def test_bbox_and_mid_lat(self):
         for key, s in STATES.items():
