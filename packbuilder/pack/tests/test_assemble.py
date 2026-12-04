@@ -2,6 +2,7 @@
 
     python -m unittest discover packbuilder/pack/tests
 """
+import contextlib
 import hashlib
 import io
 import json
@@ -12,6 +13,7 @@ import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "packbuilder" / "pack"))
@@ -150,6 +152,54 @@ class AssembleTest(unittest.TestCase):
     def test_read_pack_refuses_version_2(self):
         m = {"manifest_version": 2, "parts": {}}
         self.assertEqual(["manifest_version 2: an old pack format; rebuild the pack"], read_pack.problems(m))
+
+
+class CommandLineTest(unittest.TestCase):
+    """main(): the state comes from the state table, the part files always from the command line."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.out = self.root / "out"
+        self.inputs = Inputs(self.root)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def main(self, *argv):
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            return assemble.main(list(argv))
+
+    def parts(self, *skip):
+        src = self.inputs.src()
+        return [x for k, v in src.items() if k not in skip for x in (f"--{k}", v)]
+
+    def test_name_and_postal_code_from_the_state_table(self):
+        code = self.main("pa", *self.parts(), "--out", str(self.out), "--no-archive",
+                         "--created-utc", "2026-11-16T04:05:00Z")
+        self.assertEqual(0, code)
+        m = json.loads((self.out / "us-pa" / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(("us-pa", "Pennsylvania", "PA"), (m["pack_id"], m["name"], m["state"]))
+
+    def test_every_state_of_the_table_is_a_choice(self):
+        with mock.patch.object(assemble, "assemble", return_value={}) as fake:
+            for key in assemble.states():
+                self.assertEqual(0, self.main(key, *self.parts(), "--out", str(self.out)))
+        self.assertEqual(51, fake.call_count)
+        with self.assertRaises(SystemExit):
+            self.main("pr", *self.parts(), "--out", str(self.out))
+
+    def test_another_state_refuses_pennsylvania_parts(self):
+        self.assertEqual(1, self.main("dc", *self.parts(), "--out", str(self.out)))
+
+    def test_part_files_must_be_given(self):
+        for missing in ("map", "routing", "search", "addresses"):
+            with self.subTest(missing), self.assertRaises(SystemExit):
+                self.main("pa", *self.parts(missing), "--out", str(self.out))
+        self.assertEqual(0, self.main("pa", *self.parts("addresses"), "--no-addresses", "--out", str(self.out),
+                                      "--no-archive"))
+        m = json.loads((self.out / "us-pa" / "manifest.json").read_text(encoding="utf-8"))
+        self.assertNotIn("addresses", m["parts"])
 
 
 if __name__ == "__main__":

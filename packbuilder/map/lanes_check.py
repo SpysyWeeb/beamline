@@ -41,6 +41,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mvt  # noqa: E402
+from extent import state_files  # noqa: E402
 from pmtiles.reader import MmapSource, Reader  # noqa: E402
 from pmtiles.tile import deserialize_header, tileid_to_zxy  # noqa: E402
 from tile_stats import entries  # noqa: E402
@@ -432,7 +433,7 @@ def main() -> int:
     ap.add_argument("--out-dir", help="write the report here instead of next to the pack")
     a = ap.parse_args()
     pack = Path(a.pack)
-    pbf = REPO / CONFIG["states"][a.state]["osm"]
+    pbf = REPO / state_files(a.state, CONFIG["snapshot"])["osm"]
     cps = json.loads((HERE / "lanes_checkpoints.json").read_text()).get(a.state, [])
     ids = {w for cp in cps for w in cp["ways"]}
     ways = read_ways(pbf, ids)

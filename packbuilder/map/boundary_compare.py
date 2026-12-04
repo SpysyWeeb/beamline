@@ -19,7 +19,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mvt  # noqa: E402
-from census_clip import CONFIG, state_outline  # noqa: E402
+from census_clip import state_outline  # noqa: E402
+from extent import states  # noqa: E402
 from pmtiles.reader import MmapSource, Reader  # noqa: E402
 
 
@@ -39,7 +40,7 @@ def main() -> int:
     ap.add_argument("--box", default="-80.53,39.70,-80.50,42.00", help="lon0,lat0,lon1,lat1 to sample")
     a = ap.parse_args()
     from shapely.geometry import Point
-    _, outline = state_outline(CONFIG["states"][a.state]["usps"])
+    _, outline = state_outline(states()[a.state]["usps"])
     ring = outline.boundary
     lon0, lat0, lon1, lat1 = map(float, a.box.split(","))
     z = a.zoom
