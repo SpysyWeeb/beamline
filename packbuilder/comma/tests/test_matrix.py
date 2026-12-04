@@ -118,7 +118,8 @@ class TheDay(PlanTest):
         self.config(["pa"], base)
         out, lines = self.plan(states=FIVE)
         self.assertEqual(out["osm_date"], D2)
-        self.assertIn("cannot be reached", "\n".join(lines))
+        self.assertRegex("\n".join(lines), r"cannot be reached from this machine \(127\.0\.0\.1 port \d+: IPv4 127\.0\.0\.1 "
+                                           r"ConnectionRefusedError: Connection refused \(\d+\.\d s\)\)")  # fetch's check
 
     def test_no_answer_to_any_request_is_taken_as_not_reached(self):
         for d in (D1, D2, D3):
@@ -691,8 +692,11 @@ class Workflow(unittest.TestCase):
         self.assertEqual(self.wf["concurrency"], {
             "group": "${{ github.ref == 'refs/heads/main' && 'weekly-packs' || format('packs-trial-{0}', github.ref_name) }}",
             "cancel-in-progress": False})
+        # GitHub's free machines only; the jobs that talk to Geofabrik on the ARM ones
+        self.assertEqual({j["runs-on"] for j in self.jobs.values()}, {"ubuntu-24.04", "ubuntu-24.04-arm"})
+        self.assertEqual({name for name, j in self.jobs.items() if j["runs-on"] == "ubuntu-24.04-arm"},
+                         {"plan", "fetch1", "fetch2", "fetch3", "fetch4"})
         for name, j in self.jobs.items():
-            self.assertEqual(j["runs-on"], "ubuntu-24.04", name)    # GitHub's free machines only
             self.assertIn("timeout-minutes", j, name)
             if "strategy" in j:
                 self.assertIs(j["strategy"]["fail-fast"], False, name)

@@ -1,6 +1,7 @@
 """packs-repo/build/fetch.py, one fetch job of the weekly workflow, against a made-up Geofabrik on
 127.0.0.1 (no request leaves the machine) and a faked clock: the shards, the states an earlier level
-fetched (of the run's day only), a refused machine, a 404 as an answer without a pause, the outline
+fetched (of the run's day only), the connection check against faked sockets (each address once, 10 s in
+all, the line that names what was tried), a refused machine, a 404 as an answer without a pause, the outline
 before the extract, a download resumed by Range, an extract that does not match its .md5, two errors in
 a row, the time budget and the give-up time after it, the report after every state and the step outputs
 of the slots after it. Made-up file contents; standard library only."""
@@ -10,6 +11,7 @@ import hashlib
 import io
 import json
 import os
+import platform
 import re
 import shutil
 import socket
@@ -159,6 +161,46 @@ class FakeGeofabrik:
             h.wfile.write(out)
 
 
+class FakeNet:
+    """The socket module as connects() uses it, nothing on the network: getaddrinfo gives `addresses`
+    ([(family, address)], or an OSError to raise); connecting to an address moves the clock by its
+    seconds, then raises its error or connects (`outcome`: {address: (error or None, seconds)}). Every
+    attempt is recorded with the time limit it was given."""
+
+    AF_INET, AF_INET6, SOCK_STREAM = socket.AF_INET, socket.AF_INET6, socket.SOCK_STREAM
+
+    def __init__(self, clock, addresses, outcome=None):
+        self.clock, self.addresses, self.outcome, self.attempts = clock, addresses, outcome or {}, []
+        net = self
+
+        class Socket:
+            def __init__(self, family, kind, proto):
+                self.limit = None
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def settimeout(self, seconds):
+                self.limit = seconds
+
+            def connect(self, address):
+                error, seconds = net.outcome[address[0]]
+                net.attempts.append((address[0], round(self.limit, 3)))
+                net.clock.advance(seconds)
+                if error is not None:
+                    raise error
+        self.socket = Socket
+
+    def getaddrinfo(self, host, port, type=0):
+        if isinstance(self.addresses, OSError):
+            raise self.addresses
+        return [(fam, socket.SOCK_STREAM, 6, "", (a, port) if fam == socket.AF_INET else (a, port, 0, 0))
+                for fam, a in self.addresses]
+
+
 def closed_port_url() -> tuple[str, socket.socket]:
     """A base address on 127.0.0.1 where nothing listens (bound, not listening: a connection is refused)."""
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -191,6 +233,14 @@ class Patched(unittest.TestCase):
         self.saved.append((obj, name, getattr(obj, name)))
         setattr(obj, name, value)
 
+    def setenv(self, name, value):
+        old = os.environ.get(name)
+        self.addCleanup(lambda: os.environ.pop(name, None) if old is None else os.environ.__setitem__(name, old))
+        if value is None:
+            os.environ.pop(name, None)
+        else:
+            os.environ[name] = value
+
     def use_base(self, base):
         self.patch(weekly, "CONFIG", {**weekly.CONFIG, "geofabrik_base": base})
 
@@ -219,6 +269,47 @@ class Shards(unittest.TestCase):
         self.assertEqual(fetch.SLOTS, 8)
 
 
+class Reaching(Patched):
+    URL = "https://download.geofabrik.de/north-america/us"
+    V4, V4B, V6 = "192.0.2.10", "192.0.2.11", "2001:db8::10"          # documentation addresses
+    REFUSED, UNREACHABLE = ConnectionRefusedError(111, "Connection refused"), OSError(101, "Network is unreachable")
+
+    def net(self, addresses, outcome=None):
+        clock = FakeClock()
+        self.patch(fetch, "clock", clock)
+        n = FakeNet(clock, addresses, outcome)
+        self.patch(fetch, "socket", n)
+        return n
+
+    def test_every_address_refused_is_named_with_its_error_and_seconds(self):
+        n = self.net([(socket.AF_INET, self.V4), (socket.AF_INET6, self.V6), (socket.AF_INET, self.V4)],
+                     {self.V4: (self.REFUSED, 0.2), self.V6: (self.UNREACHABLE, 0.0)})
+        self.assertEqual(fetch.connects(self.URL), "download.geofabrik.de port 443: IPv4 192.0.2.10 ConnectionRefusedError: "
+                                                   "Connection refused (0.2 s); IPv6 2001:db8::10 OSError: Network is "
+                                                   "unreachable (0.0 s)")
+        self.assertEqual(n.attempts, [(self.V4, 10), (self.V6, 9.8)])     # each address once, 10 s in all
+
+    def test_the_first_address_that_connects_ends_the_check(self):
+        n = self.net([(socket.AF_INET6, self.V6), (socket.AF_INET, self.V4), (socket.AF_INET, self.V4B)],
+                     {self.V6: (self.UNREACHABLE, 0.0), self.V4: (None, 0.1), self.V4B: (None, 0.1)})
+        self.assertIsNone(fetch.connects(self.URL))
+        self.assertEqual([a for a, _ in n.attempts], [self.V6, self.V4])
+
+    def test_ten_seconds_for_the_whole_check(self):
+        n = self.net([(socket.AF_INET, self.V4), (socket.AF_INET, self.V4B), (socket.AF_INET6, self.V6)],
+                     {self.V4: (TimeoutError("timed out"), 7), self.V4B: (TimeoutError("timed out"), 3)})
+        self.assertEqual(fetch.connects(self.URL), "download.geofabrik.de port 443: IPv4 192.0.2.10 TimeoutError: timed out "
+                                                   "(7.0 s); IPv4 192.0.2.11 TimeoutError: timed out (3.0 s); IPv6 "
+                                                   "2001:db8::10 not tried (10 s used)")
+        self.assertEqual(n.attempts, [(self.V4, 10), (self.V4B, 3)])
+
+    def test_a_name_that_does_not_resolve(self):
+        n = self.net(socket.gaierror(-2, "Name or service not known"))
+        self.assertEqual(fetch.connects(self.URL), "download.geofabrik.de port 443: the name does not resolve "
+                                                   "(gaierror: [Errno -2] Name or service not known)")
+        self.assertEqual(n.attempts, [])
+
+
 class FetchTest(Patched):
     def setUp(self):
         super().setUp()
@@ -231,7 +322,10 @@ class FetchTest(Patched):
         self.out, self.have = self.tmp / "out", self.tmp / "have"
 
     def run_fetch(self, states, level=1, shard=0, budget=2400):
-        return quiet(fetch.run, level, shard, states, DAY, self.have, self.out, budget)
+        with contextlib.redirect_stdout(io.StringIO()) as log:
+            rep = fetch.run(level, shard, states, DAY, self.have, self.out, budget)
+        self.log = log.getvalue()
+        return rep
 
     def report(self, level=1, shard=0):
         return json.loads((self.out / f"fetched-{level}-{shard}.json").read_text(encoding="utf-8"))
@@ -243,8 +337,10 @@ class FetchTest(Patched):
 class Fetching(FetchTest):
     def test_each_state_into_its_slot_as_the_state_job_takes_it(self):
         data = {st: self.g.add_state(st) for st in ("pa", "de", "oh")}
+        self.setenv("RUNNER_NAME", "GitHub Actions 1000000123")
         rep = self.run_fetch(["pa", "de", "oh"])
         self.assertEqual(rep, self.report())
+        self.assertEqual(rep["runner"], {"arch": platform.machine(), "name": "GitHub Actions 1000000123"})
         self.assertEqual(sorted(rep["fetched"]), ["de", "oh", "pa"])
         self.assertEqual((rep["absent"], rep["errors"], rep["refused"], rep["stopped"]), ([], {}, False, None))
         self.assertEqual(self.outputs(), {"s0": "de", "s1": "oh", "s2": "pa"})      # sorted: de, oh, pa
@@ -306,9 +402,13 @@ class Fetching(FetchTest):
         base, s = closed_port_url()
         self.addCleanup(s.close)
         self.use_base(base)
+        self.setenv("RUNNER_NAME", None)
         rep = self.run_fetch(["pa", "de"])
         self.assertEqual((rep["refused"], rep["fetched"], rep["absent"], rep["errors"]), (True, {}, [], {}))
         self.assertEqual(self.report(), rep)
+        self.assertEqual(rep["runner"], {"arch": platform.machine(), "name": None})
+        self.assertRegex(self.log, r"::warning::this machine is refused by Geofabrik \(127\.0\.0\.1 port \d+: IPv4 "
+                                   r"127\.0\.0\.1 ConnectionRefusedError: Connection refused \(\d+\.\d s\)\)")
         self.assertEqual(self.outputs(), {})
         self.assertEqual(sorted(p.name for p in self.out.iterdir()), ["fetched-1-0.json"])
 
@@ -442,6 +542,8 @@ class Fetching(FetchTest):
         seen = [(sorted(s["fetched"]), s["absent"], sorted(s["errors"])) for s in snapshots]
         self.assertEqual(seen[:4], [([], [], []), (["de"], [], []), (["de"], ["oh"], []), (["de"], ["oh"], ["pa"])])
         self.assertEqual(snapshots[-1], self.report())
+        self.assertEqual(list(snapshots[0]), ["level", "shard", "osm_date", "runner", "refused", "fetched", "absent",
+                                              "errors", "stopped"])
         self.assertEqual({k: snapshots[0][k] for k in ("level", "shard", "osm_date", "refused", "stopped")},
                          {"level": 1, "shard": 0, "osm_date": DAY, "refused": False, "stopped": None})
         self.assertEqual(snapshots[1]["fetched"]["de"]["artifact"], "extract-de")
