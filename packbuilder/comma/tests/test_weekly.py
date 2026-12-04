@@ -28,6 +28,7 @@ import time
 import types
 import unittest
 from datetime import datetime, timedelta, timezone
+from unittest import mock
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -133,12 +134,13 @@ class FakeSteps:
             fixtures.fake_pack(weekly.OUT / "packs" / f"us-{args[0]}")
             return 0
         if script.endswith("build/check_state.py"):              # the pack against the state table: passed
-            Path(arg("--out")).parent.mkdir(parents=True, exist_ok=True)
+            out = Path(weekly.REPO) / arg("--out")                # its paths: from the repository, where steps run
+            out.parent.mkdir(parents=True, exist_ok=True)
             checks = [{"name": "routing_levels", "result": "passed",
                        "numbers": {"tiles_by_level": {"0": 1, "1": 4, "2": 60}}}]
             checks += [{"name": n, "result": "skipped", "why": "made up"} for n in self.state_skipped]
-            Path(arg("--out")).write_text(json.dumps({"state": "PA", "ok": True, "failed": [],
-                                                      "skipped": self.state_skipped, "checks": checks}))
+            out.write_text(json.dumps({"state": "PA", "ok": True, "failed": [], "skipped": self.state_skipped,
+                                       "checks": checks}))
             return 0
         return 0
 
@@ -522,15 +524,9 @@ class RunKeepsTheCommaSideApart(WeeklyTest):
         self.assertEqual(r["sizes"]["transfer_bytes"], self.run_json()["catalog"]["packs"][0]["transfer_bytes"])
         self.assertIn({"name": "check-state-pa", "wall_s": None, "peak_mib": None}, r["steps"])
         self.assertIsNone(r["downloads"])                        # no address download report
-        # the state's input that the store lacks, packed as the store keeps it, with its index record
-        self.assertEqual(r["inputs_out"], ["addresses-pa-download.tar"])
-        out = weekly.OUT / "inputs-out"
-        with tarfile.open(out / "addresses-pa-download.tar") as t:
-            self.assertEqual(t.getnames(), ["download/county.zip"])
-        rec = json.loads((out / "inputs-out.json").read_text())["assets"]["addresses-pa-download.tar"]
-        self.assertEqual((rec["path"], rec["kind"], rec["identity"]),
-                         ("data/addresses-pa", "dir", weekly.item_identity(
-                             next(it for it in weekly.items() if it["name"] == "addresses-pa-download.tar"))[0]))
+        # the one-job run: publish packs the state's inputs itself, nothing goes to data/out/inputs-out/
+        self.assertEqual(r["inputs_out"], [])
+        self.assertFalse((weekly.OUT / "inputs-out").exists())
 
     def test_result_with_the_address_downloads_and_a_failed_comma_side(self):
         downloads = {"format": "beamline-address-downloads/1",
@@ -563,6 +559,29 @@ class RunKeepsTheCommaSideApart(WeeklyTest):
         self.assertFalse(r["checks"]["pa"]["ok"])
         self.assertEqual(r["pack_version"], 202611211859)
         self.assertIsNone(r["catalog_entry"])                    # no site was written
+
+    def test_result_of_a_failure_after_the_checks_passed(self):
+        def site(run):
+            raise SystemExit("made-up failure of the site")
+        self.patch(weekly, "build_site", site)
+        with self.assertRaises(SystemExit):
+            self.run_build(FakeSteps())
+        r = self.result()
+        self.assertTrue(r["checks"]["pa"]["ok"])
+        self.assertEqual((r["ok"], r["failed_stage"], r["error"]), (False, "catalog", "made-up failure of the site"))
+
+    def test_an_error_text_leaves_out_the_repositorys_path(self):
+        missing = weekly.REPO / "data" / "osm" / "made-up.osm.pbf"
+
+        def fetch(run, store=None):
+            raise FileNotFoundError(2, "No such file or directory", str(missing))
+        self.patch(weekly, "fetch_extracts", fetch)
+        with self.assertRaises(FileNotFoundError):
+            self.run_build(FakeSteps())
+        r = self.result()
+        self.assertEqual(r["failed_stage"], "extracts")
+        self.assertNotIn(str(weekly.REPO), r["error"])
+        self.assertIn("'data/osm/made-up.osm.pbf'", r["error"])
 
 
 # ==================================================================== publish: the comma gate
@@ -1257,14 +1276,24 @@ class RunOptions(WeeklyTest):
     def result(self) -> dict:
         return json.loads((weekly.OUT / "result.json").read_text(encoding="utf-8"))
 
-    def routing_job_folder(self) -> Path:
-        """What the routing job's shard folder holds: the state's routing pack and the build's report."""
+    def routing_job_folder(self, entry=None, report=True) -> Path:
+        """What the routing job's shard folder holds: the state's routing pack and the build's report, whose
+        entry of the state is `entry` (default: its cut passed)."""
         folder = self.tmp / "in" / "routing"
+        shutil.rmtree(folder, ignore_errors=True)
         (folder / "pa").mkdir(parents=True)
         (folder / "pa" / "manifest.json").write_text(json.dumps({"state": "pa", "graph_build": "test"}))
         (folder / "pa" / "routing-pa-261120.tar").write_bytes(b"made-up tiles")
-        (folder / "routing-report.json").write_text(json.dumps({"graph_build": "test"}))
+        if report:
+            states = {"pa": entry if entry is not None else {"cut": "ok", "tiles": 3}}
+            (folder / "routing-report.json").write_text(json.dumps({"graph_build": "test", "states": states}))
         return folder
+
+    def county_zip(self):
+        """A state input the store lacks: data/addresses-pa/download/."""
+        z = weekly.DATA / "addresses-pa" / "download" / "county.zip"
+        z.parent.mkdir(parents=True, exist_ok=True)
+        z.write_bytes(b"made-up census file")
 
     # ---------------------------------------------------------------- --extracts-from
     def test_extracts_from_the_fetch_job(self):
@@ -1305,9 +1334,15 @@ class RunOptions(WeeklyTest):
         self.assertIn("map-pa", steps.calls)
         self.assertEqual(json.loads((weekly.DATA / "routing" / "packs" / "pa" / "manifest.json").read_text())["state"], "pa")
         self.assertFalse((folder / "pa").exists())
-        cmd = steps.cmds["check-state-pa"]
-        self.assertEqual(cmd[cmd.index("--routing-report") + 1], str(folder / "routing-report.json"))
-        self.assertEqual(self.run_json()["routing_pack"]["source"], "routing-job")
+        cmd = steps.cmds["check-state-pa"]                        # paths from the repository's root
+        self.assertEqual(cmd[1:], ["build/check_state.py", "--table", weekly.repo_arg(weekly.state_table_file()),
+                                   "--state", "pa", "--pack", "out/packs/us-pa", "--search-db",
+                                   "out/packs/us-pa/search.sqlite", "--addresses-db", "out/packs/us-pa/addresses.sqlite",
+                                   "--routing-report", "in/routing/routing-report.json", "--out",
+                                   "out/checks/state-pa.json"])
+        self.assertEqual(self.run_json()["routing_pack"], {"source": "routing-job", "folder": "in/routing",
+                                                           "report": "in/routing/routing-report.json"})
+        self.assertTrue(self.result()["ok"])
 
     def test_without_routing_from_the_routing_part_is_built_here(self):
         steps = self.run_build()
@@ -1316,16 +1351,101 @@ class RunOptions(WeeklyTest):
         self.assertNotIn("--routing-report", steps.cmds["check-state-pa"])   # the builder wrote no report here
 
     def test_routing_from_without_the_states_pack_fails_before_the_build(self):
-        folder = self.tmp / "in" / "routing"
-        folder.mkdir(parents=True)
-        steps = FakeSteps()
+        for make, why in ((lambda: self.routing_job_folder(report=False), "has no routing-report.json"),
+                          (lambda: self.routing_job_folder({"cut": "failed", "error": "made up"}), "its cut is 'failed'"),
+                          (lambda: self.routing_job_folder("not an object"), "does not name it"),
+                          (lambda: self.tmp / "no-such-folder", "has no routing-report.json")):
+            folder, steps = make(), FakeSteps()
+            with self.assertRaises(SystemExit) as cm:
+                self.run_build(steps, routing_from=folder)
+            self.assertIn(why, str(cm.exception))
+            self.assertEqual(steps.calls, [])                    # nothing was built
+            self.assertEqual((self.result()["failed_stage"], self.result()["ok"]), ("routing", False))
+            self.assertFalse((weekly.DATA / "routing" / "packs" / "pa").exists())   # nothing was moved
+        folder = self.routing_job_folder()
+        shutil.rmtree(folder / "pa")
         with self.assertRaises(SystemExit) as cm:
-            self.run_build(steps, routing_from=folder)
-        self.assertIn("this run has no routing pack for pa", str(cm.exception))
-        self.assertEqual(steps.calls, [])                        # nothing was built
-        self.assertEqual(self.result()["failed_stage"], "routing")
+            self.run_build(routing_from=folder)
+        self.assertIn("this run has no routing pack for pa: no pa/manifest.json", str(cm.exception))
+
+    # ---------------------------------------------------------------- inputs-out, a stale report
+    def test_inputs_out_only_in_a_job_of_one_state(self):
+        self.county_zip()
+        self.run_build()                                          # the one-job run: publish packs them itself
+        self.assertEqual(self.result()["inputs_out"], [])
+        self.assertFalse((weekly.OUT / "inputs-out").exists())
+        self.run_build(routing_from=self.routing_job_folder())
+        r = self.result()
+        self.assertEqual(r["inputs_out"], ["addresses-pa-download.tar"])
+        out = weekly.OUT / "inputs-out"
+        with tarfile.open(out / "addresses-pa-download.tar") as t:
+            self.assertEqual(t.getnames(), ["download/county.zip"])
+        rec = json.loads((out / "inputs-out.json").read_text())["assets"]["addresses-pa-download.tar"]
+        self.assertEqual((rec["path"], rec["kind"], rec["identity"]),
+                         ("data/addresses-pa", "dir", weekly.item_identity(
+                             next(it for it in weekly.items() if it["name"] == "addresses-pa-download.tar"))[0]))
+
+    def test_no_inputs_out_for_a_failed_run(self):
+        self.county_zip()
         with self.assertRaises(SystemExit):
-            self.run_build(routing_from=self.tmp / "no-such-folder")
+            self.run_build(FakeSteps(fail={"check-read-pack-pa"}), routing_from=self.routing_job_folder())
+        self.assertEqual((self.result()["ok"], self.result()["inputs_out"]), (False, []))
+        self.assertFalse((weekly.OUT / "inputs-out").exists())
+
+    def test_an_earlier_builds_report_is_removed_before_the_routing_step(self):
+        stale = weekly.DATA / "routing" / "packs" / "report.json"
+        stale.parent.mkdir(parents=True)
+        stale.write_text(json.dumps({"graph_name": "zz", "graph_build": "201101-old"}))
+        osm = weekly.DATA / "routing" / "osm"
+        osm.mkdir(parents=True)
+        for n in ("pa", "zz"):
+            (osm / f"{n}-261120.osm.pbf").write_bytes(b"made up")
+        steps = self.run_build()
+        self.assertFalse(stale.exists())
+        self.assertNotIn("--routing-report", steps.cmds["check-state-pa"])
+        self.assertEqual(sorted(p.name for p in osm.iterdir()), ["zz-261120.osm.pbf"])   # this build's input removed
+
+    # ---------------------------------------------------------------- failures before the build
+    def test_a_bad_option_or_state_still_writes_the_result(self):
+        (weekly.OUT).mkdir(parents=True, exist_ok=True)
+        (weekly.OUT / "result.json").write_text('{"ok": true, "state": "pa"}')    # an earlier run's
+        with self.assertRaises(SystemExit):
+            self.run_build(created_utc="2026-12-07 09:17")
+        r = self.result()
+        self.assertEqual((r["state"], r["ok"], r["failed_stage"]), ("pa", False, "options"))
+        self.assertIn("--created-utc", r["error"])
+        with mock.patch.dict(os.environ, {"BEAMLINE_STATES": "xx"}):
+            with self.assertRaises(SystemExit):
+                self.run_build()
+        r = self.result()
+        self.assertEqual((r["state"], r["ok"], r["failed_stage"]), ("xx", False, "options"))
+        self.assertIn("unknown ['xx']", r["error"])
+
+    # ---------------------------------------------------------------- what an extract folder must hold
+    def test_an_extract_folder_with_two_files_or_without_its_poly(self):
+        self.hand.add("pa")
+        d = self.hand.folder / "extract-pa"
+        (d / "pennsylvania-261122.osm.pbf").write_bytes(b"made up")
+        with self.assertRaises(SystemExit) as cm:
+            weekly.handed_extract(self.hand.folder, "pa")
+        self.assertIn("holds 2 .osm.pbf files", str(cm.exception))
+        (d / "pennsylvania-261122.osm.pbf").unlink()
+        (d / "pennsylvania.poly").unlink()
+        with self.assertRaises(SystemExit) as cm:
+            weekly.handed_extract(self.hand.folder, "pa")
+        self.assertIn("has no pennsylvania.poly", str(cm.exception))
+
+    def test_the_extracts_of_a_run_share_one_day(self):
+        self.hand.add("pa", "2026-11-29T21:21:02Z")
+        self.hand.add("oh", "2026-11-30T00:10:00Z")
+        with mock.patch.dict(os.environ, {"BEAMLINE_STATES": "pa,oh"}):
+            with self.assertRaises(SystemExit) as cm:
+                quiet(weekly.take_extracts, {}, self.hand.folder)
+            self.assertIn("different days ['2026-11-29', '2026-11-30']", str(cm.exception))
+            shutil.rmtree(self.hand.folder)
+            self.hand.add("pa", HEADER_TIME)
+            self.hand.add("oh", LATER_TIME)                       # the same day, another time
+            self.assertEqual(quiet(weekly.take_extracts, {}, self.hand.folder), "261129")
 
     # ---------------------------------------------------------------- --created-utc
     def test_created_utc(self):
@@ -1412,19 +1532,34 @@ class ChecksWiring(ChosenStates):
         steps = FakeSteps()
         report = self.tmp / "routing-report.json"
         report.write_text('{"graph_build": "test"}')
-        run = self.checks(steps, run={"routing_pack": {"report": str(report)}})
-        pack = weekly.OUT / "packs" / "us-pa"
+        run = self.checks(steps, run={"routing_pack": {"report": weekly.repo_arg(report)}})
+        pack, rp = weekly.OUT / "packs" / "us-pa", weekly.repo_arg
         self.assertEqual(steps.cmds["check-routes-pa"][1:], [
             "build/check_routes.py", str(pack), "pa", "--generated-from", str(pack / "search.sqlite"),
             "--out", str(weekly.OUT / "checks" / "routes-pa.json")])
-        self.assertEqual(steps.cmds["check-state-pa"][1:], [
-            "build/check_state.py", "--table", str(weekly.state_table_file()), "--state", "pa", "--pack", str(pack),
-            "--search-db", str(pack / "search.sqlite"), "--addresses-db", str(pack / "addresses.sqlite"),
-            "--routing-report", str(report), "--out", str(weekly.OUT / "checks" / "state-pa.json")])
+        cmd = steps.cmds["check-state-pa"]                        # paths from the repository's root
+        self.assertEqual(cmd[1:], [
+            "build/check_state.py", "--table", "../packbuilder/states/states.json", "--state", "pa", "--pack", rp(pack),
+            "--search-db", rp(pack / "search.sqlite"), "--addresses-db", rp(pack / "addresses.sqlite"),
+            "--routing-report", rp(report), "--out", rp(weekly.OUT / "checks" / "state-pa.json")])
+        self.assertFalse(any(os.path.isabs(c) for c in cmd[1:]))
         self.assertEqual(run["checks"]["pa"]["state"]["routing_tiles_by_level"], {"0": 1, "1": 4, "2": 60})
         steps = FakeSteps()
         self.checks(steps)                                        # no routing report: the option is left out
         self.assertNotIn("--routing-report", steps.cmds["check-state-pa"])
+
+    def test_a_state_report_not_in_its_form_fails(self):
+        for bad in ([1, 2], {"ok": True, "failed": [], "skipped": [], "checks": ["routing_levels"]},
+                    {"ok": True, "failed": "none", "skipped": [], "checks": []}):
+            class Odd(FakeSteps):
+                def run(self, name, script, args):
+                    if script.endswith("build/check_state.py"):
+                        (Path(weekly.REPO) / args[args.index("--out") + 1]).write_text(json.dumps(bad))
+                        return 0
+                    return super().run(name, script, args)
+            with self.assertRaises(SystemExit):
+                self.checks(Odd(), previous=True)
+            self.assertIn("not in its form", self.run_json()["checks"]["pa"]["state"]["why"])
 
     def test_a_skipped_check_fails_a_first_publish_only(self):
         with self.assertRaises(SystemExit):
@@ -1461,11 +1596,12 @@ class FakeRoutingBuilder:
     """packbuilder/routing/build.py one step at a time, as the routing job calls it through step(): the
     graph's input after "inputs", tiles after "tiles", per state a pack (or a failed cut) and the report
     after "packs", the pair check after "pairs". A step in `hang` is the real step running a command that
-    sleeps, under the time limit it was given; one in `fail` exits 1. Records which files data/osm/ holds
-    as each step starts."""
+    sleeps, under the time limit it was given; one in `fail` exits 1. With packs_exit the packs step exits
+    with it whatever was cut. Records which files data/osm/ holds as each step starts."""
 
-    def __init__(self, fail_cut=(), hang=(), fail=()):
+    def __init__(self, fail_cut=(), hang=(), fail=(), packs_exit=None):
         self.calls, self.fail_cut, self.hang, self.fail, self.present = [], set(fail_cut), set(hang), set(fail), {}
+        self.packs_exit = packs_exit
 
     @staticmethod
     def graph_name(sts):
@@ -1506,7 +1642,7 @@ class FakeRoutingBuilder:
                 "format": "beamline-routing-build-report/1", "snapshot": snap, "graph_name": graph,
                 "graph_build": f"{snap}-{graph}-v3.9.1-b1" if cut else None, "states": states,
                 "shared_tiles": [{"states": sts[:2], "tiles": 4, "bytes": 9, "identical": True}] if len(sts) > 1 else []}))
-            rc = 0 if cut else 1
+            rc = (0 if cut else 1) if self.packs_exit is None else self.packs_exit
         elif name == "routing-pairs" and len(sts) > 1:              # one state: nothing, no pair_check
             p = routing / "packs" / "report.json"
             rep = json.loads(p.read_text())
@@ -1528,16 +1664,20 @@ class RoutingCommand(WeeklyTest):
         self.tz = weekly.REPO / item["path"]
         self.tz.parent.mkdir(parents=True)
         self.tz.write_bytes(b"made-up time zones")
+        self.qrank = weekly.REPO / "data/map/work/data/sources/qrank.csv.gz"   # a shared item of another builder
+        self.qrank.parent.mkdir(parents=True)
+        self.qrank.write_bytes(b"made-up ranks")
         self.store = self.tmp / "store"
         quiet(weekly.save_inputs, weekly.Store(str(self.store), None))
         self.tz.unlink()
+        self.qrank.unlink()
         self.out = self.tmp / "data" / "routing" / "out"
 
-    def routing(self, states: str, builder: FakeRoutingBuilder | None = None) -> FakeRoutingBuilder:
+    def routing(self, states: str, builder: FakeRoutingBuilder | None = None, out=None) -> FakeRoutingBuilder:
         builder = builder or FakeRoutingBuilder()
         self.patch(weekly, "step", builder)
         quiet(weekly.cmd_routing, argparse.Namespace(extracts_from=str(self.hand.folder), states=states,
-                                                     out=str(self.out), store=str(self.store), store_release=None))
+                                                     out=str(out or self.out), store=str(self.store), store_release=None))
         return builder
 
     def report(self) -> dict:
@@ -1557,6 +1697,7 @@ class RoutingCommand(WeeklyTest):
             self.assertTrue(0 < c["time_limit_s"] <= weekly.ROUTING_DEADLINE_S)
             self.assertIsNone(c["kill"])                         # no memory group: config "memory_max" null
         self.assertEqual(self.tz.read_bytes(), b"made-up time zones")    # restored from the store
+        self.assertFalse(self.qrank.exists())                    # the store's other items are not this job's
         r = self.report()
         self.assertEqual((r["ok"], r["map_time"], r["snapshot"], r["graph_build"], r["left_out"]),
                          (True, HEADER_TIME, "261129", "261129-pa-oh-ca-v3.9.1-b1", {}))
@@ -1595,6 +1736,15 @@ class RoutingCommand(WeeklyTest):
         rep.write_text(json.dumps({"graph_name": "us4"}))
         self.assertEqual(weekly.routing_work_files("261129", sts)[-1],
                          weekly.DATA / "routing" / "osm" / "us4-261129.osm.pbf")
+        outside = self.tmp / "escape-261129.osm.pbf"                # data/routing/osm/../../../escape-...
+        outside.write_bytes(b"not the build's")
+        for name in ("../../../escape", "US4", "", 4, None):
+            rep.write_text(json.dumps({"graph_name": name}))
+            self.assertEqual(weekly.routing_work_files("261129", sts)[-1],
+                             weekly.DATA / "routing" / "osm" / "pa-oh-ca-de-261129.osm.pbf", name)
+        rep.write_text(json.dumps({"graph_name": "../../../escape"}))
+        weekly.remove(*weekly.routing_work_files("261129", sts))
+        self.assertTrue(outside.exists())
 
     def test_an_earlier_builds_report_is_never_read(self):
         old = weekly.DATA / "routing" / "packs" / "report.json"
@@ -1747,6 +1897,124 @@ class RoutingCommand(WeeklyTest):
         self.assertEqual((got["group_peak_mb"], got["group_swap_peak_mb"], got["oom_kill"]), (2048, 1, 0))
 
 
+    def test_the_deadline_is_300_minutes(self):
+        self.assertEqual(weekly.ROUTING_DEADLINE_S, 300 * 60)
+
+    def test_an_out_folder_that_is_not_its_own_is_refused_before_anything_is_touched(self):
+        data = weekly.DATA
+        (data / "osm").mkdir(parents=True)
+        build = self.tmp / "build"                                # e.g. the repository's build/ folder
+        build.mkdir()
+        (build / "config.json").write_text("{}")
+        self.hand.add("pa")
+        for bad in (build, self.tmp, data, data / "osm", self.hand.folder):
+            with self.assertRaises(SystemExit) as cm:
+                self.routing("pa", out=bad)
+            self.assertIn("give a folder of its own inside data/", str(cm.exception))
+        self.assertTrue((build / "config.json").is_file())
+        self.assertTrue((self.hand.folder / "extract-pa").is_dir())
+        self.assertFalse((weekly.OUT / "routing-report.json").exists())   # nothing was started
+        inner = data / "in" / "extracts"                          # extracts and store kept inside data/
+        for folder, out in ((inner, inner), (inner, data / "in"), (self.store, self.store)):
+            with self.assertRaises(SystemExit):
+                weekly.emptied_out(str(out), folder)
+        self.assertEqual(weekly.emptied_out(str(self.out), self.hand.folder, self.store), self.out)
+
+    def test_invalid_states_still_write_the_report(self):
+        self.hand.add("pa")
+        for states, why in (("pa,pa", "repeated"), ("pa,xx", "['xx']"), (" , ", "once")):
+            self.out.mkdir(parents=True, exist_ok=True)
+            with self.assertRaises(SystemExit) as cm:
+                self.routing(states)
+            self.assertIn(why, str(cm.exception))
+            r = self.report()
+            self.assertEqual((r["ok"], r["steps"]), (False, {}))
+            self.assertIn("--states", r["error"])
+            self.assertFalse(self.out.exists())                   # emptied, as by every run
+
+    def test_an_error_text_leaves_out_the_repositorys_path(self):
+        self.hand.add("pa")
+
+        def broken(run, store, its=None):
+            raise OSError(f"[Errno 5] cannot read {weekly.REPO / 'data' / 'store-tmp' / 'inputs.json'}")
+        self.patch(weekly, "restore_inputs", broken)
+        with self.assertRaises(OSError):
+            self.routing("pa")
+        err = self.report()["error"]
+        self.assertNotIn(str(weekly.REPO), err)
+        self.assertIn("cannot read data/store-tmp/inputs.json", err)
+
+    def test_a_malformed_entry_of_the_builders_report(self):
+        for st in ("pa", "oh"):
+            self.hand.add(st)
+
+        class Odd(FakeRoutingBuilder):
+            def __call__(self, run, name, cmd, env=None, check=True, time_limit_s=None, kill=None):
+                rc = super().__call__(run, name, cmd, env, check, time_limit_s, kill)
+                if name == "routing-packs":
+                    p = weekly.DATA / "routing" / "packs" / "report.json"
+                    rep = json.loads(p.read_text())
+                    rep["states"]["pa"] = "made up"
+                    p.write_text(json.dumps(rep))
+                return rc
+        self.routing("pa,oh", Odd())
+        r = self.report()
+        self.assertEqual((r["ok"], r["shards"]), (True, {"1": ["oh"]}))
+        self.assertIn("not an object", r["failed_cuts"]["pa"])
+        self.assertEqual(r["states"]["pa"]["cut"], "failed")
+
+    def test_no_state_cut_fails_also_when_the_packs_step_exits_0(self):
+        for st in ("pa", "oh"):
+            self.hand.add(st)
+        with self.assertRaises(SystemExit) as cm:
+            self.routing("pa,oh", FakeRoutingBuilder(fail_cut={"pa", "oh"}, packs_exit=0))
+        self.assertIn("cut no state's pack", str(cm.exception))
+        self.assertEqual((self.report()["ok"], self.report()["shards"]), (False, {}))
+
+    def test_the_shard_reports_are_written_also_when_the_command_fails_after_the_cut(self):
+        for st in ("pa", "oh"):
+            self.hand.add(st)
+
+        def broken(snap, graph_states):
+            raise OSError("made-up failure of the clean-up")
+        self.patch(weekly, "routing_work_files", broken)
+        with self.assertRaises(OSError):
+            self.routing("pa,oh")
+        for k in ("0", "1"):
+            r = json.loads((self.out / k / "routing-report.json").read_text())
+            self.assertEqual((r["ok"], r["shards"]), (False, {"0": ["pa"], "1": ["oh"]}))
+            self.assertIn("made-up failure of the clean-up", r["error"])
+
+    # ---------------------------------------------------------------- the memory group
+    def test_the_memory_group_gets_no_token(self):
+        with mock.patch.dict(os.environ, {"GH_TOKEN": "made-up-token-1", "GITHUB_TOKEN": "made-up-token-2"}):
+            cmd, _kill, _end = weekly.in_memory_group("inputs", ["python", "build.py", "inputs"],
+                                                      {"BEAMLINE_SNAPSHOT": "261129"}, "13G")
+        text = " ".join(cmd)
+        for word in ("GH_TOKEN", "GITHUB_TOKEN", "made-up-token-1", "made-up-token-2"):
+            self.assertNotIn(word, text)
+        self.assertIn("BEAMLINE_SNAPSHOT=261129", cmd)
+
+    def test_the_groups_kill_is_used_at_the_deadline(self):
+        weekly.CONFIG["routing"]["memory_max"] = "13G"
+        self.patch(weekly, "ROUTING_DEADLINE_S", 2)
+        stopped = []
+        self.patch(weekly, "stop_scope", stopped.append)          # sudo systemctl kill <unit>.scope
+        self.hand.add("pa")
+        with self.assertRaises(SystemExit) as cm:
+            self.routing("pa", FakeRoutingBuilder(hang={"routing-inputs"}))
+        self.assertIn("deadline", str(cm.exception))
+        self.assertEqual(stopped, [f"beamline-routing-{os.getpid()}-inputs"])
+        self.assertEqual(self.report()["stopped"], "deadline")
+
+    def test_a_memory_group_that_did_not_start(self):
+        weekly.CONFIG["routing"]["memory_max"] = "13G"
+        self.hand.add("pa")
+        with self.assertRaises(SystemExit) as cm:                 # sudo refused: no numbers file, exit 1
+            self.routing("pa", FakeRoutingBuilder(fail={"routing-inputs"}))
+        self.assertIn("its memory group did not start", str(cm.exception))
+        self.assertIn("log data/out/logs/routing-inputs.log", str(cm.exception))
+
 # ==================================================================== the inputs job and --shared-inputs
 class SharedInputs(WeeklyTest):
     """inputs: the shared items restored from a store folder, refreshed when the publisher has a newer file
@@ -1782,7 +2050,7 @@ class SharedInputs(WeeklyTest):
             run.setdefault("steps", {})[name] = {"returncode": 0}
             return 0
         self.patch(weekly, "step", step)
-        self.out = weekly.OUT / "shared"
+        self.out = weekly.DATA / "out" / "shared"
         self.mapd(True)
 
     def mapd(self, ok: bool):
@@ -1850,6 +2118,26 @@ class SharedInputs(WeeklyTest):
             self.state_job(self.out)
         self.assertIn("not the item its record describes", str(cm.exception))
 
+    def test_a_failed_inputs_job_is_not_used(self):
+        self.last_modified = "Sun, 29 Nov 2026 00:00:00 GMT"
+        self.inputs()
+        rec_p = self.out / "shared-inputs.json"
+        rec = json.loads(rec_p.read_text())
+        rec.update(ok=False, error="made-up failure")
+        rec_p.write_text(json.dumps(rec))
+        run = self.state_job(self.out)
+        self.assertEqual(self.qrank.read_bytes(), b"old ranks")    # the store's copy
+        self.assertEqual(run["shared_inputs"]["used"], [])
+        self.assertIn("the inputs job failed (made-up failure)", run["shared_inputs"]["note"])
+
+    def test_an_out_folder_that_is_not_its_own_is_refused(self):
+        for bad in (self.tmp / "store", weekly.DATA, self.tmp / "elsewhere"):
+            with self.assertRaises(SystemExit) as cm:
+                quiet(weekly.cmd_inputs, argparse.Namespace(store=str(self.tmp / "store"), store_release=None,
+                                                            out=str(bad)))
+            self.assertIn("give a folder of its own inside data/", str(cm.exception))
+        self.assertTrue((self.tmp / "store" / "inputs.json").is_file())   # the store is untouched
+
     def test_run_without_the_shared_folder_uses_the_stores_copies(self):
         run = self.state_job(self.tmp / "no-such-folder")
         self.assertEqual(self.qrank.read_bytes(), b"old ranks")
@@ -1874,6 +2162,17 @@ class SharedInputs(WeeklyTest):
         self.assertEqual([it["name"] for it in per_state], [it["name"] for it in weekly.items() if it.get("per_state")])
         self.assertIsNone(every)                                  # without the option: every item, as before
         self.assertEqual(self.steps, ["refresh-qrank.csv.gz"])     # only the run without the option asked
+
+
+# ==================================================================== the command line
+class CommandLine(unittest.TestCase):
+    def test_run_help_names_the_first_publish_rule(self):
+        buf = io.StringIO()
+        with mock.patch.object(sys, "argv", ["weekly.py", "run", "--help"]), contextlib.redirect_stdout(buf):
+            with self.assertRaises(SystemExit) as cm:
+                weekly.main()
+        self.assertEqual(cm.exception.code, 0)
+        self.assertIn("every state counts as a first publish", " ".join(buf.getvalue().split()))
 
 
 # ==================================================================== the system packages

@@ -52,14 +52,16 @@ A run of one state (the workflow's job per state) takes what other jobs of the s
                         state's .poly) instead of Geofabrik; the MD5 is checked, the header's day is the
                         snapshot.
   --routing-from DIR    the state's routing pack from DIR/<state>/ instead of building the routing part;
-                        DIR/routing-report.json is the routing build's report. No such folder fails the run.
+                        DIR/routing-report.json, the routing build's report, must say its cut is "ok". A
+                        missing folder or report, or another cut, fails the run.
   --created-utc T       the packs' creation time (YYYY-MM-DDThh:mm:ssZ) instead of this run's start, so every
                         pack of one workflow run has the same version.
   --shared-inputs DIR   the shared inputs the inputs command refreshed (DIR/shared-inputs.json) are put over
                         the ones restored from the store, and the shared inputs are not refreshed here (the
                         state's own ones still are). A missing folder or file: the store's copies are used.
 run always writes data/out/result.json for a run of one state (also when it failed: the stage and the
-error) and, when the run passed, the state's inputs that differ from the store's under data/out/inputs-out/.
+error) and, in a job of one state (--extracts-from or --routing-from) that passed, the state's inputs
+that differ from the store's under data/out/inputs-out/.
 setup --mapd-from DIR copies Mapd's program and its record (mapd, mapd.json) from DIR first; Mapd's
 setup then builds it only when the copy is missing or not built from the pinned source.
 
@@ -201,13 +203,16 @@ def state_info(st: str) -> dict:
     return info
 
 
-def states() -> list[str]:
-    st = CONFIG["states"]
-    # a run of chosen states (the workflow's "states" input, e.g. "ca" for the California trial,
-    # beamline docs/next-round.md item 48); each must be a state of the state table
+def chosen_states() -> list[str]:
+    """The states of this run as given, not checked: config "states", or a run of chosen states (the
+    workflow's "states" input, e.g. "ca" for the California trial, beamline docs/next-round.md item 48)."""
     only = os.environ.get("BEAMLINE_STATES", "").strip()
-    if only:
-        st = [s.strip() for s in only.split(",") if s.strip()]
+    return [s.strip() for s in only.split(",") if s.strip()] if only else list(CONFIG["states"])
+
+
+def states() -> list[str]:
+    """chosen_states(), each of them a state of the state table."""
+    st = chosen_states()
     table = state_table()
     bad = [s for s in st if s not in table]
     if not st or bad:
@@ -600,14 +605,16 @@ def export_inputs(its: list[dict], idx: dict, dest: Path) -> dict:
 
 def use_shared_inputs(run: dict, folder: Path) -> None:
     """The shared inputs the inputs command refreshed (folder/shared-inputs.json "assets") put over the
-    ones restored from the store, each checked against its record. A missing folder or file means that
-    nothing was refreshed: the store's copies are used."""
+    ones restored from the store, each checked against its record. A missing folder or file, or a record
+    of an inputs command that failed ("ok": false), means the store's copies are used."""
     rec_p = folder / "shared-inputs.json"
-    if not rec_p.is_file():
-        run["shared_inputs"] = {"used": [], "note": f"no {rec_p.name} in {rel(folder)}: the store's copies are used"}
+    rec = json.loads(rec_p.read_text(encoding="utf-8")) if rec_p.is_file() else None
+    note = (f"no {rec_p.name} in {rel(folder)}" if rec is None
+            else f"the inputs job failed ({rec.get('error')})" if rec.get("ok") is not True else None)
+    if note:
+        run["shared_inputs"] = {"used": [], "note": f"{note}: the store's copies are used"}
         print(f"== shared inputs: {run['shared_inputs']['note']}", flush=True)
         return
-    rec = json.loads(rec_p.read_text(encoding="utf-8"))
     shared = {it["name"]: it for it in shared_items()}
     used = []
     for name, r in sorted((rec.get("assets") or {}).items()):
@@ -721,7 +728,7 @@ def share_mapd(dest: Path) -> dict:
         for n in MAPD_FILES:
             shutil.copyfile(MAPD_TOOL / n, dest / n)
     except (OSError, ValueError) as e:
-        return {"ok": False, "why": f"{type(e).__name__}: {e}"}
+        return {"ok": False, "why": error_text(e)}
     return {"ok": True, "files": [f"{dest.name}/{n}" for n in MAPD_FILES]}
 
 
@@ -1256,21 +1263,26 @@ def take_extracts(run: dict, folder: Path) -> str:
 
 def take_routing_packs(run: dict, folder: Path) -> None:
     """Each state's routing pack cut by the workflow's routing job, folder/<st>/, moved to where the pack
-    assembly reads it (data/routing/packs/<st>/); folder/routing-report.json is that build's report.
-    A state without its folder fails the run: its cut failed, or it was left out of the build."""
+    assembly reads it (data/routing/packs/<st>/). That build's report, folder/routing-report.json, must say
+    the state's cut is "ok" (no pack of another build): else the run fails before anything is moved."""
+    report = folder / "routing-report.json"
+    rep = read_json_or_none(report)
+    if not isinstance(rep, dict):
+        raise SystemExit(f"the routing job's folder {rel(folder)} has no routing-report.json that can be read")
+    cuts = rep.get("states") if isinstance(rep.get("states"), dict) else {}
     for st in states():
-        src = folder / st
-        if not (src / "manifest.json").is_file():
-            raise SystemExit(f"this run has no routing pack for {st} (no {st}/manifest.json in {rel(folder)}): its cut "
-                             f"failed or it was left out of the routing build (data/out/routing-report.json of the "
-                             f"routing job says which)")
+        c = cuts.get(st)
+        why = ("its routing report does not name it (left out of the routing build)" if not isinstance(c, dict)
+               else f"its cut is {c.get('cut')!r} in its routing report ({c.get('error')})" if c.get("cut") != "ok"
+               else f"no {st}/manifest.json in {rel(folder)}" if not (folder / st / "manifest.json").is_file() else None)
+        if why:
+            raise SystemExit(f"this run has no routing pack for {st}: {why}")
+    for st in states():
         dest = DATA / "routing" / "packs" / st
         remove(dest)
         dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(src), str(dest))
-    report = folder / "routing-report.json"
-    run["routing_pack"] = {"source": "routing-job", "folder": rel(folder),
-                           "report": str(report) if report.is_file() else None}
+        shutil.move(str(folder / st), str(dest))
+    run["routing_pack"] = {"source": "routing-job", "folder": rel(folder), "report": repo_arg(report)}
     save_run(run)
 
 
@@ -1278,22 +1290,23 @@ def routing_report_of(run: dict) -> Path | None:
     """The routing build's report this run has: the routing job's (take_routing_packs), else the routing
     builder's own when this run built the routing part; None when there is none."""
     if "routing_pack" in run:
-        p = run["routing_pack"].get("report")
-        return Path(p) if p and Path(p).is_file() else None
+        p = REPO / run["routing_pack"]["report"]
+        return p if p.is_file() else None
     p = DATA / "routing" / "packs" / "report.json"
     return p if p.is_file() else None
 
 
+GRAPH_NAME = re.compile(r"[a-z0-9-]+")   # a graph name the routing builder gives: "pa-oh", "us51"
+
+
 def routing_work_files(snap: str, graph_states: list[str]) -> list[Path]:
     """The routing build's work files: its tiles, their tar and the graph's input. The graph's name is the
-    one the routing builder's report gives, else (no report) the states joined by "-"."""
-    rep = DATA / "routing" / "packs" / "report.json"
-    name = "-".join(graph_states)
-    if rep.is_file():
-        try:
-            name = json.loads(rep.read_text(encoding="utf-8")).get("graph_name") or name
-        except ValueError:
-            pass
+    one the routing builder's report gives when it is a plain name (GRAPH_NAME), else the states joined by
+    "-" (no report, or a name that could point elsewhere)."""
+    rep = read_json_or_none(DATA / "routing" / "packs" / "report.json")
+    name = rep.get("graph_name") if isinstance(rep, dict) else None
+    if not (isinstance(name, str) and GRAPH_NAME.fullmatch(name)):
+        name = "-".join(graph_states)
     return [DATA / "routing/build/valhalla_tiles", DATA / "routing/build/valhalla_tiles.tar",
             DATA / f"routing/osm/{name}-{snap}.osm.pbf"]
 
@@ -1330,6 +1343,7 @@ def build_parts(run: dict, keep_work: bool) -> dict:
         if not keep_work:
             remove(DATA / "map/work/tmp", DATA / f"map/work/raw-v2/{st}-{snap}-z14.pmtiles")
     if "routing_pack" not in run:  # else the workflow's routing job built it (take_routing_packs)
+        remove(DATA / "routing" / "packs" / "report.json")   # an earlier build's report is never read as this one's
         step(run, "routing", [py("routing"), "packbuilder/routing/build.py", "all"], env)
         if not keep_work:
             remove(*routing_work_files(snap, states()))
@@ -1473,20 +1487,26 @@ def check_comma(run: dict) -> str | None:
 def state_check(run: dict, st: str, pack: Path, report: Path | None, first: bool) -> dict:
     """build/check_state.py: the pack against the state table (search counties and top place, house
     numbers per county, map bounds and zooms, routing levels and graph build, the search box). Fails when
-    it wrote no report; for a state's first publish, a skipped check counts as failed too."""
+    it wrote no report, or one not in its form; for a state's first publish, a skipped check counts as
+    failed too. Its paths are given relative to the repository (its report echoes them)."""
     out = OUT / "checks" / f"state-{st}.json"
     out.unlink(missing_ok=True)
-    rc = step(run, f"check-state-{st}", [sys.executable, "build/check_state.py", "--table", str(state_table_file()),
-                                         "--state", st, "--pack", str(pack), "--search-db", str(pack / "search.sqlite"),
-                                         "--addresses-db", str(pack / "addresses.sqlite")]
-              + (["--routing-report", str(report)] if report else []) + ["--out", str(out)], check=False)
+    rc = step(run, f"check-state-{st}", [sys.executable, "build/check_state.py", "--table", repo_arg(state_table_file()),
+                                         "--state", st, "--pack", repo_arg(pack),
+                                         "--search-db", repo_arg(pack / "search.sqlite"),
+                                         "--addresses-db", repo_arg(pack / "addresses.sqlite")]
+              + (["--routing-report", repo_arg(report)] if report else []) + ["--out", repo_arg(out)], check=False)
     try:
         rep = json.loads(out.read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
         return {"ok": False, "why": f"check_state.py (exit {rc}) left no report that can be read ({type(e).__name__})"}
+    if not (isinstance(rep, dict) and all(isinstance(rep.get(k, []), list) for k in ("failed", "skipped", "checks"))
+            and all(isinstance(c, dict) for c in rep.get("checks", []))):
+        return {"ok": False, "why": f"check_state.py (exit {rc}) wrote a report not in its form (an object with "
+                                    f"lists failed, skipped and checks of objects)"}
     res = {"ok": rep.get("ok") is True, "failed": rep.get("failed", []), "skipped": rep.get("skipped", [])}
-    for c in rep.get("checks") or []:
-        if c.get("name") == "routing_levels" and "tiles_by_level" in (c.get("numbers") or {}):
+    for c in rep.get("checks", []):
+        if c.get("name") == "routing_levels" and isinstance(c.get("numbers"), dict) and "tiles_by_level" in c["numbers"]:
             res["routing_tiles_by_level"] = c["numbers"]["tiles_by_level"]
     if first and res["skipped"]:
         res.update(ok=False, why=f"the state's first publish needs every check, and {', '.join(res['skipped'])} "
@@ -1661,9 +1681,20 @@ def folder_option(a, name: str) -> Path | None:
 
 
 def error_text(e: BaseException) -> str:
+    """An exception as one line for a report that is uploaded: paths in it relative to the repository."""
     if isinstance(e, SystemExit) and isinstance(e.code, str):
-        return e.code
-    return f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
+        text = e.code
+    else:
+        text = f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
+    for root in sorted({str(REPO), str(Path(REPO).resolve())}, key=len, reverse=True):
+        text = text.replace(root + os.sep, "").replace(root, ".")
+    return text
+
+
+def repo_arg(p: Path) -> str:
+    """p relative to the repository's root, the folder every step runs in: for a command whose output, or
+    a record that, is uploaded (no absolute path of the machine)."""
+    return Path(os.path.relpath(Path(p).resolve(), Path(REPO).resolve())).as_posix()
 
 
 def read_json_or_none(p: Path):
@@ -1680,18 +1711,19 @@ def site_entry(path: Path, st: str) -> dict | None:
     return next((p for p in packs or [] if isinstance(p, dict) and p.get("id") == f"us-{st}"), None)
 
 
-def write_result(run: dict, idx: dict | None, failure: tuple[str, str] | None) -> None:
+def write_result(run: dict, idx: dict | None, failure: tuple[str, str] | None, export: bool) -> None:
     """data/out/result.json (beamline-state-result/1) of a run of one state, whatever its end: whether it
     passed, else the stage that failed and why, its checks, pack and catalog entries, sizes, steps and the
-    address downloads' counts. When it passed, its per-state inputs that differ from the store's index go
-    to data/out/inputs-out/ (with inputs-out.json, their index records). Never raises."""
+    address downloads' counts. With export (a job of one state, whose inputs publish cannot pack) and when
+    it passed, its per-state inputs that differ from the store's index go to data/out/inputs-out/ (with
+    inputs-out.json, their index records). Never raises."""
     try:
         if len(run.get("states") or []) != 1:
             return
         st = run["states"][0]
         ok = failure is None and run.get("checks_passed") is True
         inputs_out, inputs_error = [], None
-        if ok and idx is not None:
+        if ok and export and idx is not None:
             try:
                 dest = OUT / "inputs-out"
                 assets = export_inputs([it for it in items() if it.get("per_state")], idx, dest)
@@ -1735,23 +1767,26 @@ def cmd_run(a) -> None:
     extracts_from, routing_from, shared_from = (folder_option(a, k) for k in
                                                 ("extracts_from", "routing_from", "shared_inputs"))
     created = getattr(a, "created_utc", None)
-    if created:
-        try:
-            datetime.strptime(created, TIME_FORMAT)
-        except ValueError:
-            raise SystemExit(f"--created-utc {created!r}: expected YYYY-MM-DDThh:mm:ssZ") from None
+    # a job of one state of the workflow: its own per-state inputs go out with its result (write_result)
+    job_of_one_state = extracts_from is not None or routing_from is not None
     store = Store(a.store, a.store_release)
     remove(OUT)
     started = now_utc()
-    run = {"format": "beamline-weekly-run/1", "started_utc": iso(started), "states": states(),
+    run = {"format": "beamline-weekly-run/1", "started_utc": iso(started), "states": chosen_states(),
            "checks_passed": False, "comma": {"ok": None}}
-    if created:
-        run["created_utc"] = created
-    save_run(run)
-    # the stage a failure is reported under in result.json: inputs, extracts, routing, build, assemble,
-    # checks, catalog
-    stage, idx, failure = "inputs", None, None
+    # the stage a failure is reported under in result.json: options, inputs, extracts, routing, build,
+    # assemble, checks, catalog
+    stage, idx, failure = "options", None, None
     try:
+        if created:
+            try:
+                datetime.strptime(created, TIME_FORMAT)
+            except ValueError:
+                raise SystemExit(f"--created-utc {created!r}: expected YYYY-MM-DDThh:mm:ssZ") from None
+            run["created_utc"] = created
+        run["states"] = states()
+        save_run(run)
+        stage = "inputs"
         idx = restore_inputs(run, store)
         if shared_from is not None:
             use_shared_inputs(run, shared_from)
@@ -1799,7 +1834,7 @@ def cmd_run(a) -> None:
         failure = (stage, error_text(e))
         raise
     finally:
-        write_result(run, idx, failure)
+        write_result(run, idx, failure, job_of_one_state)
 
 
 # ------------------------------------------------------------------ the workflow's routing job and inputs job
@@ -1847,13 +1882,18 @@ def in_memory_group(name: str, cmd: list, env: dict, memory_max: str) -> tuple[l
             str(REPO), "env", *(f"{k}={v}" for k, v in {**kept, **env}.items()), *(str(c) for c in cmd)]
 
     def kill(proc: subprocess.Popen) -> None:
-        try:
-            subprocess.run(["sudo", "-n", "systemctl", "kill", "--signal=SIGKILL", f"{unit}.scope"],
-                           capture_output=True, timeout=60)
-        except (OSError, subprocess.SubprocessError):
-            pass
+        stop_scope(unit)
         kill_group(proc)
     return full, kill, end
+
+
+def stop_scope(unit: str) -> None:
+    """Every process of a memory group (in_memory_group) killed through its scope."""
+    try:
+        subprocess.run(["sudo", "-n", "systemctl", "kill", "--signal=SIGKILL", f"{unit}.scope"],
+                       capture_output=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        pass
 
 
 def group_numbers(end: Path) -> dict:
@@ -1872,18 +1912,34 @@ def group_numbers(end: Path) -> dict:
     return out
 
 
+def emptied_out(value: str, *reads: Path | None) -> Path:
+    """The --out folder of routing and inputs, which is emptied first: a folder of its own inside data/,
+    neither data/osm nor a folder the command reads (reads) nor one holding them. SystemExit otherwise,
+    before anything is touched."""
+    out, data = Path(value).expanduser().resolve(), DATA.resolve()
+    kept = [data / "osm", *(Path(p).resolve() for p in reads if p)]
+    if data not in out.parents or any(out == k or out in k.parents for k in kept):
+        raise SystemExit(f"--out {value}: give a folder of its own inside data/ (not data/ itself, data/osm, the "
+                         f"extracts or the store): it is emptied first")
+    return out
+
+
+def builder_states(b: dict) -> dict:
+    """The routing builder's report's "states"; an entry that is not an object counts as a failed cut."""
+    sts = b.get("states") if isinstance(b.get("states"), dict) else {}
+    return {st: e if isinstance(e, dict) else {"cut": "failed", "error": "its entry of the routing builder's report "
+                                                                          "is not an object"} for st, e in sts.items()}
+
+
 def cmd_routing(a) -> None:
     """The workflow's routing job: one routing graph of the given states, cut into one pack per state."""
     t0 = time.time()
     deadline = t0 + ROUTING_DEADLINE_S
-    table = state_table()
     given = [s.strip() for s in a.states.split(",") if s.strip()]
-    bad = [s for s in given if s not in table]
-    if not given or bad or len(set(given)) != len(given):
-        raise SystemExit(f"--states {a.states!r}: give each state of the state table once ({bad or 'repeated'})")
     rcfg = CONFIG["routing"]
-    src, out = Path(a.extracts_from).expanduser().resolve(), Path(a.out).expanduser().resolve()
+    src = Path(a.extracts_from).expanduser().resolve()
     store = Store(a.store, a.store_release or (None if a.store else "inputs"))
+    out = emptied_out(a.out, src, store.folder)
     report_path, builder_report = OUT / "routing-report.json", DATA / "routing" / "packs" / "report.json"
     remove(out, report_path, builder_report)   # an earlier build's report is never read as this one's
     run = {"format": "beamline-routing-run/1", "started_utc": iso(now_utc()), "states": given}
@@ -1894,6 +1950,10 @@ def cmd_routing(a) -> None:
            "min_free_disk_mb": None, "threads": rcfg["threads"], "memory_max": rcfg.get("memory_max"),
            "deadline_s": ROUTING_DEADLINE_S}
     try:
+        table = state_table()
+        bad = [s for s in given if s not in table]
+        if not given or bad or len(set(given)) != len(given):
+            raise SystemExit(f"--states {a.states!r}: give each state of the state table once ({bad or 'repeated'})")
         # the extracts: each MD5 checked; one map time for the whole graph (a merge of extracts of
         # different times would keep both versions of an object that changed in between)
         found = {}
@@ -1946,9 +2006,10 @@ def cmd_routing(a) -> None:
                 raise SystemExit(f"the routing build's deadline of {ROUTING_DEADLINE_S // 60} minutes passed in its "
                                  f"step {name}: it was stopped")
             if rc != 0:
+                group = "" if end is None or end.is_file() else ": its memory group did not start (sudo systemd-run)"
                 raise SystemExit(f"the routing build's step {name} failed (exit {rc}"
                                  + (", stopped for memory" if rec.get("oom_kill") else "")
-                                 + f"); log data/out/logs/routing-{name}.log")
+                                 + f"){group}; log data/out/logs/routing-{name}.log")
             if name == "inputs" and len(built) > 1:
                 # the builder has merged them into the graph's input; no later step reads them
                 for st in built:
@@ -1958,8 +2019,9 @@ def cmd_routing(a) -> None:
         if not isinstance(b, dict):
             raise SystemExit("the routing builder left no report that can be read (data/routing/packs/report.json)")
         shards = int(rcfg["shards"])
+        cuts = builder_states(b)
         for st in built:
-            s = (b.get("states") or {}).get(st) or {"cut": "failed", "error": "not in the routing builder's report"}
+            s = cuts.get(st) or {"cut": "failed", "error": "not in the routing builder's report"}
             folder = DATA / "routing" / "packs" / st
             if s.get("cut") != "ok" or not (folder / "manifest.json").is_file():
                 rep["failed_cuts"][st] = s.get("error") or "no pack folder"
@@ -1983,7 +2045,7 @@ def cmd_routing(a) -> None:
             rep["shared_tiles"], rep["pair_check"] = b.get("shared_tiles") or [], b.get("pair_check") or []
             shard_of = {st: int(k) for k, v in rep["shards"].items() for st in v}
             rep["states"] = {st: {**s, **({"rshard": shard_of[st]} if st in shard_of else {})}
-                             for st, s in (b.get("states") or {}).items()}
+                             for st, s in builder_states(b).items()}
             for st, s in rep["states"].items():
                 if s.get("cut") != "ok" and st not in rep["failed_cuts"]:
                     rep["failed_cuts"][st] = s.get("error") or "failed"
@@ -2005,7 +2067,7 @@ def cmd_inputs(a) -> None:
     """The workflow's inputs job: the shared inputs restored, refreshed and the changed ones packed into
     --out for the state jobs, with shared-inputs.json always written; Mapd's program and record beside them."""
     store = Store(a.store, a.store_release)
-    out = Path(a.out).expanduser().resolve()
+    out = emptied_out(a.out, store.folder)
     remove(out)
     out.mkdir(parents=True)
     run = {"format": "beamline-inputs-run/1", "started_utc": iso(now_utc())}
@@ -2428,7 +2490,9 @@ def main() -> None:
         g = x.add_mutually_exclusive_group(required=x is not t)   # routing: the release "inputs" when neither
         g.add_argument("--store", help="a folder holding the kept inputs")
         g.add_argument("--store-release", help="a GitHub release holding the kept inputs (e.g. inputs)")
-    r.add_argument("--previous-catalog", help="the published catalog.json to compare sizes with (a file)")
+    r.add_argument("--previous-catalog", help="the published catalog.json to compare sizes with (a file). Without "
+                   "it (or, with --store-release, the published one) every state counts as a first publish: every "
+                   "check is required, none may be skipped")
     r.add_argument("--allow-smaller", action="store_true", help="pass the 'not much smaller' check")
     r.add_argument("--keep-work", action="store_true", help="keep the builders' work files (more disk)")
     r.add_argument("--extracts-from", metavar="DIR", help="the extracts the fetch job handed over (DIR/extract-<state>/)")
@@ -2438,10 +2502,10 @@ def main() -> None:
     g = p.add_mutually_exclusive_group(required=True)
     g.add_argument("--github", action="store_true")
     g.add_argument("--local", help="a folder laid out like GitHub Releases")
-    i.add_argument("--out", required=True, help="the folder for shared-inputs.json and the refreshed inputs")
+    i.add_argument("--out", required=True, help="the folder for shared-inputs.json and the refreshed inputs (inside data/; emptied first)")
     t.add_argument("--extracts-from", metavar="DIR", required=True, help="DIR/extract-<state>/ of every state")
     t.add_argument("--states", required=True, help="the states of the graph, comma-separated (their order sets the shards)")
-    t.add_argument("--out", required=True, help="the folder for the cut packs, OUT/<shard>/<state>/")
+    t.add_argument("--out", required=True, help="the folder for the cut packs, OUT/<shard>/<state>/ (inside data/; emptied first)")
     sub.add_parser("cleanup-drafts")
     sub.add_parser("comma-status")
     a = ap.parse_args()
