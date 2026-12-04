@@ -999,14 +999,15 @@ not break across two lines in the banner; the results view shows at most the 20 
     Pennsylvania, Ohio and California; (2) runs that publish nothing of all states, in waves of about
     eight, until every state passes; (3) publishing in the order above, then a check of two
     neighbouring states in the app.
-    *Built (2026-12-04, on a development branch; nothing of it has run on GitHub yet, and nothing is
-    published by it):* one state table of the 50 states and the District of Columbia, made from
+    *Built (2026-12-04, on a development branch; tried on a branch of the packs repository, see
+    *Tried* below; nothing is published by it):* one state table of the 50 states and the District of Columbia, made from
     Census files and OpenStreetMap's boundary relation ids (`packbuilder/states/states.json`), which
     every builder reads instead of its own list; and the weekly workflow as a chain of jobs: `plan`
     (the states, whether the run publishes, and one OpenStreetMap day for the whole run, chosen by
     asking Geofabrik whether the checksum files of three sample states exist for that day),
     `fetch1` to `fetch4` (up to four levels, each on fresh machines for what the levels before could
-    not fetch; at most 8 states a machine, at most 4 machines at once), `ready`, `inputs` (the shared
+    not fetch; at most 8 states a machine, at most 4 machines at once; these jobs and `plan` run on
+    GitHub's free ARM machines, see *Tried*), `ready`, `inputs` (the shared
     inputs and the comma side's Mapd tool, once a run), `routing`, `state` (one job per state, at
     most 8 at once: map, search, house numbers, the pack and its checks) and `publish`, or
     `dry-publish` on every other run. A state that is not fetched, not cut, or whose build or checks
@@ -1042,7 +1043,23 @@ not break across two lines in the banner; the results view shows at most the 20 
     In `comma.json` a state's entry may name an earlier build than `catalog.json` names (a state
     whose comma side failed keeps its earlier entry) or be absent (a state whose comma files were
     never built). The comma side's Mapd source is fetched from its GitLab address, since the GitHub
-    one no longer answers. The publish job's code is written and still being checked.
+    one no longer answers. The publish job's code is written and reviewed (its tests place a fault at
+    every command of a publish and check that no published catalog names a missing or draft
+    release); it has not published anything, and its first real use waits for the owner's yes.
+    *Tried (2026-12-04, on a branch of the packs repository, publishing nothing):* (1) The first run
+    fetched nothing: all four fetch levels landed on machines that Geofabrik refuses. Over two runs
+    every refused machine (6 of 6) was one GitHub hosts in Amazon's cloud and every machine that
+    connected was one it hosts in Microsoft's; the standard label gives either. `plan` and the fetch
+    jobs now run on GitHub's free ARM machines, and all 10 of those in the next two runs connected.
+    That is an observation, not a promise, so the four levels stay. (2) Pennsylvania's roads alone:
+    the extract (352 MB) fetched in under 5 minutes, the graph built in about 5 minutes, the routing
+    pack is 585 MB. (3) Pennsylvania, Ohio and California as one graph: the three extracts (2.0 GB)
+    fetched in 31 minutes on one machine; the routing job took 21 minutes; the routing packs are
+    635 MB, 645 MB and 1,296 MB; a route across the Ohio-Pennsylvania line planned (518 km), and the
+    15 tiles the two states share are identical in both packs. What these runs do not say yet is
+    how much memory a graph needs: the figure they recorded also counts the builder's mapped
+    temporary files (17.8 GB on a machine with 16 GB), so a count of private memory was added for
+    the runs to come. Whether the graph of all 51 states fits is still not measured.
 
 49. **The app audit's findings** (the owner, 2026-11-26: "have some sonnet agent rip apart the app for
     issues, bugs, odd functions that don't flow well, etc. I'd like to know how we can improve what we
