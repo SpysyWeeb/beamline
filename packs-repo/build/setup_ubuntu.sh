@@ -8,12 +8,14 @@
 #                              fetches Mapd's source at the pinned StarPilot commit
 #   gcc, pkg-config,           Mapd's build (the comma files, packbuilder/comma/mapd.py setup): cgo needs
 #   zlib1g-dev                 a C compiler, and Mapd's gzip library asks pkg-config for zlib's headers
+#   osmium-tool                the routing graph of several states: `osmium merge` joins their extracts
 set -eu
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends python3.12-venv openjdk-25-jdk-headless git ca-certificates \
-  gcc libc6-dev pkg-config zlib1g-dev >/dev/null
+  gcc libc6-dev pkg-config zlib1g-dev osmium-tool >/dev/null
 python3.12 --version
 java -version 2>&1 | head -n 1
 gcc --version | head -n 1
 pkg-config --modversion zlib
+osmium --version | head -n 1
