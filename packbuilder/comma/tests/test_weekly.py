@@ -22,6 +22,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import types
@@ -64,13 +65,15 @@ class FakeSteps:
     weekly.step running a command that sleeps, under the time limit it was given. Every call is
     recorded, with its time limit (self.limits)."""
 
-    def __init__(self, fail=(), broken=(), missing=(), catalog_check_fails=False, hang=()):
+    def __init__(self, fail=(), broken=(), missing=(), catalog_check_fails=False, hang=(), state_skipped=()):
         self.calls, self.fail, self.broken, self.missing = [], set(fail), set(broken), set(missing)
         self.catalog_check_fails, self.hang, self.limits = catalog_check_fails, set(hang), {}
+        self.cmds, self.state_skipped = {}, list(state_skipped)
 
     def __call__(self, run, name, cmd, env=None, check=True, time_limit_s=None):
         self.calls.append(name)
         self.limits[name] = time_limit_s
+        self.cmds[name] = [str(c) for c in cmd]
         if name in self.hang:
             return REAL_STEP(run, name, SLEEPER, env, check, time_limit_s)
         weekly.LOGS.mkdir(parents=True, exist_ok=True)
@@ -121,7 +124,21 @@ class FakeSteps:
             return 0
         if script.endswith("build/check_routes.py"):
             Path(arg("--out")).parent.mkdir(parents=True, exist_ok=True)
-            Path(arg("--out")).write_text(json.dumps({"summary": {"ok": True}}))
+            summary = {"ok": True}
+            if "--generated-from" in args:
+                summary["generated"] = {"ok": True, "trips": 5, "passed": 5, "need": 4}
+            Path(arg("--out")).write_text(json.dumps({"summary": summary}))
+            return 0
+        if script.endswith("packbuilder/pack/assemble.py"):      # the made-up pack, whatever the parts
+            fixtures.fake_pack(weekly.OUT / "packs" / f"us-{args[0]}")
+            return 0
+        if script.endswith("build/check_state.py"):              # the pack against the state table: passed
+            Path(arg("--out")).parent.mkdir(parents=True, exist_ok=True)
+            checks = [{"name": "routing_levels", "result": "passed",
+                       "numbers": {"tiles_by_level": {"0": 1, "1": 4, "2": 60}}}]
+            checks += [{"name": n, "result": "skipped", "why": "made up"} for n in self.state_skipped]
+            Path(arg("--out")).write_text(json.dumps({"state": "PA", "ok": True, "failed": [],
+                                                      "skipped": self.state_skipped, "checks": checks}))
             return 0
         return 0
 
@@ -478,6 +495,74 @@ class RunKeepsTheCommaSideApart(WeeklyTest):
         self.assertFalse(rec["ok"])
         self.assertIn("time limit of 1 s", rec["error"])
         self.assertIn("ran past its time limit", (weekly.COMMA_DATA / "setup-mapd.log").read_text(encoding="utf-8"))
+
+    # ---------------------------------------------------------------- result.json, whatever the run's end
+    def result(self) -> dict:
+        return json.loads((weekly.OUT / "result.json").read_text(encoding="utf-8"))
+
+    def test_result_of_a_good_run(self):
+        self.patch(weekly, "REPO", self.tmp)                    # the per-state inputs live under the test's folder
+        zip_ = weekly.DATA / "addresses-pa" / "download" / "county.zip"
+        zip_.parent.mkdir(parents=True)
+        zip_.write_bytes(b"made-up census file")
+        self.run_build(FakeSteps())
+        r = self.result()
+        cat = json.loads((weekly.OUT / "site" / "catalog" / "catalog.json").read_text(encoding="utf-8"))
+        comma = json.loads((weekly.OUT / "site" / "catalog" / "comma.json").read_text(encoding="utf-8"))
+        self.assertEqual((r["format"], r["state"], r["pack_id"], r["pack_version"]),
+                         ("beamline-state-result/1", "pa", "us-pa", 202611211859))
+        self.assertEqual((r["ok"], r["failed_stage"], r["error"]), (True, None, None))
+        self.assertEqual(r["checks"], self.run_json()["checks"])
+        self.assertTrue(r["checks"]["pa"]["ok"])
+        self.assertIs(r["first_publish"], True)                 # no published catalog to compare with
+        self.assertEqual((r["graph_build"], r["osm_snapshot"]), ("test", "2026-11-20"))
+        self.assertEqual(r["catalog_entry"], cat["packs"][0])
+        self.assertEqual((r["comma_ok"], r["comma_entry"]), (True, comma["packs"][0]))
+        self.assertEqual(r["sizes"]["parts"], self.run_json()["packs"]["pa"]["parts"])
+        self.assertEqual(r["sizes"]["transfer_bytes"], self.run_json()["catalog"]["packs"][0]["transfer_bytes"])
+        self.assertIn({"name": "check-state-pa", "wall_s": None, "peak_mib": None}, r["steps"])
+        self.assertIsNone(r["downloads"])                        # no address download report
+        # the state's input that the store lacks, packed as the store keeps it, with its index record
+        self.assertEqual(r["inputs_out"], ["addresses-pa-download.tar"])
+        out = weekly.OUT / "inputs-out"
+        with tarfile.open(out / "addresses-pa-download.tar") as t:
+            self.assertEqual(t.getnames(), ["download/county.zip"])
+        rec = json.loads((out / "inputs-out.json").read_text())["assets"]["addresses-pa-download.tar"]
+        self.assertEqual((rec["path"], rec["kind"], rec["identity"]),
+                         ("data/addresses-pa", "dir", weekly.item_identity(
+                             next(it for it in weekly.items() if it["name"] == "addresses-pa-download.tar"))[0]))
+
+    def test_result_with_the_address_downloads_and_a_failed_comma_side(self):
+        downloads = {"format": "beamline-address-downloads/1",
+                     "census": {"files": 3, "bytes": 1200, "seconds": 4.5, "retries": 1, "failed": 0}}
+        p = weekly.DATA / "addresses-pa" / "reports" / "downloads.json"
+        p.parent.mkdir(parents=True)
+        p.write_text(json.dumps(downloads))
+        self.run_build(FakeSteps(fail={"comma-roads-pa"}))
+        r = self.result()
+        self.assertEqual(r["downloads"], downloads)
+        self.assertEqual((r["ok"], r["comma_ok"], r["comma_entry"]), (True, False, None))   # the phone's side passed
+
+    def test_result_of_a_failed_stage(self):
+        def fetch(run, store=None):
+            raise SystemExit("Geofabrik: made-up failure")
+        self.patch(weekly, "fetch_extracts", fetch)
+        with self.assertRaises(SystemExit):
+            self.run_build(FakeSteps())
+        r = self.result()
+        self.assertEqual((r["ok"], r["failed_stage"], r["error"]), (False, "extracts", "Geofabrik: made-up failure"))
+        self.assertEqual((r["pack_version"], r["catalog_entry"], r["inputs_out"], r["first_publish"]),
+                         (None, None, [], None))
+
+    def test_result_of_a_failed_check(self):
+        with self.assertRaises(SystemExit):
+            self.run_build(FakeSteps(fail={"check-read-pack-pa"}))
+        r = self.result()
+        self.assertEqual((r["ok"], r["failed_stage"]), (False, "checks"))
+        self.assertIn("a check failed", r["error"])
+        self.assertFalse(r["checks"]["pa"]["ok"])
+        self.assertEqual(r["pack_version"], 202611211859)
+        self.assertIsNone(r["catalog_entry"])                    # no site was written
 
 
 # ==================================================================== publish: the comma gate
@@ -1039,6 +1124,756 @@ class ExtractFallback(WeeklyTest):
         with self.assertRaises(SystemExit) as cm:
             quiet(weekly.fetch_extracts, {})
         self.assertIn("none listed", str(cm.exception))
+
+
+# ==================================================================== the state table
+def made_up_table(path: Path, **states) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"format": "beamline-states/1", "states": {
+        k: {"name": v, "slug": v.lower(), "usps": k.upper()} for k, v in states.items()}}))
+
+
+class ChosenStates(WeeklyTest):
+    """A test that sets BEAMLINE_STATES (the workflow's chosen states) gets the variable back as it was."""
+
+    def setUp(self):
+        super().setUp()
+        self.old_states = os.environ.pop("BEAMLINE_STATES", None)
+
+    def tearDown(self):
+        os.environ.pop("BEAMLINE_STATES", None)
+        if self.old_states is not None:
+            os.environ["BEAMLINE_STATES"] = self.old_states
+        super().tearDown()
+
+
+class StateTable(ChosenStates):
+    def test_the_first_layout_that_has_the_table(self):
+        packs_repo = self.tmp / "packs" / "packbuilder" / "states" / "states.json"   # the packs repository's root
+        app_repo = self.tmp / "packbuilder" / "states" / "states.json"               # one level above packs-repo/
+        self.patch(weekly, "STATES_TABLE", (packs_repo, app_repo))
+        with self.assertRaises(SystemExit):
+            weekly.state_table()
+        made_up_table(app_repo, aa="Alpha")
+        self.assertEqual(list(weekly.state_table()), ["aa"])
+        made_up_table(packs_repo, bb="Bravo")
+        self.assertEqual((list(weekly.state_table()), weekly.state_table_file()), (["bb"], packs_repo))
+
+    def test_the_app_repository_layout(self):
+        """weekly.py loaded from packs-repo/build/ finds the table one level above packs-repo/."""
+        self.assertFalse(weekly.STATES_TABLE[0].exists())
+        self.assertEqual(weekly.state_table_file(), fixtures.REPO / "packbuilder" / "states" / "states.json")
+        self.assertEqual(len(weekly.state_table()), 51)
+
+    def test_any_state_of_the_table(self):
+        os.environ["BEAMLINE_STATES"] = "dc,wy"
+        self.assertEqual(weekly.states(), ["dc", "wy"])
+        os.environ["BEAMLINE_STATES"] = "pa,xx"
+        with self.assertRaises(SystemExit):
+            weekly.states()
+        os.environ.pop("BEAMLINE_STATES")
+        self.assertEqual(weekly.states(), ["pa"])                # config "states"
+
+    def test_state_info_from_the_table_and_the_config(self):
+        pa, oh, de, dc = (weekly.state_info(s) for s in ("pa", "oh", "de", "dc"))
+        self.assertEqual((pa["name"], pa["geofabrik"]), ("Pennsylvania", "pennsylvania"))
+        self.assertEqual(pa["addresses_steps"], ["download", "nad", "extra", "osm", "tiger", "build"])
+        self.assertEqual(pa["search_cases"], ["cases.json", "cases_holdout.json", "cases_review.json"])
+        self.assertEqual(pa["search_points"], {"inside": [42.1292, -80.0851], "near": [41.4993, -81.6944]})
+        self.assertEqual((oh["geofabrik"], oh["addresses_steps"], oh["search_cases"]),
+                         ("ohio", ["download", "osm", "tiger", "build"], []))
+        self.assertIn("search_points", oh)
+        self.assertEqual((de["name"], de["geofabrik"], de["addresses_steps"]),
+                         ("Delaware", "delaware", ["download", "osm", "tiger", "build"]))
+        self.assertNotIn("search_points", de)
+        self.assertEqual(dc["geofabrik"], "district-of-columbia")
+
+    def test_the_input_items_follow_the_step_list(self):
+        os.environ["BEAMLINE_STATES"] = "pa,oh"
+        names = [it["name"] for it in weekly.items() if it.get("per_state")]
+        self.assertEqual(names, ["addresses-pa-download.tar", "addresses-oh-download.tar", "addresses-pa-nad.tar.gz",
+                                 "addresses-pa-extra.tar"])
+
+
+# ==================================================================== the options of run and setup
+HEADER_TIME = "2026-11-29T21:21:02Z"
+LATER_TIME = "2026-11-29T22:40:00Z"
+
+
+class HandedOver:
+    """Extracts as the workflow's fetch job hands them over: DIR/extract-<st>/ with the dated file, its .md5
+    and the state's .poly, and the map time in each made-up file's header."""
+
+    def __init__(self, folder: Path):
+        self.folder, self.ts = folder, {}
+
+    def add(self, st, ts=HEADER_TIME, md5_ok=True):
+        slug = weekly.state_table()[st]["slug"]
+        d = self.folder / f"extract-{st}"
+        d.mkdir(parents=True, exist_ok=True)
+        blob = f"made-up extract {st} {ts}".encode()
+        (d / f"{slug}-261129.osm.pbf").write_bytes(blob)
+        digest = hashlib.md5(blob).hexdigest() if md5_ok else "0" * 32
+        (d / f"{slug}-261129.osm.pbf.md5").write_text(f"{digest}  {slug}-261129.osm.pbf\n")
+        (d / f"{slug}.poly").write_text(f"{slug}\n1\n-80.0 40.0\nEND\nEND\n")
+        self.ts[blob] = ts
+        return blob
+
+    def osm_timestamp(self, path):
+        return self.ts[Path(path).read_bytes()]
+
+
+class RunOptions(WeeklyTest):
+    """cmd_run's options for the workflow's job per state; the builders, Geofabrik and the store stood in for."""
+
+    def setUp(self):
+        super().setUp()
+        self.patch(weekly, "REPO", self.tmp)
+        self.seen = {}
+        self.patch(weekly, "restore_inputs", lambda run, store, its=None: {"format": "beamline-inputs/1", "assets": {}})
+
+        def fetch(run, store=None):
+            self.seen["fetch"] = True
+            run["snapshot"], run["osm_snapshot"] = "261120", "2026-11-20"
+        self.patch(weekly, "fetch_extracts", fetch)
+        self.patch(weekly, "refresh_inputs",
+                   lambda run, idx, its=None: self.seen.update(refresh=None if its is None else [i["name"] for i in its]))
+        self.hand = HandedOver(self.tmp / "in" / "extracts")
+        self.patch(weekly, "osm_timestamp", self.hand.osm_timestamp)
+        weekly.MAPD_TOOL.mkdir(parents=True)
+        (weekly.MAPD_TOOL / "mapd").write_bytes(b"made up")
+        weekly.COMMA_SETUP.write_text(json.dumps({"ok": True}))
+
+    def run_build(self, steps=None, **opts) -> FakeSteps:
+        steps = steps or FakeSteps()
+        self.patch(weekly, "step", steps)
+        a = argparse.Namespace(store=str(self.tmp / "store"), store_release=None, previous_catalog=None,
+                               allow_smaller=False, keep_work=False, extracts_from=None, routing_from=None,
+                               created_utc=None, shared_inputs=None)
+        a.__dict__.update({k: str(v) for k, v in opts.items()})
+        quiet(weekly.cmd_run, a)
+        return steps
+
+    def result(self) -> dict:
+        return json.loads((weekly.OUT / "result.json").read_text(encoding="utf-8"))
+
+    def routing_job_folder(self) -> Path:
+        """What the routing job's shard folder holds: the state's routing pack and the build's report."""
+        folder = self.tmp / "in" / "routing"
+        (folder / "pa").mkdir(parents=True)
+        (folder / "pa" / "manifest.json").write_text(json.dumps({"state": "pa", "graph_build": "test"}))
+        (folder / "pa" / "routing-pa-261120.tar").write_bytes(b"made-up tiles")
+        (folder / "routing-report.json").write_text(json.dumps({"graph_build": "test"}))
+        return folder
+
+    # ---------------------------------------------------------------- --extracts-from
+    def test_extracts_from_the_fetch_job(self):
+        blob = self.hand.add("pa")
+        self.run_build(extracts_from=self.hand.folder)
+        self.assertNotIn("fetch", self.seen)                     # Geofabrik is not asked
+        run = self.run_json()
+        e = run["extracts"]["pa"]
+        self.assertEqual((e["source"], e["file"], e["replication_timestamp"], run["snapshot"], run["osm_snapshot"]),
+                         ("fetch-job", "pennsylvania-261129.osm.pbf", HEADER_TIME, "261129", "2026-11-29"))
+        osm = weekly.DATA / "osm"
+        self.assertEqual((osm / "pennsylvania-261129.osm.pbf").read_bytes(), blob)
+        self.assertEqual((osm / "pennsylvania-261129.osm.pbf.md5").read_text(),
+                         f"{hashlib.md5(blob).hexdigest()}  pennsylvania-261129.osm.pbf\n")
+        self.assertTrue((osm / "pennsylvania.poly").is_file())
+        self.assertFalse((self.hand.folder / "extract-pa" / "pennsylvania-261129.osm.pbf").exists())   # moved
+
+    def test_without_extracts_from_geofabrik_is_asked_as_before(self):
+        self.run_build()
+        self.assertTrue(self.seen["fetch"])
+        self.assertEqual(self.seen["refresh"], None)             # every input item, as before
+
+    def test_extracts_from_a_missing_folder_or_a_damaged_file_fails(self):
+        with self.assertRaises(SystemExit) as cm:
+            self.run_build(extracts_from=self.hand.folder)
+        self.assertIn("no folder extract-pa", str(cm.exception))
+        self.assertEqual((self.result()["failed_stage"], self.result()["ok"]), ("extracts", False))
+        self.hand.add("pa", md5_ok=False)
+        with self.assertRaises(SystemExit) as cm:
+            self.run_build(extracts_from=self.hand.folder)
+        self.assertIn("does not match its .md5", str(cm.exception))
+
+    # ---------------------------------------------------------------- --routing-from
+    def test_routing_from_the_routing_job(self):
+        folder = self.routing_job_folder()
+        steps = self.run_build(routing_from=folder)
+        self.assertNotIn("routing", steps.calls)                 # the routing part is not built here
+        self.assertIn("map-pa", steps.calls)
+        self.assertEqual(json.loads((weekly.DATA / "routing" / "packs" / "pa" / "manifest.json").read_text())["state"], "pa")
+        self.assertFalse((folder / "pa").exists())
+        cmd = steps.cmds["check-state-pa"]
+        self.assertEqual(cmd[cmd.index("--routing-report") + 1], str(folder / "routing-report.json"))
+        self.assertEqual(self.run_json()["routing_pack"]["source"], "routing-job")
+
+    def test_without_routing_from_the_routing_part_is_built_here(self):
+        steps = self.run_build()
+        self.assertIn("routing", steps.calls)
+        self.assertEqual(steps.cmds["routing"][-2:], ["packbuilder/routing/build.py", "all"])
+        self.assertNotIn("--routing-report", steps.cmds["check-state-pa"])   # the builder wrote no report here
+
+    def test_routing_from_without_the_states_pack_fails_before_the_build(self):
+        folder = self.tmp / "in" / "routing"
+        folder.mkdir(parents=True)
+        steps = FakeSteps()
+        with self.assertRaises(SystemExit) as cm:
+            self.run_build(steps, routing_from=folder)
+        self.assertIn("this run has no routing pack for pa", str(cm.exception))
+        self.assertEqual(steps.calls, [])                        # nothing was built
+        self.assertEqual(self.result()["failed_stage"], "routing")
+        with self.assertRaises(SystemExit):
+            self.run_build(routing_from=self.tmp / "no-such-folder")
+
+    # ---------------------------------------------------------------- --created-utc
+    def test_created_utc(self):
+        steps = self.run_build(created_utc="2026-12-07T09:17:00Z")
+        cmd = steps.cmds["assemble-pa"]
+        self.assertEqual(cmd[cmd.index("--created-utc") + 1], "2026-12-07T09:17:00Z")
+        steps = self.run_build()                                 # without: this run's start, seconds zero
+        cmd = steps.cmds["assemble-pa"]
+        start = self.run_json()["started_utc"]
+        self.assertEqual(cmd[cmd.index("--created-utc") + 1], start[:17] + "00Z")
+        for bad in ("2026-12-07 09:17", "202612070917"):
+            with self.assertRaises(SystemExit):
+                self.run_build(created_utc=bad)
+
+    # ---------------------------------------------------------------- setup --mapd-from
+    def setup(self, **opts) -> FakeSteps:
+        steps = FakeSteps()
+        self.patch(weekly, "step", steps)
+        self.patch(weekly, "java_major", lambda: 25)
+        self.patch(weekly, "VENV", self.tmp / "venv")
+        quiet(weekly.cmd_setup, argparse.Namespace(mapd_from=str(opts["mapd_from"]) if "mapd_from" in opts else None))
+        return steps
+
+    def test_setup_mapd_from(self):
+        shutil.rmtree(weekly.MAPD_TOOL)
+        shared = self.tmp / "in" / "shared" / "mapd-tool"
+        shared.mkdir(parents=True)
+        (shared / "mapd").write_bytes(b"made-up program")
+        (shared / "mapd.json").write_text('{"starpilot_commit": "made up"}')
+        steps = self.setup(mapd_from=shared)
+        self.assertEqual((weekly.MAPD_TOOL / "mapd").read_bytes(), b"made-up program")
+        self.assertEqual((weekly.MAPD_TOOL / "mapd.json").read_text(), '{"starpilot_commit": "made up"}')
+        self.assertEqual((weekly.MAPD_TOOL / "mapd").stat().st_mode & 0o777, 0o755)
+        self.assertEqual(steps.calls[-1], "setup-mapd")          # Mapd's setup still decides whether to build
+
+    def test_setup_without_mapd_from_or_with_a_missing_folder(self):
+        shutil.rmtree(weekly.MAPD_TOOL)
+        for opts in ({}, {"mapd_from": self.tmp / "no-such-folder"}):
+            steps = self.setup(**opts)
+            self.assertFalse((weekly.MAPD_TOOL / "mapd").exists())   # built by Mapd's setup (here: faked)
+            self.assertEqual(steps.calls[-1], "setup-mapd")
+
+
+# ==================================================================== the checks for any state
+class ChecksWiring(ChosenStates):
+    def checks(self, steps: FakeSteps, st="pa", previous=False, run=None):
+        os.environ["BEAMLINE_STATES"] = st
+        man = fixtures.fake_pack(weekly.OUT / "packs" / f"us-{st}")
+        run = run if run is not None else {}
+        run.setdefault("packs", {})[st] = {"parts": {k: v["bytes"] for k, v in man["parts"].items()}}
+        prev = None
+        if previous:                                             # a published entry of the state, of the same size
+            prev = self.tmp / "catalog.json"
+            prev.write_text(json.dumps({"packs": [{"id": f"us-{st}", "pack_version": 202611140000, "parts": [
+                {"name": k, "bytes": v["bytes"]} for k, v in man["parts"].items()]}]}))
+        a = argparse.Namespace(previous_catalog=str(prev) if prev else None, store_release=None, allow_smaller=False)
+        self.patch(weekly, "step", steps)
+        quiet(weekly.checks, run, a)
+        return run
+
+    def test_typed_points_decide_and_the_derived_form_is_a_report(self):
+        steps = FakeSteps(fail={"check-search-inputs-derived-pa"})
+        run = self.checks(steps)
+        self.assertTrue(run["checks_passed"])
+        self.assertEqual(run["checks"]["pa"]["search_inputs_derived"], {"ok": False, "decides": False})
+        typed, derived = steps.cmds["check-search-inputs-pa"], steps.cmds["check-search-inputs-derived-pa"]
+        self.assertEqual(typed[typed.index("--inside"):], ["--inside", "42.1292,-80.0851", "--near", "41.4993,-81.6944"])
+        self.assertEqual(derived[-1], "--derive")
+        self.assertNotIn("--inside", derived)
+        with self.assertRaises(SystemExit):                       # the typed check decides
+            self.checks(FakeSteps(fail={"check-search-inputs-pa"}))
+
+    def test_a_state_without_typed_points_gets_derived_ones(self):
+        steps = FakeSteps()
+        run = self.checks(steps, "de")
+        cmd = steps.cmds["check-search-inputs-de"]
+        self.assertEqual((cmd[-1], "--inside" in cmd), ("--derive", False))
+        self.assertNotIn("check-search-inputs-derived-de", steps.calls)
+        self.assertNotIn("search_inputs_derived", run["checks"]["de"])
+        with self.assertRaises(SystemExit):
+            self.checks(FakeSteps(fail={"check-search-inputs-de"}), "de")
+
+    def test_routes_with_generated_trips_and_the_state_check(self):
+        steps = FakeSteps()
+        report = self.tmp / "routing-report.json"
+        report.write_text('{"graph_build": "test"}')
+        run = self.checks(steps, run={"routing_pack": {"report": str(report)}})
+        pack = weekly.OUT / "packs" / "us-pa"
+        self.assertEqual(steps.cmds["check-routes-pa"][1:], [
+            "build/check_routes.py", str(pack), "pa", "--generated-from", str(pack / "search.sqlite"),
+            "--out", str(weekly.OUT / "checks" / "routes-pa.json")])
+        self.assertEqual(steps.cmds["check-state-pa"][1:], [
+            "build/check_state.py", "--table", str(weekly.state_table_file()), "--state", "pa", "--pack", str(pack),
+            "--search-db", str(pack / "search.sqlite"), "--addresses-db", str(pack / "addresses.sqlite"),
+            "--routing-report", str(report), "--out", str(weekly.OUT / "checks" / "state-pa.json")])
+        self.assertEqual(run["checks"]["pa"]["state"]["routing_tiles_by_level"], {"0": 1, "1": 4, "2": 60})
+        steps = FakeSteps()
+        self.checks(steps)                                        # no routing report: the option is left out
+        self.assertNotIn("--routing-report", steps.cmds["check-state-pa"])
+
+    def test_a_skipped_check_fails_a_first_publish_only(self):
+        with self.assertRaises(SystemExit):
+            self.checks(FakeSteps(state_skipped=["routing_graph_build"]))
+        r = self.run_json()["checks"]["pa"]
+        self.assertTrue(r["first_publish"])
+        self.assertFalse(r["state"]["ok"])
+        self.assertIn("routing_graph_build was skipped", r["state"]["why"])
+        run = self.checks(FakeSteps(state_skipped=["routing_graph_build"]), previous=True)
+        self.assertTrue(run["checks_passed"])
+        self.assertFalse(run["checks"]["pa"]["first_publish"])
+
+    def test_a_first_publish_needs_the_generated_trips(self):
+        class NoGenerated(FakeSteps):
+            def run(self, name, script, args):
+                if script.endswith("build/check_routes.py"):
+                    Path(args[args.index("--out") + 1]).parent.mkdir(parents=True, exist_ok=True)
+                    Path(args[args.index("--out") + 1]).write_text(json.dumps({"summary": {"ok": True}}))
+                    return 0
+                return super().run(name, script, args)
+        with self.assertRaises(SystemExit):
+            self.checks(NoGenerated())
+        self.assertIn("generated trips", self.run_json()["checks"]["pa"]["routes"]["why"])
+        self.assertTrue(self.checks(NoGenerated(), previous=True)["checks_passed"])
+
+    def test_a_state_check_without_its_report_fails(self):
+        with self.assertRaises(SystemExit):
+            self.checks(FakeSteps(missing={"check-state-pa"}), previous=True)
+        self.assertIn("left no report", self.run_json()["checks"]["pa"]["state"]["why"])
+
+
+# ==================================================================== the routing job
+class FakeRoutingBuilder:
+    """packbuilder/routing/build.py one step at a time, as the routing job calls it through step(): the
+    graph's input after "inputs", tiles after "tiles", per state a pack (or a failed cut) and the report
+    after "packs", the pair check after "pairs". A step in `hang` is the real step running a command that
+    sleeps, under the time limit it was given; one in `fail` exits 1. Records which files data/osm/ holds
+    as each step starts."""
+
+    def __init__(self, fail_cut=(), hang=(), fail=()):
+        self.calls, self.fail_cut, self.hang, self.fail, self.present = [], set(fail_cut), set(hang), set(fail), {}
+
+    @staticmethod
+    def graph_name(sts):
+        return "-".join(sts) if len(sts) <= 3 else f"us{len(sts)}"
+
+    def __call__(self, run, name, cmd, env=None, check=True, time_limit_s=None, kill=None):
+        self.calls.append({"name": name, "cmd": [str(c) for c in cmd], "env": dict(env or {}),
+                           "time_limit_s": time_limit_s, "kill": kill})
+        self.present[name] = sorted(p.name for p in (weekly.DATA / "osm").iterdir())
+        if name in self.hang:
+            return REAL_STEP(run, name, SLEEPER, env, check, time_limit_s, kill)
+        sts, snap = env["BEAMLINE_ROUTING_STATES"].split(","), env["BEAMLINE_SNAPSHOT"]
+        routing, rc = weekly.DATA / "routing", 0
+        if name in self.fail:
+            rc = 1
+        elif name == "routing-inputs":
+            (routing / "osm").mkdir(parents=True, exist_ok=True)
+            (routing / "osm" / f"{self.graph_name(sts)}-{snap}.osm.pbf").write_bytes(b"made-up graph input")
+        elif name == "routing-tiles":
+            (routing / "build" / "valhalla_tiles" / "2").mkdir(parents=True, exist_ok=True)
+            (routing / "build" / "valhalla_tiles" / "2" / "0.gph").write_bytes(b"tile")
+            (routing / "build" / "valhalla_tiles.tar").write_bytes(b"tiles")
+        elif name == "routing-packs":
+            states = {}
+            for st in sts:
+                if st in self.fail_cut:
+                    states[st] = {"cut": "failed", "seconds": 1.0, "error": f"made-up failure of {st}"}
+                    continue
+                (routing / "packs" / st).mkdir(parents=True, exist_ok=True)
+                (routing / "packs" / st / "manifest.json").write_text(json.dumps({"state": st}))
+                (routing / "packs" / st / f"routing-{st}-{snap}.tar").write_bytes(b"made-up pack")
+                states[st] = {"cut": "ok", "seconds": 2.0, "tiles": 3, "tar_bytes": 12,
+                              "levels": {"0": {"tiles": 1, "bytes": 4}}}
+            graph = self.graph_name(sts)
+            cut = any(s["cut"] == "ok" for s in states.values())
+            (routing / "packs").mkdir(parents=True, exist_ok=True)
+            (routing / "packs" / "report.json").write_text(json.dumps({
+                "format": "beamline-routing-build-report/1", "snapshot": snap, "graph_name": graph,
+                "graph_build": f"{snap}-{graph}-v3.9.1-b1" if cut else None, "states": states,
+                "shared_tiles": [{"states": sts[:2], "tiles": 4, "bytes": 9, "identical": True}] if len(sts) > 1 else []}))
+            rc = 0 if cut else 1
+        elif name == "routing-pairs" and len(sts) > 1:              # one state: nothing, no pair_check
+            p = routing / "packs" / "report.json"
+            rep = json.loads(p.read_text())
+            rep["pair_check"] = [{"states": sts[:2], "result": "routed", "detail": "12.3 km, 11 min"}]
+            p.write_text(json.dumps(rep))
+        run.setdefault("steps", {})[name] = {"returncode": rc, "wall_s": 0.1, "peak_rss_mb": 5}
+        return rc
+
+
+class RoutingCommand(WeeklyTest):
+    def setUp(self):
+        super().setUp()
+        self.patch(weekly, "REPO", self.tmp)
+        self.patch(weekly, "CONFIG", json.loads(json.dumps(weekly.CONFIG)))
+        self.hand = HandedOver(self.tmp / "in" / "extracts")
+        self.patch(weekly, "osm_timestamp", self.hand.osm_timestamp)
+        # the store keeps the timezone file the routing builder needs
+        item = next(it for it in weekly.CONFIG["inputs"]["items"] if it["name"] == "routing-timezones.zip")
+        self.tz = weekly.REPO / item["path"]
+        self.tz.parent.mkdir(parents=True)
+        self.tz.write_bytes(b"made-up time zones")
+        self.store = self.tmp / "store"
+        quiet(weekly.save_inputs, weekly.Store(str(self.store), None))
+        self.tz.unlink()
+        self.out = self.tmp / "data" / "routing" / "out"
+
+    def routing(self, states: str, builder: FakeRoutingBuilder | None = None) -> FakeRoutingBuilder:
+        builder = builder or FakeRoutingBuilder()
+        self.patch(weekly, "step", builder)
+        quiet(weekly.cmd_routing, argparse.Namespace(extracts_from=str(self.hand.folder), states=states,
+                                                     out=str(self.out), store=str(self.store), store_release=None))
+        return builder
+
+    def report(self) -> dict:
+        return json.loads((weekly.OUT / "routing-report.json").read_text(encoding="utf-8"))
+
+    def test_the_steps_their_order_and_environment(self):
+        for st in ("pa", "oh", "ca"):
+            self.hand.add(st)
+        b = self.routing("pa,oh,ca")
+        self.assertEqual([c["name"] for c in b.calls], [f"routing-{n}" for n in (
+            "inputs", "timezones", "config", "boundaries", "admins", "tiles", "packs", "pairs")])
+        for c in b.calls:
+            self.assertEqual(c["cmd"], [weekly.py("routing"), "packbuilder/routing/build.py", c["name"][len("routing-"):]])
+            self.assertEqual(c["env"], {"BEAMLINE_ROUTING_STATES": "pa,oh,ca", "BEAMLINE_SNAPSHOT": "261129",
+                                        "BEAMLINE_THREADS": "4", "BEAMLINE_ROUTING_MAP_TIME": HEADER_TIME,
+                                        "PYTHONUTF8": "1"})
+            self.assertTrue(0 < c["time_limit_s"] <= weekly.ROUTING_DEADLINE_S)
+            self.assertIsNone(c["kill"])                         # no memory group: config "memory_max" null
+        self.assertEqual(self.tz.read_bytes(), b"made-up time zones")    # restored from the store
+        r = self.report()
+        self.assertEqual((r["ok"], r["map_time"], r["snapshot"], r["graph_build"], r["left_out"]),
+                         (True, HEADER_TIME, "261129", "261129-pa-oh-ca-v3.9.1-b1", {}))
+        self.assertEqual(r["pair_check"], [{"states": ["pa", "oh"], "result": "routed", "detail": "12.3 km, 11 min"}])
+        self.assertEqual(sorted(r["steps"]), sorted(weekly.ROUTING_STEPS))
+        self.assertIsInstance(r["min_free_disk_mb"], int)
+
+    def test_several_states_their_extracts_are_deleted_after_the_inputs_step(self):
+        for st in ("pa", "oh"):
+            self.hand.add(st)
+        b = self.routing("pa,oh")
+        self.assertEqual(b.present["routing-inputs"], [
+            "ohio-261129.osm.pbf", "ohio-261129.osm.pbf.md5", "ohio.poly", "pennsylvania-261129.osm.pbf",
+            "pennsylvania-261129.osm.pbf.md5", "pennsylvania.poly"])  # the builder merges them in this step
+        self.assertEqual(b.present["routing-timezones"], ["ohio.poly", "pennsylvania.poly"])   # the .poly files stay
+        routing = weekly.DATA / "routing"                         # the usual work files are gone after the build
+        for p in ("build/valhalla_tiles", "build/valhalla_tiles.tar", "osm/pa-oh-261129.osm.pbf"):
+            self.assertFalse((routing / p).exists(), p)
+
+    def test_one_state_keeps_its_extract(self):
+        blob = self.hand.add("pa")
+        b = self.routing("pa")
+        self.assertEqual(b.calls[0]["env"]["BEAMLINE_ROUTING_STATES"], "pa")
+        self.assertEqual((weekly.DATA / "osm" / "pennsylvania-261129.osm.pbf").read_bytes(), blob)
+        self.assertEqual(b.present["routing-pairs"][0], "pennsylvania-261129.osm.pbf")
+        r = self.report()
+        self.assertEqual((r["graph_build"], r["pair_check"], r["shared_tiles"]), ("261129-pa-v3.9.1-b1", [], []))
+        self.assertFalse((weekly.DATA / "routing" / "osm" / "pa-261129.osm.pbf").exists())
+
+    def test_the_work_files_follow_the_builders_graph_name(self):
+        sts = ["pa", "oh", "ca", "de"]
+        self.assertEqual(weekly.routing_work_files("261129", sts[:2])[-1],
+                         weekly.DATA / "routing" / "osm" / "pa-oh-261129.osm.pbf")     # no report: today's name
+        rep = weekly.DATA / "routing" / "packs" / "report.json"
+        rep.parent.mkdir(parents=True)
+        rep.write_text(json.dumps({"graph_name": "us4"}))
+        self.assertEqual(weekly.routing_work_files("261129", sts)[-1],
+                         weekly.DATA / "routing" / "osm" / "us4-261129.osm.pbf")
+
+    def test_an_earlier_builds_report_is_never_read(self):
+        old = weekly.DATA / "routing" / "packs" / "report.json"
+        old.parent.mkdir(parents=True)
+        old.write_text(json.dumps({"graph_build": "201101-old", "states": {"pa": {"cut": "ok"}}}))
+        self.hand.add("pa")
+        with self.assertRaises(SystemExit):
+            self.routing("pa", FakeRoutingBuilder(fail={"routing-config"}))
+        r = self.report()
+        self.assertEqual((r["graph_build"], r["states"]), (None, {}))
+
+    def test_the_shard_folders_and_both_reports(self):
+        weekly.CONFIG["routing"]["shards"] = 2
+        for st in ("pa", "oh", "ca"):
+            self.hand.add(st)
+        self.routing("pa,oh,ca")
+        self.assertEqual(sorted(p.relative_to(self.out).as_posix() for p in self.out.rglob("*") if p.is_file()), [
+            "0/ca/manifest.json", "0/ca/routing-ca-261129.tar", "0/pa/manifest.json", "0/pa/routing-pa-261129.tar",
+            "0/routing-report.json", "1/oh/manifest.json", "1/oh/routing-oh-261129.tar", "1/routing-report.json"])
+        text = (weekly.OUT / "routing-report.json").read_text(encoding="utf-8")
+        for k in ("0", "1"):                                      # beside the packs, for the state jobs
+            self.assertEqual((self.out / k / "routing-report.json").read_text(encoding="utf-8"), text)
+        r = self.report()
+        self.assertEqual(r["shards"], {"0": ["pa", "ca"], "1": ["oh"]})
+        self.assertEqual({st: s["rshard"] for st, s in r["states"].items()}, {"pa": 0, "oh": 1, "ca": 0})
+        self.assertEqual(r["states"]["pa"]["tiles"], 3)
+        self.assertFalse((weekly.DATA / "routing" / "packs" / "pa").exists())   # moved
+
+    def test_one_map_time(self):
+        self.assertEqual(weekly.one_map_time({"pa": HEADER_TIME, "oh": HEADER_TIME}), HEADER_TIME)
+        self.assertEqual(weekly.one_map_time({"pa": HEADER_TIME, "oh": LATER_TIME, "ca": HEADER_TIME}), HEADER_TIME)
+        self.assertEqual(weekly.one_map_time({"pa": HEADER_TIME, "oh": LATER_TIME}), LATER_TIME)   # a tie: the latest
+        self.assertEqual(weekly.one_map_time({"pa": LATER_TIME, "oh": HEADER_TIME}), LATER_TIME)
+
+    def test_a_state_with_another_map_time_is_left_out_and_named(self):
+        self.hand.add("pa")
+        self.hand.add("oh", LATER_TIME)
+        self.hand.add("ca")
+        b = self.routing("pa,oh,ca")
+        self.assertEqual(b.calls[0]["env"]["BEAMLINE_ROUTING_STATES"], "pa,ca")
+        r = self.report()
+        self.assertEqual((r["map_time"], r["states_built"], list(r["left_out"])), (HEADER_TIME, ["pa", "ca"], ["oh"]))
+        self.assertIn(LATER_TIME, r["left_out"]["oh"])
+        self.assertEqual(r["shards"], {"0": ["pa"], "2": ["ca"]})  # the place in --states as given: ca stays 2
+        self.assertFalse(list(self.out.glob("*/oh")))
+        self.assertTrue((self.hand.folder / "extract-oh").is_dir())   # never placed for the builder
+
+    def test_a_tie_of_map_times_takes_the_latest(self):
+        self.hand.add("pa")
+        self.hand.add("oh", LATER_TIME)
+        b = self.routing("pa,oh")
+        self.assertEqual((b.calls[0]["env"]["BEAMLINE_ROUTING_STATES"], b.calls[0]["env"]["BEAMLINE_ROUTING_MAP_TIME"]),
+                         ("oh", LATER_TIME))
+        self.assertEqual(list(self.report()["left_out"]), ["pa"])
+
+    def test_a_missing_or_damaged_extract_is_left_out(self):
+        self.hand.add("pa")
+        self.hand.add("ca", md5_ok=False)
+        b = self.routing("pa,oh,ca")
+        r = self.report()
+        self.assertEqual((r["states_built"], sorted(r["left_out"])), (["pa"], ["ca", "oh"]))
+        self.assertIn("no folder extract-oh", r["left_out"]["oh"])
+        self.assertIn("does not match its .md5", r["left_out"]["ca"])
+        self.assertEqual(b.calls[0]["env"]["BEAMLINE_ROUTING_STATES"], "pa")
+
+    def test_no_usable_extract_builds_nothing(self):
+        with self.assertRaises(SystemExit) as cm:
+            self.routing("pa,oh")
+        self.assertIn("no state has a usable extract", str(cm.exception))
+        r = self.report()
+        self.assertEqual((r["ok"], sorted(r["left_out"]), r["steps"]), (False, ["oh", "pa"], {}))
+
+    def test_a_failed_cut_of_three(self):
+        for st in ("pa", "oh", "ca"):
+            self.hand.add(st)
+        self.routing("pa,oh,ca", FakeRoutingBuilder(fail_cut={"oh"}))
+        r = self.report()
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["failed_cuts"], {"oh": "made-up failure of oh"})
+        self.assertEqual(r["shards"], {"0": ["pa"], "2": ["ca"]})
+        self.assertNotIn("rshard", r["states"]["oh"])
+        self.assertFalse(list(self.out.glob("*/oh")))
+
+    def test_a_failed_pair_check_keeps_the_packs(self):
+        for st in ("pa", "oh"):
+            self.hand.add(st)
+        self.routing("pa,oh", FakeRoutingBuilder(fail={"routing-pairs"}))
+        r = self.report()
+        self.assertEqual((r["ok"], r["shards"], r["pair_check"], r["steps"]["pairs"]["returncode"]),
+                         (True, {"0": ["pa"], "1": ["oh"]}, [], 1))
+
+    def test_no_pack_cut_at_all(self):
+        for st in ("pa", "oh", "ca"):
+            self.hand.add(st)
+        with self.assertRaises(SystemExit) as cm:
+            self.routing("pa,oh,ca", FakeRoutingBuilder(fail_cut={"pa", "oh", "ca"}))
+        self.assertIn("step packs failed", str(cm.exception))
+        r = self.report()
+        self.assertEqual((r["ok"], sorted(r["failed_cuts"]), r["shards"]), (False, ["ca", "oh", "pa"], {}))
+        self.assertNotIn("pairs", r["steps"])
+        self.assertFalse(self.out.exists())
+
+    def test_the_deadline_stops_the_build_and_writes_the_report(self):
+        self.patch(weekly, "ROUTING_DEADLINE_S", 2)
+        for st in ("pa", "oh"):
+            self.hand.add(st)
+        t0 = time.time()
+        b = FakeRoutingBuilder(hang={"routing-tiles"})
+        with self.assertRaises(SystemExit) as cm:
+            self.routing("pa,oh", b)
+        self.assertLess(time.time() - t0, 60)
+        self.assertIn("deadline", str(cm.exception))
+        self.assertEqual(b.calls[-1]["name"], "routing-tiles")    # nothing after it was started
+        r = self.report()
+        self.assertEqual((r["ok"], r["stopped"]), (False, "deadline"))
+        self.assertTrue(r["steps"]["tiles"]["timed_out"])
+        self.patch(weekly, "ROUTING_DEADLINE_S", 0)              # passed before the first step
+        shutil.rmtree(self.hand.folder)
+        for st in ("pa", "oh"):
+            self.hand.add(st)
+        b = FakeRoutingBuilder()
+        with self.assertRaises(SystemExit):
+            self.routing("pa,oh", b)
+        self.assertEqual((b.calls, self.report()["stopped"]), ([], "deadline"))
+
+    def test_a_memory_group_per_step_when_configured(self):
+        weekly.CONFIG["routing"]["memory_max"] = "13G"
+        self.hand.add("pa")
+
+        class InGroup(FakeRoutingBuilder):
+            groups = []
+
+            def __call__(self, run, name, cmd, env=None, check=True, time_limit_s=None, kill=None):
+                cmd = [str(c) for c in cmd]
+                Path(cmd[cmd.index(weekly.GROUP_WRAPPER) + 2]).write_text(
+                    "returncode 0\nmemory.peak 2147483648\nmemory.swap.peak 1048576\noom_kill 0\n")
+                inner = cmd[cmd.index("env") + 1:]
+                pairs = dict(x.split("=", 1) for x in inner if "=" in x and not x.startswith("/"))
+                self.groups.append((cmd[:cmd.index("sh")], pairs, inner[-3:], kill))
+                return super().__call__(run, name, inner[-3:], {k: v for k, v in pairs.items()
+                                                                if k.startswith("BEAMLINE")}, check, time_limit_s, kill)
+        b = self.routing("pa", InGroup())
+        launcher, pairs, builder, kill = b.groups[0]
+        self.assertEqual(launcher[:4], ["sudo", "-n", "systemd-run", "--scope"])
+        self.assertIn("MemoryMax=13G", launcher)
+        self.assertEqual((pairs["BEAMLINE_ROUTING_STATES"], pairs["BEAMLINE_THREADS"]), ("pa", "4"))
+        self.assertEqual(builder, [weekly.py("routing"), "packbuilder/routing/build.py", "inputs"])
+        self.assertTrue(callable(kill))
+        got = self.report()["steps"]["inputs"]
+        self.assertEqual((got["group_peak_mb"], got["group_swap_peak_mb"], got["oom_kill"]), (2048, 1, 0))
+
+
+# ==================================================================== the inputs job and --shared-inputs
+class SharedInputs(WeeklyTest):
+    """inputs: the shared items restored from a store folder, refreshed when the publisher has a newer file
+    (a faked request and a faked fetch), the changed ones packed; then a state's run puts them in."""
+
+    def setUp(self):
+        super().setUp()
+        self.patch(weekly, "REPO", self.tmp)
+        self.patch(weekly, "now_utc", lambda: datetime(2026, 11, 30, 9, 17, tzinfo=timezone.utc))
+        self.qrank = weekly.DATA / "map/work/data/sources/qrank.csv.gz"
+        self.manifest = self.qrank.with_name("manifest.json")
+        self.census = weekly.DATA / "map/work/data/census/states.zip"
+        self.download = weekly.DATA / "addresses-pa/download/county.zip"
+        for p, data in ((self.qrank, b"old ranks"), (self.census, b"made-up outlines"), (self.download, b"county")):
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(data)
+        self.manifest.write_text(json.dumps({"qrank.csv.gz": {
+            "url": "https://example.invalid/qrank.csv.gz", "downloaded_utc": "2026-10-01T00:00:00Z",
+            "last_modified": "Thu, 01 Oct 2026 00:00:00 GMT"}}))
+        self.store = weekly.Store(str(self.tmp / "store"), None)
+        quiet(weekly.save_inputs, self.store)
+        shutil.rmtree(weekly.DATA)                               # a fresh machine
+        self.last_modified = "Thu, 01 Oct 2026 00:00:00 GMT"
+        self.patch(weekly, "head_last_modified", lambda url: self.last_modified)
+        self.steps = []
+
+        def step(run, name, cmd, env=None, check=True, time_limit_s=None, kill=None):
+            self.steps.append(name)                              # fetch_sources.py --only qrank.csv.gz --force
+            self.qrank.write_bytes(b"new ranks")
+            m = json.loads(self.manifest.read_text())
+            m["qrank.csv.gz"].update(downloaded_utc="2026-11-30T09:17:00Z", last_modified=self.last_modified)
+            self.manifest.write_text(json.dumps(m))
+            run.setdefault("steps", {})[name] = {"returncode": 0}
+            return 0
+        self.patch(weekly, "step", step)
+        self.out = weekly.OUT / "shared"
+        self.mapd(True)
+
+    def mapd(self, ok: bool):
+        weekly.MAPD_TOOL.mkdir(parents=True, exist_ok=True)
+        (weekly.MAPD_TOOL / "mapd").write_bytes(b"made-up program")
+        (weekly.MAPD_TOOL / "mapd.json").write_text("{}")
+        weekly.COMMA_SETUP.write_text(json.dumps({"ok": ok} if ok else {"ok": False, "error": "go build failed"}))
+
+    def inputs(self) -> dict:
+        quiet(weekly.cmd_inputs, argparse.Namespace(store=str(self.tmp / "store"), store_release=None, out=str(self.out)))
+        return json.loads((self.out / "shared-inputs.json").read_text())
+
+    def test_something_refreshed(self):
+        self.last_modified = "Sun, 29 Nov 2026 00:00:00 GMT"
+        rec = self.inputs()
+        self.assertEqual((rec["ok"], rec["refreshed"], self.steps), (True, ["qrank.csv.gz"], ["refresh-qrank.csv.gz"]))
+        self.assertEqual(sorted(rec["assets"]), ["map-sources-manifest.json", "qrank.csv.gz"])
+        self.assertEqual((self.out / "qrank.csv.gz").read_bytes(), b"new ranks")
+        self.assertEqual(rec["assets"]["qrank.csv.gz"]["identity"], weekly.item_identity(
+            next(it for it in weekly.shared_items() if it["name"] == "qrank.csv.gz"))[0])
+        self.assertEqual(sorted(rec["restored"]), ["map-census.tar", "map-sources-manifest.json", "qrank.csv.gz"])
+        self.assertFalse(self.download.exists())                 # a state's own inputs are not this job's
+        self.assertEqual(rec["mapd"], {"ok": True, "files": ["mapd-tool/mapd", "mapd-tool/mapd.json"]})
+        self.assertEqual((self.out / "mapd-tool" / "mapd").read_bytes(), b"made-up program")
+
+    def test_nothing_refreshed(self):
+        rec = self.inputs()
+        self.assertEqual((rec["ok"], rec["refreshed"], rec["assets"], self.steps), (True, [], {}, []))
+        self.assertEqual(sorted(p.name for p in self.out.iterdir()), ["mapd-tool", "shared-inputs.json"])
+
+    def test_mapd_failed(self):
+        self.mapd(False)
+        rec = self.inputs()
+        self.assertFalse(rec["mapd"]["ok"])
+        self.assertIn("go build failed", rec["mapd"]["why"])
+        self.assertFalse((self.out / "mapd-tool").exists())
+        self.assertTrue(rec["ok"])                               # the inputs themselves are fine
+
+    def test_the_record_is_written_when_the_store_fails(self):
+        def broken(run, store, its=None):
+            raise SystemExit("gh release view inputs failed")
+        self.patch(weekly, "restore_inputs", broken)
+        with self.assertRaises(SystemExit):
+            self.inputs()
+        rec = json.loads((self.out / "shared-inputs.json").read_text())
+        self.assertEqual((rec["ok"], rec["error"]), (False, "gh release view inputs failed"))
+
+    def state_job(self, folder):
+        """restore_inputs, then the shared inputs, as a state's run does them on a fresh machine."""
+        shutil.rmtree(weekly.DATA / "map", ignore_errors=True)
+        run = {}
+        quiet(weekly.restore_inputs, run, self.store)
+        quiet(weekly.use_shared_inputs, run, folder)
+        return run
+
+    def test_run_puts_the_shared_inputs_over_the_stores(self):
+        self.last_modified = "Sun, 29 Nov 2026 00:00:00 GMT"
+        self.inputs()
+        run = self.state_job(self.out)
+        self.assertEqual(self.qrank.read_bytes(), b"new ranks")   # not the store's "old ranks"
+        self.assertEqual(json.loads(self.manifest.read_text())["qrank.csv.gz"]["last_modified"], self.last_modified)
+        self.assertEqual(run["shared_inputs"]["used"], ["map-sources-manifest.json", "qrank.csv.gz"])
+        (self.out / "qrank.csv.gz").write_bytes(b"other bytes")   # not the item its record describes
+        with self.assertRaises(SystemExit) as cm:
+            self.state_job(self.out)
+        self.assertIn("not the item its record describes", str(cm.exception))
+
+    def test_run_without_the_shared_folder_uses_the_stores_copies(self):
+        run = self.state_job(self.tmp / "no-such-folder")
+        self.assertEqual(self.qrank.read_bytes(), b"old ranks")
+        self.assertEqual(run["shared_inputs"]["used"], [])
+
+    def test_run_with_shared_inputs_refreshes_only_the_states_own(self):
+        self.last_modified = "Sun, 29 Nov 2026 00:00:00 GMT"   # the publisher has a newer file
+        seen, real = [], weekly.refresh_inputs
+        self.patch(weekly, "refresh_inputs", lambda run, idx, its=None: (seen.append(its), real(run, idx, its)))
+        self.patch(weekly, "fetch_extracts", lambda run, store=None: None)
+
+        def stop(run, keep_work):
+            raise SystemExit("made-up stop after the inputs")
+        self.patch(weekly, "build_parts", stop)
+        for shared in (str(self.tmp / "no-such-folder"), None):
+            a = argparse.Namespace(store=str(self.tmp / "store"), store_release=None, previous_catalog=None,
+                                   allow_smaller=False, keep_work=False, extracts_from=None, routing_from=None,
+                                   created_utc=None, shared_inputs=shared)
+            with self.assertRaises(SystemExit):
+                quiet(weekly.cmd_run, a)
+        per_state, every = seen
+        self.assertEqual([it["name"] for it in per_state], [it["name"] for it in weekly.items() if it.get("per_state")])
+        self.assertIsNone(every)                                  # without the option: every item, as before
+        self.assertEqual(self.steps, ["refresh-qrank.csv.gz"])     # only the run without the option asked
 
 
 # ==================================================================== the system packages
