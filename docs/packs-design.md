@@ -1,5 +1,14 @@
 # Publishing packs, and county packs for road trips: design (items 23 and 6)
 
+> **Since then (2026-12-04): partly history.** Step P1 is built for Pennsylvania and step P2 is
+> built: the packs repository is public, publishes Pennsylvania every Monday, and the app reads its
+> catalog (since 0.1.23). The words "Nothing here is built" below, and the private repository on
+> GitHub's smaller machine for private repositories (section 1), describe 2026-11-20 and no longer
+> hold; Ohio now follows Pennsylvania by the publishing steps of item 48, not by the repository
+> going public. Step P3, the packs of every state, is item 48 of docs/next-round.md: the weekly
+> build becomes a chain of jobs on GitHub's free machines, with the decisions of 2026-12-04 there.
+> Question 5 and the whole states of section 6 are answered below (decided 2026-12-04).
+
 Status: **agreed with the owner, 2026-11-20 (answers in section 8). Nothing here is built.** Written by the lead from
 docs/next-round.md items 6 and 23, docs/pack-format.md, docs/catalog-format.md,
 docs/architecture-downloads.md and the pack builders' READMEs. The owner's answers so far are built
@@ -21,7 +30,9 @@ The owner's answers (2026-11-20):
 | How often | **Weekly**. The app offers each new build; the user chooses when to download it. |
 | Which states first | **Pennsylvania and Ohio**, the two built today. More states once the setup runs smoothly. |
 
-**While the packs repository is private** (until both go public):
+**While the packs repository is private** (until both go public; history now: the repository is
+public, and its weekly build runs on GitHub's free machines for public repositories, see the note
+at the top):
 - the weekly build runs on GitHub's runner for private repositories (2 cores, 7 GB of memory, about
   14 GB of free disk; 2,000 free minutes a month, of which weekly PA and OH builds use an estimated
   250 to 700); if the build needs more memory, this PC runs it as a self-hosted runner until the
@@ -168,7 +179,11 @@ docs/next-round.md has the full reasoning; in short:
   - **Search:** looks in one joined index, not many small ones.
   - **Routing:** shared routing squares are kept once.
   - **Whole states:** a whole state becomes "all its counties" or stays a separate pack (question
-    5).
+    5). Decided 2026-12-04: whole-state packs first; county packs later, with their own design,
+    and a whole state may then be listed as all its counties (docs/next-round.md item 6). No county
+    feature is built now. The publish job merges the catalogs by pack id, but catalog format 1 and
+    the state jobs still assume one pack per state (`us-<state>`); county packs need a new list in
+    the catalog (docs/catalog-format.md).
   - This needs its own detailed design when its turn comes, after the weekly state builds run.
 - **Depends on:** the data build for more states (put off on 2026-11-16) and the main-roads set.
 
@@ -197,4 +212,6 @@ is watched together.
    better), so it is gated like the others and named in what the app sends: nothing but the catalog
    request.
 5. **Counties as the only kind of pack, or next to whole-state packs:** left for the county design
-   (step P4).
+   (step P4). Decided 2026-12-04: whole states first; county packs later, with their own design;
+   a whole state may then be listed as all its counties (docs/next-round.md item 6, with the
+   owner's words). No county feature is built now.

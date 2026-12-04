@@ -173,6 +173,13 @@ not break across two lines in the banner; the results view shows at most the 20 
    - **Looking the address up online** would work everywhere but sends what the driver types to
      an outside service, against the rule that nothing leaves the phone; only as an explicit
      choice of the owner, and never the default.
+   *Counties and whole states (the owner, 2026-12-04: "I think it makes sense if a whole state later
+   becomes "all its counties"").* Decided 2026-12-04: whole-state packs come first (item 48);
+   county packs come later, with a design of their own, and a whole state may then be listed as
+   all its counties. No county feature is built now. In the code as it stands, the packs
+   repository's publish job merges the catalogs by pack id, but catalog format 1 and the state jobs
+   still assume one pack per state (`us-<state>`); county packs need a new list in the catalog
+   (docs/catalog-format.md).
 
 7. **Online as a choice (direction set by the owner, 2026-11-16).** Beamline stays an
    offline-first app: everything it does today keeps working with no connection. From here on it
@@ -938,11 +945,13 @@ not break across two lines in the banner; the results view shows at most the 20 
 48. **Every state's packs, built on GitHub's machines only** (the owner, 2026-11-25/26: "I'm just
     trying to think of a way we can have github machines handle all the workflow"). Today
     `weekly.py` builds the states one after another in one job (5 h 45 min cap); 50 states would not
-    fit. *Plan:* one workflow with a matrix, one job per state in parallel (`max-parallel` about 8:
-    20 jobs at once per account, and gentle on Geofabrik), `fail-fast: false`; a state that fails
-    keeps its previous pack; then one publish job that gathers the built packs, checks them and
-    writes `catalog.json` (and `comma.json`) once. `weekly.py` gains a build-one-state mode and a
-    separate publish step. Each job keeps the disk freeing and swap (about 60-70 GB, 16 GB RAM).
+    fit. *Plan:* one workflow with a matrix, one job per state in parallel for the map, search and
+    house numbers, and one job for the roads of all states (`max-parallel` about 8: 20 jobs at once
+    per account, and gentle on Geofabrik; corrected 2026-12-04, it read: "one job per state in
+    parallel"; see *Built* below), `fail-fast: false`; a state that fails keeps its previous pack;
+    then one publish job that gathers the built packs, checks them and writes `catalog.json` (and
+    `comma.json`) once. `weekly.py` gains a build-one-state mode and a separate publish step. Each
+    job keeps the disk freeing and swap (about 60-70 GB, 16 GB RAM).
     A state too big for one job splits by part (map, routing, search, addresses, each its own job,
     files passed through the store), never a self-hosted runner. *First:* a one-off California
     trial on a GitHub machine measuring time, peak memory, disk and file sizes (estimated 2-3 h,
@@ -963,13 +972,77 @@ not break across two lines in the banner; the results view shows at most the 20 
     MB, routing 1.24 GB (466 MB to download), search 301 MB (134 MB), addresses 475 MB (209 MB):
     about 1.4 GB to download and 2.6 GB on the phone; every release file well under GitHub's 2 GB.
     So one state per runner fits with room to spare (6 h and 16 GB per job). Before the matrix:
-    the download job with a second source when Geofabrik refuses a runner; one shared state table
-    instead of five (every builder's list had to learn California by hand).
+    the download job, which tries again on a fresh machine when Geofabrik refuses a runner
+    (corrected 2026-12-04, it read: "the download job with a second source when Geofabrik refuses a
+    runner"; a second source is considered only if refusals turn out to be frequent, see the
+    decisions below); one shared state table instead of five (every builder's list had to learn
+    California by hand).
     *Also queued:* the next app release carries silent updates (3ef1e0d, the owner's approval
     2026-11-26; released in 0.1.37); a map-data check on the first start after a self-update; the Parade St lane-tag fix
     in OpenStreetMap (shown to the owner first); lane strip extras ("+3" trimming, per-lane
     destinations, swipe to hide); search: plural folding in names, the everyday list from other
     towns, more than 20 pins or thinning when zoomed out.
+    *Decisions of 2026-12-04 (summary):* (1) Scope: the 50 states and the District of Columbia, 51
+    packs; the territories are out. (2) Downloads from Geofabrik only, at first: a small fetch job
+    gets each state's dated extract and hands it to the build jobs; when Geofabrik refuses that
+    machine, the fetch is tried again on a fresh machine; if every try fails, the state keeps last
+    week's pack. A second source is considered only if refusals turn out to be
+    frequent. (3) The newest two builds of each state stay published. (4) Publishing needs the
+    owner's yes for each of the first three steps: Pennsylvania alone through the new publish job,
+    with the catalog shown to be unchanged in shape; then Pennsylvania and Ohio; then New York, New
+    Jersey, Maryland, Delaware and West Virginia. After that each state is published once it passes
+    every check. Until those yeses nothing changes for users. (5) Order: Pennsylvania and Ohio, then
+    the five neighbours, then the rest. (6) Counties: whole states first; county packs later, with
+    their own design; a whole state may later be listed as all its counties (item 6). No county
+    feature is built now. (7) GitHub's free hosted machines only: no self-hosted and no paid
+    runners. Three stages: (1) the build change, proven by runs that publish nothing, of
+    Pennsylvania, Ohio and California; (2) runs that publish nothing of all states, in waves of about
+    eight, until every state passes; (3) publishing in the order above, then a check of two
+    neighbouring states in the app.
+    *Built (2026-12-04, on a development branch; nothing of it has run on GitHub yet, and nothing is
+    published by it):* one state table of the 50 states and the District of Columbia, made from
+    Census files and OpenStreetMap's boundary relation ids (`packbuilder/states/states.json`), which
+    every builder reads instead of its own list; and the weekly workflow as a chain of jobs: `plan`
+    (the states, whether the run publishes, and one OpenStreetMap day for the whole run, chosen by
+    asking Geofabrik whether the checksum files of three sample states exist for that day),
+    `fetch1` to `fetch4` (up to four levels, each on fresh machines for what the levels before could
+    not fetch; at most 8 states a machine, at most 4 machines at once), `ready`, `inputs` (the shared
+    inputs and the comma side's Mapd tool, once a run), `routing`, `state` (one job per state, at
+    most 8 at once: map, search, house numbers, the pack and its checks) and `publish`, or
+    `dry-publish` on every other run. A state that is not fetched, not cut, or whose build or checks
+    fail keeps last week's pack and the others go on (a state whose job fails only on its comma side
+    still has its phone pack published); the run then ends as failed, so it is seen. The roads are
+    not one job per state: the roads of all the run's states are built as one graph in one job and
+    cut into one routing pack per state, because a phone holds routing packs of one graph build only
+    (the app refuses to mix two) and a route crosses a state line only inside one graph (one state's
+    pack alone on a phone reaches about 19 km past its line, docs/experiments/01-routing.md). What
+    that means for a phone with two states, as the app (0.1.44) works: in a week in which one state
+    kept last week's pack, the catalog names two road builds. A phone that holds both states cannot
+    move either to the new week: the app downloads the new pack and then refuses it. Following its
+    message (remove the other state, install, add it again) leaves the phone with only one state,
+    because the other state's pack in the catalog is still the old build. A phone that adds a second
+    state in that week gets the same refusal. It is cured when the kept state catches up, normally
+    the next Monday. Even in a normal week a phone with two states cannot update them one after the
+    other (the first update is refused after its download; true of today's app already, though with
+    Pennsylvania alone it cannot show), which is why an app item, "update all my states in one
+    step", is proposed. Whether the graph of all 51 states fits one of GitHub's free machines is not
+    measured yet, and one graph for all states is still to be confirmed by the owner; the
+    alternatives are graphs of regional groups (states of two groups cannot share a phone, and a
+    trip past a group's edge works only about 19 km into the next group) or one state per phone.
+    Checks for every state: search points derived from the state's own pack where none are typed,
+    five trips generated from its largest places (four must plan), and the
+    pack against the Census state table (counties, the top place, bounds, routing levels, the routing
+    build); on a state's first publish every check that can run must run and pass (the size
+    comparison has nothing to compare with). Only the publish job can write, only on `main`, on the
+    schedule or with "publish" ticked (off by default, as set up now). It publishes drafts first and
+    switches the catalogs only after the draft of every state they name is complete (a state whose
+    draft fails twice is left out and keeps its published pack); after a failed catalog upload the
+    releases are set back only when the published catalog is verifiably the earlier one; the job can
+    be run again; it keeps the newest two builds of each state, never deleting one a catalog names.
+    In `comma.json` a state's entry may name an earlier build than `catalog.json` names (a state
+    whose comma side failed keeps its earlier entry) or be absent (a state whose comma files were
+    never built). The comma side's Mapd source is fetched from its GitLab address, since the GitHub
+    one no longer answers. The publish job's code is written and still being checked.
 
 49. **The app audit's findings** (the owner, 2026-11-26: "have some sonnet agent rip apart the app for
     issues, bugs, odd functions that don't flow well, etc. I'd like to know how we can improve what we

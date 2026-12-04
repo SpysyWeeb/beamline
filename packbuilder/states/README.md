@@ -26,8 +26,9 @@ its own single county equivalent, so there is no county boundary inside it.
 
 ## Who reads it
 
-It replaces the lists of states that each builder keeps by hand today (names, extract names, county
-lists, boundary relations); the builders move to it one at a time. There is no shared module: a
+Every builder reads it (map, routing, search, addresses, pack assembly and the catalog's state
+shapes) instead of a list of states of its own (names, extract names, county lists, boundary
+relations). There is no shared module: a
 reader opens `packbuilder/states/states.json` from the repository root with the standard library.
 The file is exported to the packs repository with the builders (`tools/export_packs_repo.py`); the
 programs and tests in this folder are not.

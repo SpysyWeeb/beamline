@@ -117,6 +117,10 @@ only):
 | `licence` | object | `id` (SPDX), `name` (at most 100 characters), `url` (https, at most 200; Beamline shows the notice and never opens the URL; a client that opens it must check that it is https), `notice` (one line, at most 300 characters, shown with every download). A licence that breaks these refuses the whole list. |
 | `packs` | array | One entry per pack; at most one per `state` in format 1. |
 
+More than one pack for one state (county packs, for example) is not format 1: a format-1 reader
+takes a second entry of the same state as unusable. Such packs can later be listed under a new
+top-level key, which format-1 readers ignore (see `format`).
+
 `catalog.json.sig` beside the catalog is reserved for a detached signature over the exact bytes. A
 format-1 reader never fetches it. Signing becomes required before any second host (a mirror, a CDN)
 is added.
