@@ -429,5 +429,6 @@ if __name__ == "__main__":
 
 Run as `python android/scripts/read_pack.py data/r3-packs/us-pa-2026-11-14.tar --verify` (the
 snippet is `android/scripts/read_pack.py`; it exits 0 only when there is no problem and, with
-`--verify`, every checksum matches). Build a pack with
-`python packbuilder/pack/assemble.py pa` (section 1, and the module's header).
+`--verify`, every checksum matches). Build a pack with `python packbuilder/pack/assemble.py pa` and
+the paths of its parts (`--map`, `--routing`, `--search` and `--addresses` or `--no-addresses`; see
+`packbuilder/pack/README.md`, section 1 and the module's header).
