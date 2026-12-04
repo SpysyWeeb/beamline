@@ -1343,6 +1343,41 @@ not break across two lines in the banner; the results view shows at most the 20 
     Pennsylvania's address points have no named street that close. Of the two ways item 49 names, `Near <town>`
     or a wider reach for the street, the owner chose `Near <town>`, for a coming batch. Not built yet.
 
+58. **A "Safer" route type** (the owner, 2026-12-04: "we have routing options for faster and simpler, but I
+    think it would be nice if we had an option for "safer". That will need some research into what safer
+    means and how we can apply it, but my first thought is routing the user towards more protected left
+    turns instead of unprotected left turns."). For later; research comes first. To weigh in it:
+    - What the map data can tell: OpenStreetMap marks traffic lights and turn lanes, but almost never
+      whether a light gives left turns their own green arrow. "Protected" can only be estimated (a light
+      and a left-turn lane); an unprotected left is easier to recognise (no light, across or onto a larger
+      road).
+    - How it could be built: Simpler already asks the engine for several candidate routes and picks by a
+      count, within a limit on added time (`packbuilder/routing/presets.json`). Safer could count risky
+      manoeuvres the same way: left turns across traffic without a light, crossings of a main road without
+      a light, U-turns. Whether the engine can be told directly to charge for such turns is to find out.
+    - What crash research may add: road types, roundabouts, speed.
+    - The name: "Safer" promises more than the data can show; the option should say what it does.
+    Not designed, not built. Issue #19.
+
+59. **Sensing turns with the phone's motion sensors** (the owner, 2026-12-04: "taking more advantage of the
+    devices compass to tell when the user is starting and completing a turn so we can mark a turn as
+    complete more quickly, or telling when a user is turning off route more quickly. This would need some
+    work since some users would have their phones mounted, but others maybe pass the phone to a passenger,
+    or may just have an unstable compass, so we would need a way to tell when to use the compass and when
+    to ignore it during routing."). For later. To weigh in it:
+    - Today guidance follows GPS positions and their course, so a finished turn and a wrong turn are
+      noticed a few seconds after the car has turned.
+    - Which sensor: a turn is a change of direction, which the gyroscope measures without the magnetic
+      compass. A car's steel and magnetic mounts disturb the compass; the gyroscope is not affected.
+    - When to trust it: only while the phone moves with the car. Signs: its tilt stays the same, and its
+      measured turning agrees with the GPS course over the last stretch. A phone picked up or handed over
+      changes its tilt at once; then the sensors are ignored and guidance works as today. In doubt, ignore.
+    - What a sensed turn may do: bring the next instruction sooner, and start looking for a new route
+      sooner; whether it may declare "off route" before a position agrees is to decide.
+    - It needs recorded real drives (emulators cannot show it); recordings hold positions and stay off
+      the repository. The link to the car (under Later) could give the same signal from the car itself.
+    Not designed, not built. Issue #20.
+
 ## Later (not the next round)
 
 - **Linking Beamline to the real vehicle through the comma 3X** (owner, 2026-11-16). The driving

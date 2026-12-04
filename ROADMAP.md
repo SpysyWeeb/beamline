@@ -47,6 +47,8 @@ Features that work, with one named limit each: businesses inside large buildings
 - **Export and import of saved places.** [issue #13](https://github.com/SpysyWeeb/beamline/issues/13)
 - **Android Auto.** [issue #14](https://github.com/SpysyWeeb/beamline/issues/14)
 - **Linking to the car through a comma 3X** (later). [issue #15](https://github.com/SpysyWeeb/beamline/issues/15)
+- **A "Safer" route type**, such as fewer left turns across traffic. Needs research first. [issue #19](https://github.com/SpysyWeeb/beamline/issues/19)
+- **Sensing turns with the phone's motion sensors**, so a finished turn or a wrong turn is noticed sooner. [issue #20](https://github.com/SpysyWeeb/beamline/issues/20)
 
 ## Checks on a real phone
 
