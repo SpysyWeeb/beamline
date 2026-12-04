@@ -36,7 +36,7 @@ OWN = REPO / "packs-repo"
 FILES = [
     # map part (Planetiler + the Protomaps profile with our patch)
     *[f"packbuilder/map/{f}" for f in (
-        "README.md", "build_pack.py", "build_profile.py", "census_clip.py", "finish_pack.py", "measure.py",
+        "README.md", "build_pack.py", "build_profile.py", "census_clip.py", "extent.py", "finish_pack.py", "measure.py",
         "fetch_sources.py", "mvt.py", "tile_stats.py", "build_config.json", "versions.json", "requirements.txt",
         "profile/beamline-profile.patch")],
     # routing part (Valhalla 3.9.1 from the pyvalhalla wheel)
