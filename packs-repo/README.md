@@ -182,12 +182,16 @@ lines list them), with one entry point for the building (`build/weekly.py`):
    deleted. Only after the draft of every state it names is complete are the drafts made public and
    `catalog.json` uploaded, so a phone never sees a catalog that names files not yet there. If the
    catalog upload fails, the published catalog is read back before anything is undone, and the
-   releases are set back to drafts only when it is verifiably the earlier one. `comma.json` follows:
+   releases are set back to drafts only when it is verifiably the earlier one; when none is left
+   (GitHub replaces a file by deleting it first), the earlier one is put back. `comma.json` follows:
    one that fails its own check is left as it was, while the phone packs are published and the run
    ends as failed. Pruning keeps the newest two builds of each state and never deletes one that
    `catalog.json` or `comma.json` names; then the inputs the published states used are saved to
    `inputs`. The job can be run again. GitHub calls that can safely be repeated are tried again, and
-   the job waits when the token's requests for the hour run low. Its report (each state published or
+   the job waits when the token's requests for the hour run low; the waiting after failures is
+   capped (45 minutes before the drafts are made public, 45 from then on), so an outage ends the job
+   by itself, as failed. Drafts that a failed or cancelled job leaves behind are deleted, never a
+   release that a published catalog names. Its report (each state published or
    kept and why, the catalogs before and after) is on the run's summary page and kept with the run.
 
    **Dry publish.** Every other run (not on `main`, or "publish" not ticked) ends in a dry publish
