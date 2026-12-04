@@ -283,6 +283,8 @@ def stored_zip(data: bytes) -> bytes:
 
 ZIP = stored_zip(b"x" * (1000 - len(stored_zip(b""))))  # a readable zip of 1000 bytes
 HTML = b"<!DOCTYPE html>\r\n<html><head><title>Service unavailable</title></head><body>Try later</body></html>\n"
+REJECTED = (b"<html><head><title>Request Rejected</title></head><body>The requested URL was rejected. Please "
+            b"consult with your administrator.<br><br>Your support ID is: 0000000000000000000</body></html>")
 
 
 def damaged(z: bytes) -> bytes:
@@ -487,17 +489,19 @@ class DownloadCounts(unittest.TestCase):
 
 class DownloadChecks(unittest.TestCase):
     """fetch_simple keeps a file only when it has the announced length and, if named .zip, is a readable
-    zip; any other answer is a failed try, like a network error."""
+    zip; any other answer is a failed try, and the tries after it ask past the server's cache."""
 
     def setUp(self):
         shutil.rmtree(common.DL, ignore_errors=True)
         common.DL.mkdir(parents=True)
 
-    def fetch(self, name, answers):
+    def fetch(self, name, answers, url=None):
         """fetch_simple of one file, the stand-in server giving `answers` in turn (a list, or a function that
-        makes every answer); sets self.dest, self.url, self.counts, self.out and self.urlopen first."""
-        self.dest, self.url = common.DL / name, "https://www2.census.gov/geo/test/" + name
+        makes every answer); sets self.dest, self.url, self.counts (its add() recorded), self.out and
+        self.urlopen first."""
+        self.dest, self.url = common.DL / name, url or "https://www2.census.gov/geo/test/" + name
         self.counts, self.out = step_download.CensusCounts(), io.StringIO()
+        self.counts.add = mock.Mock(wraps=self.counts.add)
         self.urlopen = mock.Mock(side_effect=answers)
         with mock.patch.object(step_download.urllib.request, "urlopen", self.urlopen), \
                 mock.patch.object(step_download.time, "sleep", lambda s: None), contextlib.redirect_stdout(self.out):
@@ -509,6 +513,11 @@ class DownloadChecks(unittest.TestCase):
         self.assertEqual((1, len(body), retries, 0),
                          (self.counts.files, self.counts.bytes, self.counts.retries, self.counts.failed))
 
+    def assert_asked(self, *ends):
+        """The addresses asked, in turn, were self.url followed by `ends`; the file was counted under self.url."""
+        self.assertEqual([self.url + e for e in ends], [c.args[0].full_url for c in self.urlopen.call_args_list])
+        self.assertEqual([self.url], [c.args[0] for c in self.counts.add.call_args_list])
+
     def test_error_page_then_zip(self):
         """An error page with status 200 for a .zip, then the zip (without a Content-Length, as a chunked
         answer comes): one retry, and the log shows how the page starts."""
@@ -518,21 +527,75 @@ class DownloadChecks(unittest.TestCase):
                       '"<!DOCTYPE html>..<html><head><title>Service unavailable</tit"', self.out.getvalue())
 
     def test_cut_short_then_whole(self):
+        """A body cut short is a wrong answer too: the next try asks past the server's cache."""
         body = b"GEOID,HOUSING_UNITS\n" * 50
         self.fetch("table.csv", [Answer(body[:500], {"Content-Length": str(len(body))}), Answer(body)])
         self.assert_kept(body, retries=1)
-        self.assertIn("retry 1 for table.csv: 500 bytes arrived but the server announced 1000", self.out.getvalue())
+        self.assert_asked("", "?retry=1")
+        self.assertIn("retry 1 for table.csv: 500 bytes arrived but the server announced 1000; asking again past "
+                      "the server's cache\n", self.out.getvalue())
 
     def test_always_bad(self):
-        """Every try gets the error page: the error names the URL and what was wrong, nothing is left."""
+        """Every try gets the error page: the error names the plain URL and what was wrong, nothing is left,
+        and the failure is counted under the plain URL."""
         with self.assertRaises(RuntimeError) as cm:
             self.fetch("tl_2026_42001_addrfeat.zip", lambda req, timeout=None: Answer(HTML))
-        self.assertEqual(4, self.urlopen.call_count)
+        self.assert_asked("", "?retry=1", "?retry=2", "?retry=3")
+        said = self.out.getvalue().splitlines()  # the last try is followed by no other: its line promises none
+        self.assertEqual([True, True, True, False], [s.endswith("past the server's cache") for s in said])
         self.assertEqual(f'failed to download {self.url}: not a zip file, it starts with '
                          f'"<!DOCTYPE html>..<html><head><title>Service unavailable</tit"', str(cm.exception))
         self.assertEqual([], list(common.DL.iterdir()))
         self.assertEqual((0, 0, 3, 1),
                          (self.counts.files, self.counts.bytes, self.counts.retries, self.counts.failed))
+
+    def test_cached_error_page_is_passed(self):
+        """A cache in front of the server holds an error page for the plain address (status 200, no
+        Content-Length) and gives it to everyone; the next try asks the address with ?retry=1, which the
+        cache has not stored, and gets the zip. The file keeps its plain name and is counted under it."""
+        def cache(req, timeout=None):
+            return Answer(ZIP) if req.full_url.endswith("?retry=1") else Answer(REJECTED, {})
+        self.fetch("tl_2026_99001_addrfeat.zip", cache)
+        self.assert_kept(ZIP, retries=1)
+        self.assert_asked("", "?retry=1")
+        self.assertIn('retry 1 for tl_2026_99001_addrfeat.zip: not a zip file, it starts with "<html><head><title>'
+                      'Request Rejected</title></head><body>The "; asking again past the server\'s cache\n',
+                      self.out.getvalue())
+
+    def test_each_try_past_the_cache_asks_its_own_address(self):
+        self.fetch("tl_2026_99003_addrfeat.zip", [Answer(REJECTED, {}), Answer(REJECTED, {}), Answer(ZIP)])
+        self.assert_kept(ZIP, retries=2)
+        self.assert_asked("", "?retry=1", "?retry=2")
+
+    def test_network_error_asks_the_plain_address_again(self):
+        """A network error is not the cache's doing: the next try asks the plain address, and the log line
+        says nothing about the cache."""
+        self.fetch("tl_2026_99005_addrfeat.zip", [OSError("connection reset (stand-in)"), Answer(ZIP)])
+        self.assert_kept(ZIP, retries=1)
+        self.assert_asked("", "")
+        self.assertEqual("  retry 1 for tl_2026_99005_addrfeat.zip: connection reset (stand-in)\n",
+                         self.out.getvalue())
+
+    def test_retry_number_is_the_tries_own(self):
+        """A network error, then a wrong answer: the third try asks ?retry=2, its own retry number."""
+        self.fetch("tl_2026_99007_addrfeat.zip",
+                   [OSError("connection reset (stand-in)"), Answer(REJECTED, {}), Answer(ZIP)])
+        self.assert_kept(ZIP, retries=2)
+        self.assert_asked("", "", "?retry=2")
+
+    def test_tries_after_a_wrong_answer_stay_past_the_cache(self):
+        """A wrong answer, then a network error: the third try still asks past the cache."""
+        self.fetch("tl_2026_99009_addrfeat.zip",
+                   [Answer(REJECTED, {}), OSError("connection reset (stand-in)"), Answer(ZIP)])
+        self.assert_kept(ZIP, retries=2)
+        self.assert_asked("", "?retry=1", "?retry=2")
+
+    def test_address_with_a_query_string(self):
+        """An address that has a query string of its own gets &retry=1."""
+        self.fetch("tl_2026_99011_addrfeat.zip", [Answer(REJECTED, {}), Answer(ZIP)],
+                   url="https://www2.census.gov/geo/test/get?name=tl_2026_99011_addrfeat.zip")
+        self.assert_kept(ZIP, retries=1)
+        self.assert_asked("", "&retry=1")
 
     def test_wrong_crc(self):
         bad = damaged(ZIP)
