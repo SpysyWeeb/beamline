@@ -1027,8 +1027,9 @@ not break across two lines in the banner; the results view shows at most the 20 
     other (the first update is refused after its download; true of today's app already, though with
     Pennsylvania alone it cannot show), which is why an app item, "update all my states in one
     step", is chosen (item 60). One graph for all states is the owner's choice (2026-12-04),
-    provided the graph of all 51 states fits one of GitHub's free machines, which is not measured
-    yet; if it does not fit, the alternatives go back to the owner: graphs of regional groups
+    provided the graph of all 51 states fits one of GitHub's free machines; the rehearsal of
+    2026-12-04 shows that it does (*Tried*, 6). Should it stop fitting, the alternatives go back to
+    the owner: graphs of regional groups
     (states of two groups cannot share a phone, and a trip past a group's edge works only about
     19 km into the next group) or one state per phone.
     Checks for every state: search points derived from the state's own pack where none are typed,
@@ -1063,11 +1064,28 @@ not break across two lines in the banner; the results view shows at most the 20 
     York, New Jersey, Maryland, Delaware, West Virginia and California; 3.0 GB of extracts): fetched
     in 41 minutes on one machine; the routing job took 33 minutes inside a memory group of 13 GB,
     its largest step 23 minutes with 3.9 GB of private memory at its peak; all 8 cuts were made, a
-    route planned across each of the 15 state lines, and the tiles two states share are identical
-    in both packs. A state's routing pack grows with its neighbours in the graph, because the
+    route planned between the two states of each of the 15 pairs that share a tile, and the tiles
+    two states share are identical in both packs. A state's routing pack grows with its neighbours in the graph, because the
     tiles on its border then hold the neighbours' roads too: Pennsylvania's is 585 MB built alone,
-    635 MB with Ohio and California, and 914 MB with all six of its neighbours. Whether the graph
-    of all 51 states fits is still not measured.
+    635 MB with Ohio and California, and 914 MB with all six of its neighbours. (5) Pennsylvania's
+    whole build as the chain of jobs, with the publish rehearsed into a folder: every build step
+    and every other check passed (376 search cases, 98.9 % with the right answer in the top five;
+    the pack 1.0006 times the published one's size), and the route check failed: it sets up its
+    pretend phone from the routing build's config file, which in the chain only the routing job had
+    written. A state's job now writes that file itself. The rehearsed publish read the published
+    catalogs, kept Pennsylvania because of the failed check, wrote nothing, and found both catalogs
+    unchanged in shape. (6) All 51 states as one graph, stopping after the routing job: the 51
+    extracts (12.1 GB) fetched in 57 minutes on seven ARM machines, four at a time, none refused;
+    the routing job took 173 minutes (merging the extracts 34 minutes, building the tiles 120,
+    cutting the 51 packs 3), inside the memory group of 13 GB with 7.8 GB of private memory and
+    2.9 GB of swap at its peak and nothing killed; the free disk never fell under 34 GB; all 51
+    cuts were made; a route planned between the two states of each of the 208 pairs that share a
+    tile, and the shared tiles are identical in both packs of every pair. The 51 routing packs are
+    22.8 GB together; the largest are Texas (1,479 MB) and California (1,377 MB), under GitHub's
+    limit of 2 GB for a release file, and Pennsylvania's is 954 MB. So the graph of all 51 states
+    fits one free machine, about an hour inside the four hours set as the condition (the job stops
+    itself at 300 minutes, GitHub at 360). Not tried yet: a state's job for any state but
+    Pennsylvania in this chain, and a real publish.
     *The owner's answers of 2026-12-04, on the questions the build left open:* one road graph for
     all states, if it fits (above); an app item to update all of a phone's states in one step
     (item 60); when a state fails, the other states are still published that week; house numbers

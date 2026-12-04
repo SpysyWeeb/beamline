@@ -26,7 +26,7 @@ All eight groups of the app audit of 0.1.37 have been worked through; the last f
 
 The next batch is not chosen yet. One item is chosen for a coming batch: a point with no named street close by will read `Near <town>` instead of its coordinates.
 
-Under way: **packs for every state**, built on GitHub's machines ([issue #9](https://github.com/SpysyWeeb/beamline/issues/9)). Decided 2026-12-04: the 50 states and the District of Columbia, whole states first, published in steps that each need the owner's yes. The new weekly build is written and is being tried on a branch of the packs repository, where it publishes nothing. Until the first step, Pennsylvania stays the only state and its weekly pack is built as before. Chosen with it for the app: updating all of a phone's states in one step, which matters from the day a second state is published; not designed yet.
+Under way: **packs for every state**, built on GitHub's machines ([issue #9](https://github.com/SpysyWeeb/beamline/issues/9)). Decided 2026-12-04: the 50 states and the District of Columbia, whole states first, published in steps that each need the owner's yes. The new weekly build is written and is being tried on a branch of the packs repository, where it publishes nothing; a rehearsal there on 2026-12-04 built the one road graph of all 51 states on one of GitHub's free machines in under three hours. Until the first step, Pennsylvania stays the only state and its weekly pack is built as before. Chosen with it for the app: updating all of a phone's states in one step, which matters from the day a second state is published; not designed yet.
 
 ## Open work
 
