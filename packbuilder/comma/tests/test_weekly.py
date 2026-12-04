@@ -1461,9 +1461,10 @@ class PublishReadsBack(GitHubTest):
         self.fill_inputs("pa")
         self.gh.fault(["upload", "catalog", "catalog.json"], "HTTP 502: Bad Gateway", times=99, gap=True)
         why = self.run_publish(fails=True)
-        self.assertIn("catalog.json could not be uploaded, and the published catalog.json is now absent; the new "
-                      "releases stay public. Run the job again: data/out/before/ of this run holds the catalog.json "
-                      "published before it", why)
+        self.assertIn("catalog.json could not be uploaded, and the published catalog.json is now absent at the last "
+                      "read, after a put-back of the catalog.json published before that failed (gh release upload "
+                      "catalog failed: HTTP 502: Bad Gateway); the new releases stay public. Run the job again: "
+                      "data/out/before/ of this run holds the catalog.json published before it", why)
         self.assertEqual([w for w in self.waits if w in (300, 600)], [300, 600])     # the rounds, bounded
         self.assertFalse(self.gh.releases[BUILD]["draft"])                            # not set back
         self.assertNotIn("catalog.json", self.gh.releases["catalog"]["assets"])
@@ -1516,7 +1517,9 @@ class PublishReadsBack(GitHubTest):
         self.hand_over("pa")
         self.gh.fault(["upload", "catalog", "comma.json"], "HTTP 502: Bad Gateway", times=99, gap=True)
         why = self.run_publish(fails=True)
-        self.assertIn("its upload failed, and the published comma.json is now absent; no build is deleted", why)
+        self.assertIn("its upload failed, and the published comma.json is now absent at the last read, after a "
+                      "put-back of the comma.json published before that failed (gh release upload catalog failed: "
+                      "HTTP 502: Bad Gateway); no build is deleted", why)
         self.assertEqual(self.gh.releases["catalog"]["assets"]["catalog.json"], self.site_catalog())
         self.assertFalse(self.gh.releases[BUILD]["draft"])
         self.assertIn(OLDER, self.gh.releases)
@@ -1879,7 +1882,7 @@ class StoreOfInputs(GitHubTest):
         self.published_before("pa", older=True)
         self.hand_over("pa")
         self.fill_inputs("pa")
-        for text in ("[]", '{"assets": null}', '{"assets": []}', "{}", "garbage"):
+        for text in ("[]", '{"assets": null}', '{"assets": []}', "{}", "garbage", '{"assets": {"qrank.csv.gz": 5}}'):
             with self.subTest(text):
                 self.gh.releases["inputs"] = {"draft": False, "assets": {"inputs.json": text.encode()}}
                 why = self.run_publish(fails=True)
@@ -2783,6 +2786,71 @@ class WaitBudget(GitHubTest):
         self.assertTrue(self.report()["waits"]["budget_used_up"])
         self.assertTrue(self.gh.releases[BUILD]["draft"])                                # the last read-back decided
 
+    def flaky_edits(self):
+        """Every release edit fails twice (before it took effect), then works: 75 s of pauses each."""
+        real, tries = self.gh.handle, {}
+
+        def handle(a):
+            if a[:2] == ["release", "edit"]:
+                tries[tuple(a)] = tries.get(tuple(a), 0) + 1
+                if tries[tuple(a)] <= 2:
+                    return "", "HTTP 502: Bad Gateway", 1
+            return real(a)
+        self.gh.handle = handle
+
+    def test_a_switch_that_used_up_its_waits_still_sets_back_what_it_made_public(self):
+        self.patch(weekly, "WAIT_BUDGET_S", 200)                  # two edits of 75 s fit, a third does not
+        sts = ("pa", "oh", "ny")
+        self.hand_over(*sts)
+        self.gather(planned=sts, results=self.inn / "results", packs=self.inn / "packs")
+        self.mark_the_switch()
+        self.flaky_edits()
+        with self.assertRaises(SystemExit):
+            self.publish(store_release="inputs")
+        r = self.report()
+        self.assertIn("the switch failed (gh release edit", r["stopped"])
+        self.assertEqual(r["set_back"], {"count": 3, "left_public": []})
+        self.assertEqual({st: self.gh.releases[self.tag(st)]["draft"] for st in sts}, dict.fromkeys(sts, True))
+        self.assertEqual(self.waits[self.waits.index("switch") + 1:], [15, 60, 15, 60, 15] + [15, 60] * 3)
+        self.assertIn("Set back to drafts: 3. Left public, named by no catalog: 0.\n",
+                      (weekly.OUT / "publish-report.md").read_text())
+
+    def test_a_set_back_that_keeps_failing_ends_within_its_own_budget(self):
+        self.published_before("pa", older=True)
+        sts = ("pa", "oh", "ny")
+        self.hand_over(*sts)
+        self.gather(planned=sts, results=self.inn / "results", packs=self.inn / "packs")
+        self.mark_the_switch()
+        self.gh.fault(["upload", "catalog", "merge/catalog/catalog.json"], "HTTP 403: Resource not accessible by "
+                      "integration", times=99)                             # never lands: the switch is undone
+        self.gh.fault(["release", "edit", "--draft=true"], "HTTP 502: Bad Gateway", times=999)
+        with self.assertRaises(SystemExit):
+            self.publish(store_release="inputs")
+        after = self.waits[self.waits.index("switch") + 1:]
+        self.assertEqual(after, [15, 60, 240, 15, 60, 240, 15, 60])         # 240 s more does not fit in 15 minutes
+        self.assertLessEqual(sum(after), weekly.SET_BACK_BUDGET_S)
+        r = self.report()
+        tags = [self.tag(st) for st in sts]
+        self.assertEqual((r["set_back"]["count"], sorted(r["set_back"]["left_public"])), (0, sorted(tags)))
+        md = (weekly.OUT / "publish-report.md").read_text()
+        self.assertIn("Set back to drafts: 0. Left public, named by no catalog: 3 (", md)
+        self.assertIn("; the next run handles them).", md)
+        self.assertIn(", 15 to set releases back): what failed after that was not tried again.", md)
+
+    def test_a_set_back_may_wait_once_more_for_the_tokens_hour(self):
+        tags = [self.tag("pa"), self.tag("oh")]
+        for t in tags:
+            self.gh.releases[t] = {"draft": False, "assets": {}}
+            self.gh.fault(["release", "edit", t], "HTTP 403: API rate limit exceeded for installation")
+        self.gh.remaining = 0
+        weekly.WAITS.update(token_hours=weekly.TOKEN_HOURS_MAX, left_s=0)     # the switch used up its waits
+        rep = {"leftover_tags": []}
+        quiet(weekly.set_back, weekly.GitHubReleases(), tags, rep)
+        self.assertEqual(rep["set_back"], {"count": 1, "left_public": [tags[1]]})  # one more hour, not two
+        self.assertEqual(len(self.waits), 1)
+        self.assertGreater(self.waits[0], 500)
+        self.assertEqual((self.gh.releases[tags[0]]["draft"], self.gh.releases[tags[1]]["draft"]), (True, False))
+
     def test_a_third_wait_for_the_tokens_hour_is_not_made(self):
         self.hand_over("pa", "oh", "ny")
         self.gather(planned=("pa", "oh", "ny"), results=self.inn / "results", packs=self.inn / "packs")
@@ -2850,7 +2918,8 @@ class PutBack(GitHubTest):
         self.gh.fault(["upload", "catalog", "catalog.json"], "HTTP 502: Bad Gateway", times=99, gap=True)
         why = self.run_publish(fails=True)
         self.assertEqual(len({tuple(a) for a in self.put_backs()}), 1)                 # one put-back, gh's tries
-        self.assertIn("the published catalog.json is now absent; the new releases stay public", why)
+        self.assertIn("the published catalog.json is now absent at the last read, after a put-back of the "
+                      "catalog.json published before that failed (", why)
         self.assertFalse(self.gh.releases[BUILD]["draft"])
         self.gh.faults.clear()
         with self.assertRaises(SystemExit) as cm:
@@ -2883,6 +2952,28 @@ class PutBack(GitHubTest):
         self.assertEqual(self.gh.releases["catalog"]["assets"]["comma.json"], self.before_bytes["comma.json"])
         self.assertFalse(self.gh.releases[BUILD]["draft"])
         self.assertNotIn(OLDER, self.gh.releases)                                  # comma.json is known: pruned
+
+    def test_the_new_file_found_after_the_put_back_was_uploaded(self):
+        self.published_before("pa", older=True)
+        self.hand_over("pa")
+        self.gh.fault(["upload", "catalog", "merge/catalog/catalog.json"], "HTTP 502: Bad Gateway", times=99, done=True)
+        self.gh.fault(["upload", "catalog", "put-back/catalog.json"], "HTTP 403: Resource not accessible by "
+                      "integration")
+        real, stale = self.gh.handle, []
+
+        def handle(a):          # the read-backs of the rounds list no catalog.json; the one after the put-back is true
+            if a[:3] == ["release", "view", "catalog"] and self.after_an_upload() and len(stale) < 4:
+                stale.append(a)
+                return json.dumps({"assets": []}), "", 0
+            return real(a)
+        self.gh.handle = handle
+        self.run_publish()
+        self.assertEqual((len(stale), len(self.put_backs())), (4, 1))
+        self.assertTrue(self.report()["uploaded"]["catalog.json"])
+        self.assertEqual(self.gh.releases["catalog"]["assets"]["catalog.json"],
+                         (weekly.OUT / "after" / "catalog.json").read_bytes())
+        self.assertNotEqual(self.gh.releases["catalog"]["assets"]["catalog.json"], self.before_bytes["catalog.json"])
+        self.assertFalse(self.gh.releases[BUILD]["draft"])
 
     def test_comma_json_that_cannot_be_put_back_says_how_the_next_run_goes_on(self):
         self.published_before("pa", older=True)
