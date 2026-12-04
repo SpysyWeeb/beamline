@@ -1082,6 +1082,32 @@ not break across two lines in the banner; the results view shows at most the 20 
     street that later gained address points, so it failed on a correct answer; it now picks, by a fixed
     query of the address file, a street with ranges and no points whose number no namesake has, and keeps
     its checks unchanged. It passes.
+    *The owner's answers (2026-12-04, on the report of 0.1.44: "Go with your recommendations. Go ahead with
+    0.1.44."):* Free up space sends Android the full size the download needs, as Android's documentation asks,
+    not the part that is missing: built into 0.1.44 [F67]. Kept as they are: every place looked at becomes a
+    recent [F48]; an empty tap on the map closes a raised place window [F62 part 5]; after a picked place the
+    first press of the position button turns the map north up before it goes to you, and the button says so [F58
+    part 4]; the overview goes back by itself after 10 s, with no countdown [F64 parts 2, 3]; a pin on a lake
+    inside an installed state says "Outside the installed maps" in its window [F89 part 6]. Waiting for the
+    search reference data, which is not on the build PC: "Street only" answers [F57 part 3] and "Exact address"
+    for a house the search engine itself located in another town [F57 part 2]. Chosen for a coming batch:
+    `Near <town>` instead of the coordinates for a point with no named street within 60 m, item 57 [F97 part 3a].
+    Small items, not chosen for a batch yet: a States button on a failed route sheet, with the missing state's
+    name [F89 part 3]; a tap on a stop's or the destination's pin opens its window [F62 part 6]; the two older
+    ones named above (the new job's card out of view after Download with the phone upright; a place window over
+    Recenter and the speed signs while guiding); and, also seen in the checks of 0.1.44: "Search this area"
+    sometimes opens its new list scrolled, and lists some places twice (a fuel point and its shop); after Undo
+    of "Directions closed", Back goes to the bare map, not to the place window; in a raised place window the
+    button row scrolls sideways with no hint, so Call or Website can be cut at the edge; looks: Alaska's
+    selection outline is a white blob, Saved places has a lighter top band than Settings, the speed sign touches
+    the map credit, "Fastest" can label the slower route when highways cannot be avoided, the arrival window has
+    a small extra gap. For a real phone (emulators could not show them): the checks named above [F62, F67, F71],
+    and the double tap named above, a known gap: the owner will say whether it matters [F62]; built and tested
+    but not yet seen on a screen: the marks and rows of a state with an update waiting, a failed download's
+    notification, the failed-map card, "Note sent to OpenStreetMap" and its refused form, TalkBack's
+    announcements, the "Looking for your position" state, the far-stop warning on the route sheet. Weaker than
+    the audit asked, as built: in a very short place window (a phone on its side) Save is reached by raising the
+    window [F41].
 50. **The play test's findings** (the owner, 2026-11-26: "Maybe we need to do another audit of sonnet
     play testers that can look at how the app works rather than the code?"). Sonnet testers used 0.1.39
     on three emulators through screenshots (8 missions); every finding was reproduced by a fresh tester:
@@ -1310,6 +1336,12 @@ not break across two lines in the banner; the results view shows at most the 20 
     (a round trip standing in its driveway at the start, or a slow pass by the destination on the way to a stop
     beyond it, ended the trip); the spot of the stop reached short stops hiding an off-route car at the first
     fix farther than 50 m from it; the arrival question's check of the route's line looks at its last 1 km only.
+
+57. **A point with no named street close by reads `Near <town>`** (the owner, 2026-12-04, on the report of
+    0.1.44: "Go with your recommendations."; item 49, audit F97 part 3a). A dropped pin, or Home and Work set
+    from the map, with no named street within 60 m shows its coordinates today (item 31 c); about 7 % of
+    Pennsylvania's address points have no named street that close. Of the two ways item 49 names, `Near <town>`
+    or a wider reach for the street, the owner chose `Near <town>`, for a coming batch. Not built yet.
 
 ## Later (not the next round)
 
