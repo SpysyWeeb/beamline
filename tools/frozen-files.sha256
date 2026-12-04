@@ -6,7 +6,7 @@ d2f2eef74f9551fdc6f9aedd6f788d57dd1cabcd8a1f7ef7f93e57e4339393bd  android/core/a
 d60ae1eb303f4edd21669fd9d9aca03576c742457a53a0fff3d9e21a96dca920  android/core/api/src/main/kotlin/io/github/spysyweeb/beamline/api/model/Saved.kt
 fa597fef634126e2d8e67c34b903b90fb369df18d9a89f084672ab2c37b60672  android/core/api/src/main/kotlin/io/github/spysyweeb/beamline/api/nav/Banner.kt
 3713004c27ca3570cc1db7fd86166312f925cb8c180bc41b29648bc22f55ba11  android/core/api/src/main/kotlin/io/github/spysyweeb/beamline/api/nav/Intents.kt
-1661414dd1cdecb5b153b8d3c1521f2184b22af0b3ee1cf407e3836fcefc4f7b  android/core/api/src/main/kotlin/io/github/spysyweeb/beamline/api/nav/Trip.kt
+68135c73db887498449c4ed811f03b1c322bd99076d7d26b0b14b0223ea3dc85  android/core/api/src/main/kotlin/io/github/spysyweeb/beamline/api/nav/Trip.kt
 2afb8e71792f3f50a93eeada62382989fa9a72e1a6e30ee2a1733326a294459f  android/core/api/src/test/kotlin/io/github/spysyweeb/beamline/api/ContractClaimsTest.kt
 6b5e3d2eacf6c372c12adb0344992cb849988792742c90ea71768640f22856d7  android/core/api/src/test/kotlin/io/github/spysyweeb/beamline/api/InstallerHandoffTest.kt
 d3ce6d493dff2e232a942547d5f1639c7281e27f7a155646de6f46941044d923  android/core/api/src/test/kotlin/io/github/spysyweeb/beamline/api/SavedPlaceTest.kt

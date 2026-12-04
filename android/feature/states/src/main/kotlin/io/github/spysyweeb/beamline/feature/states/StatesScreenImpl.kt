@@ -1,6 +1,10 @@
 package io.github.spysyweeb.beamline.feature.states
 
 import android.Manifest
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -9,6 +13,7 @@ import android.os.Build
 import android.os.storage.StorageManager
 import android.provider.OpenableColumns
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
@@ -83,6 +88,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -105,6 +111,7 @@ import io.github.spysyweeb.beamline.feature.states.map.StatesMapView
 import io.github.spysyweeb.beamline.feature.states.map.TapResult
 import io.github.spysyweeb.beamline.feature.states.map.rememberStatesMapView
 import io.github.spysyweeb.beamline.feature.states.model.Action
+import io.github.spysyweeb.beamline.feature.states.model.DetailsOf
 import io.github.spysyweeb.beamline.feature.states.model.Dialog
 import io.github.spysyweeb.beamline.feature.states.model.HouseNumbersUi
 import io.github.spysyweeb.beamline.feature.states.model.JobUi
@@ -113,6 +120,7 @@ import io.github.spysyweeb.beamline.feature.states.model.SheetKind
 import io.github.spysyweeb.beamline.feature.states.model.SheetUi
 import io.github.spysyweeb.beamline.feature.states.model.StateRowUi
 import io.github.spysyweeb.beamline.feature.states.model.StatesEvent
+import io.github.spysyweeb.beamline.feature.states.model.StatesPresenter
 import io.github.spysyweeb.beamline.feature.states.model.StatesUi
 import io.github.spysyweeb.beamline.feature.states.model.Texts
 import io.github.spysyweeb.beamline.feature.states.model.listEntries
@@ -162,6 +170,8 @@ internal fun StatesScreenImpl(getPacks: GetPacks, mode: StatesMode, onClose: () 
         if (mode == StatesMode.FIRST_RUN && !firstRunOpen && core.installed.installed.value.scanned) onClose()
     }
 
+    // F67: Android shows its "needs ... of space" title only to a caller that asks for a result
+    val storagePage = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {}
     val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { core.notificationsAnswered() }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
@@ -173,11 +183,16 @@ internal fun StatesScreenImpl(getPacks: GetPacks, mode: StatesMode, onClose: () 
     }
 
     fun askNotificationsOnce() {
-        if (Build.VERSION.SDK_INT >= 33 && !choices.notificationsAsked &&
+        val askable = Build.VERSION.SDK_INT >= 33 &&
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            core.notificationsAsked()
+        if (!askable || choices.notificationsAsked) return
+        // F93 part 4 (1.1 step 5): a question refused at Start (Android then says to show a rationale) is not asked again here
+        val refusedOnce = context.findActivity()?.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS) ?: false
+        core.notificationsAsked() // in both cases: with no question on screen, the "Notifications are off" line shows at once
+        if (StatesPresenter.asksNotifications(askable, askedHere = false, refusedOnce)) {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            core.notificationsAnswered()
         }
     }
 
@@ -188,7 +203,7 @@ internal fun StatesScreenImpl(getPacks: GetPacks, mode: StatesMode, onClose: () 
             is StatesEvent.ChooseOne -> core.select(e.code, onMap = true)
             StatesEvent.CloseSheet -> core.closeSheet()
             is StatesEvent.Query -> core.typed(e.text)
-            is StatesEvent.HouseNumbers -> core.setIncludeAddresses(e.on)
+            is StatesEvent.HouseNumbers -> core.houseNumbers(e.on)
             is StatesEvent.Download -> core.download(e.allowMetered, mode == StatesMode.FIRST_RUN) { r -> if (r == StartResult.Started) askNotificationsOnce() }
             StatesEvent.Pause -> core.pause()
             StatesEvent.Continue -> core.resume()
@@ -196,10 +211,13 @@ internal fun StatesScreenImpl(getPacks: GetPacks, mode: StatesMode, onClose: () 
             StatesEvent.Cancel -> core.screen.update { it.copy(dialog = Dialog.CancelJob) }
             StatesEvent.ConfirmCancel -> core.cancel()
             StatesEvent.Dismiss -> core.dismiss()
-            StatesEvent.FreeUpSpace -> {
-                val need = job?.needBytes ?: 0L
-                val intent = Intent(StorageManager.ACTION_MANAGE_STORAGE).putExtra(StorageManager.EXTRA_REQUESTED_BYTES, need)
-                runCatching { context.startActivity(intent) }
+            // F67: Android's storage page asked for what is missing; no such page: the storage settings; neither: a line
+            is StatesEvent.FreeUpSpace -> if (!firstThatOpens(
+                    { storagePage.launch(Intent(StorageManager.ACTION_MANAGE_STORAGE).putExtra(StorageManager.EXTRA_REQUESTED_BYTES, e.bytes)) },
+                    { context.startActivity(Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS)) },
+                )
+            ) {
+                core.screen.update { it.copy(dialog = Dialog.Details(Texts.FREE_UP_FAILED)) }
             }
             StatesEvent.CheckAgain -> core.checkAgain()
             is StatesEvent.Remove -> core.screen.update { it.copy(dialog = Dialog.Remove(e.packId)) }
@@ -208,8 +226,13 @@ internal fun StatesScreenImpl(getPacks: GetPacks, mode: StatesMode, onClose: () 
             is StatesEvent.AddHouseNumbers -> core.installed.installed.value.packs.firstOrNull { it.packId == e.packId }?.let { core.select(it.state, SheetKind.ADD_HOUSE_NUMBERS) }
             is StatesEvent.RemoveHouseNumbers -> core.screen.update { it.copy(dialog = Dialog.RemoveHouseNumbers(e.packId)) }
             is StatesEvent.ConfirmRemoveHouseNumbers -> core.removeHouseNumbers(e.packId)
-            StatesEvent.Details -> {
-                val words = job?.detail ?: core.screen.value.removeProblem?.second ?: core.screen.value.fileProblem?.second
+            // F68: each Details shows its own words (the job's card, the refused removal, the refused file)
+            is StatesEvent.Details -> {
+                val words = when (e.of) {
+                    DetailsOf.JOB -> job?.detail
+                    DetailsOf.REMOVAL -> core.screen.value.removeProblem?.second
+                    DetailsOf.FILE -> core.screen.value.fileProblem?.second
+                }
                 if (words != null) core.screen.update { it.copy(dialog = Dialog.Details(words)) }
             }
             StatesEvent.TurnOnNotifications -> runCatching {
@@ -220,7 +243,10 @@ internal fun StatesScreenImpl(getPacks: GetPacks, mode: StatesMode, onClose: () 
                 core.notNow()
                 onClose()
             }
-            StatesEvent.OpenMap -> onClose()
+            StatesEvent.OpenMap -> {
+                if (mode == StatesMode.FIRST_RUN) core.lookedAtMap() // F93: remembered for the next starts
+                onClose()
+            }
             StatesEvent.TapOutside -> core.screen.update { it.copy(mapHint = true) }
             StatesEvent.CloseDialog -> core.screen.update { it.copy(dialog = null, chooser = null) }
             is StatesEvent.ShowOnMap -> {
@@ -228,13 +254,18 @@ internal fun StatesScreenImpl(getPacks: GetPacks, mode: StatesMode, onClose: () 
                 core.screen.update { it.copy(readyPackId = null) }
                 onClose()
             }
-            StatesEvent.CloseBanner -> core.screen.update { it.copy(readyPackId = null, removeProblem = null) }
+            is StatesEvent.CloseBanner -> core.screen.update { it.closeBanner(e.ready) }
             StatesEvent.InstallFile -> core.installFile(firstRun = mode == StatesMode.FIRST_RUN)
             StatesEvent.DismissFileProblem -> core.fileProblemDismissed()
             // P13: the top bar's Back arrow closes the screen as system Back does
             StatesEvent.Back -> onClose()
         }
     }
+
+    // F93 part 1 (1.1): Back on "Choose your state" is the bar's second button (Not now, or the way to the map), never
+    // leaving the app. Above the first frame's early return, so it holds from the first frame; a sheet or a
+    // question, each a window of its own, takes Back first.
+    BackHandler(enabled = mode == StatesMode.FIRST_RUN) { on(StatesPresenter.firstRunBack(job)) }
 
     // The "Tap a state" hint shows for 3 seconds.
     val hint = core.screen.collectAsState().value.mapHint
@@ -304,6 +335,25 @@ internal fun StatesScreenImpl(getPacks: GetPacks, mode: StatesMode, onClose: () 
     }
 }
 
+/** The activity behind a Compose context (F93: the permission's rationale flag is the activity's); null without one. */
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+/** F67: runs [ways] in turn until one opens (throws neither ActivityNotFoundException nor SecurityException); false when none did. */
+internal fun firstThatOpens(vararg ways: () -> Unit): Boolean = ways.any { way ->
+    try {
+        way()
+        true
+    } catch (_: ActivityNotFoundException) {
+        false
+    } catch (_: SecurityException) {
+        false
+    }
+}
+
 /**
  * The screen under its sheets and dialogs: the top bar, the map card and the list, and the bar fixed
  * to the bottom (6.7). Apart from GetPacks, so the device tests (src/androidTest ReadingOrderTest,
@@ -333,7 +383,7 @@ internal fun StatesBody(
                         Header(ui.mode, ui.title, on) // P13
                         MapCard(shapes, ui, view, onMapTap, fixedRow = false, Modifier.weight(1f))
                     }
-                    StatesList(ui, on, withMap = false, mapCard = {}, Modifier.weight(0.55f).fillMaxHeight())
+                    StatesList(ui, on, withMap = false, mapCard = {}, imeVisible, Modifier.weight(0.55f).fillMaxHeight())
                 }
             } else {
                 Header(ui.mode, ui.title, on) // P13
@@ -341,7 +391,7 @@ internal fun StatesBody(
                 StatesList(
                     ui, on, withMap = true,
                     mapCard = { MapCard(shapes, ui, view, onMapTap, fixedRow = true, Modifier.fillMaxWidth().heightIn(max = maxMap)) },
-                    Modifier.fillMaxWidth().weight(1f),
+                    imeVisible, Modifier.fillMaxWidth().weight(1f),
                 )
             }
             // P11: hidden while typing (its actions are not needed then; the rows need the height)
@@ -389,7 +439,7 @@ private fun MapCard(shapes: StateShapes, ui: StatesUi, view: StatesMapView, onMa
     Column(modifier.padding(horizontal = 16.dp)) {
         Card(Modifier.fillMaxWidth().weight(1f, fill = false)) {
             StatesMap(
-                shapes = shapes, status = ui.mapStatus, selected = ui.selected, onTap = onMapTap,
+                shapes = shapes, status = ui.mapStatus, selected = ui.selected, selectedSeq = ui.selectedSeq, onTap = onMapTap,
                 // The map's own shape (1000 x 632 units plus the 16 dp margins), never taller than the card allows.
                 modifier = Modifier.fillMaxWidth().aspectRatio(shapes.width / shapes.height * 0.94f),
                 view = view,
@@ -416,7 +466,7 @@ private fun MapCard(shapes: StateShapes, ui: StatesUi, view: StatesMapView, onMa
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun StatesList(ui: StatesUi, on: (StatesEvent) -> Unit, withMap: Boolean, mapCard: @Composable () -> Unit, modifier: Modifier) {
+private fun StatesList(ui: StatesUi, on: (StatesEvent) -> Unit, withMap: Boolean, mapCard: @Composable () -> Unit, imeVisible: Boolean, modifier: Modifier) {
     val entries = remember(ui, withMap) { listEntries(ui, withMap) }
     val list = rememberLazyListState()
     var searchFocused by remember { mutableStateOf(false) }
@@ -424,10 +474,14 @@ private fun StatesList(ui: StatesUi, on: (StatesEvent) -> Unit, withMap: Boolean
     val searchAt = entries.indexOfFirst { it is ListEntry.Search }
     // P25 (F66): only in landscape (the map has its own pane) does the list follow a selection; in portrait the
     // map is in the list, and scrolling to the row moved the map away under the finger. By the list's own order,
-    // only to a row that is off screen or under the pinned search field, and to just below that field.
-    if (!withMap) LaunchedEffect(ui.selected) {
+    // only to a row that is off screen or under the pinned search field, and to just below that field. Each
+    // selection (selectedSeq: the same state again too), and again when the row comes back after a search.
+    val listed = ui.selected?.let { rowIndex(entries, it) >= 0 } == true
+    if (!withMap) LaunchedEffect(ui.selected, ui.selectedSeq, listed) {
         val i = rowIndex(entries, ui.selected ?: return@LaunchedEffect)
         if (i < 0) return@LaunchedEffect
+        // a field never laid out (a tall card above it) has no height to wait for: the row at the top pins it, which measures it
+        if (searchAt >= 0 && searchPx == 0) list.scrollToItem(i)
         val top = if (searchAt >= 0) snapshotFlow { searchPx }.first { it > 0 } else 0 // after the first layout
         val info = list.layoutInfo
         val row = info.visibleItemsInfo.firstOrNull { it.index == i }
@@ -437,6 +491,10 @@ private fun StatesList(ui: StatesUi, on: (StatesEvent) -> Unit, withMap: Boolean
     }
     // P11: a focused search goes to the top (it stays there: sticky), so the rows fill the rest above the keyboard
     LaunchedEffect(searchFocused, ui.query) { if (searchFocused && searchAt >= 0) list.animateScrollToItem(searchAt) }
+    // F65: the keyboard going drops the field's focus (and the tail below), so the next tap is a new focus that goes
+    // to the top again. Without a keyboard (a hardware one, the screen tests) imeVisible never changes.
+    val focus = LocalFocusManager.current
+    LaunchedEffect(imeVisible) { if (!imeVisible && searchFocused) focus.clearFocus() }
     BoxWithConstraints(modifier) {
         // P11: while the field is focused, room after the last entry, so the field stays at the top however few
         // results there are ("zz": the line and the footer); without it the list clamps and the field slides down
@@ -481,7 +539,7 @@ private fun StatesList(ui: StatesUi, on: (StatesEvent) -> Unit, withMap: Boolean
                 ListEntry.Footer -> item(key = e.key) {
                     Column(Modifier.padding(16.dp)) {
                         ui.checkedLine?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                        ui.checkAgain?.let { a -> TextButton(onClick = { on(a.event) }) { Text(a.label) } }
+                        ui.checkAgain?.let { a -> TextButton(onClick = { on(a.event) }, enabled = a.enabled) { Text(a.label) } }
                     }
                 }
             }
@@ -597,8 +655,10 @@ private fun Banner(text: String, detail: String?, action: Action?, secondary: Ac
 @Composable
 private fun JobView(j: JobUi, on: (StatesEvent) -> Unit) {
     Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
-        Column(Modifier.padding(12.dp).semantics { liveRegion = LiveRegionMode.Polite }) {
-            Text(j.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Column(Modifier.padding(12.dp)) {
+            // F71: the title is the live region (it changes with the job's state), not the card: the progress line
+            // changes twice a second and was announced each time
+            Text(j.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             j.message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             if (j.bar) {
                 if (j.progress == null) LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 6.dp))

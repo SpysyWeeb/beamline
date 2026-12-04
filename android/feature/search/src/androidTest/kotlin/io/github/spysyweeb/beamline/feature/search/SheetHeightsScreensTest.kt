@@ -290,4 +290,50 @@ class SheetHeightsScreensTest {
         assertEquals(0, compose.onAllNodes(hasText(Texts.COPIED)).fetchSemanticsNodes().size)
         assertEquals(0, compose.onAllNodes(hasText(Texts.CALL)).fetchSemanticsNodes().size)
     }
+
+    /** Audit F42 part 3 (0.1.44): a new answer for the same words ("Search this area") keeps the list where it was left. */
+    @Test
+    fun areaResultsKeepTheListLowered() {
+        var ui by mutableStateOf(results("area sheetz"))
+        show { Box(Modifier.size(360.dp, 700.dp)) { ResultsSheetContent(ui, { events.add(it) }, Modifier.align(Alignment.BottomCenter)) } }
+        handle().performTouchInput { swipeDown() }
+        compose.waitForIdle()
+        assertEquals("Lowered", state())
+        val other = (0 until 6).map { ResultRowUi("a$it", "fuel", "Sheetz area $it", "State Street, Erie", "${it + 2} mi", null) }
+        compose.runOnUiThread { ui = ResultsUi("area sheetz", other, emptyList()) }
+        compose.waitForIdle()
+        assertEquals("Lowered", state())
+        assertTrue(!rowsShown())
+        compose.onNodeWithText("6 places").assertIsDisplayed()
+    }
+
+    /** Audit F44 (0.1.44): "Holiday hours may differ" under the status at peek and at the middle height; at full height only the week's. */
+    @Test
+    fun theHolidayNoteShowsAtPeekAndMiddle() {
+        show { Box(Modifier.size(360.dp, 700.dp)) { PlaceSheetContent(detailsUi(true), { events.add(it) }, Modifier.align(Alignment.BottomCenter)) } }
+        fun notes() = compose.onAllNodesWithText(HoursTexts.HOLIDAYS, useUnmergedTree = true).fetchSemanticsNodes().size
+        assertEquals("Lowered", state())
+        assertEquals(1, notes())
+        compose.onNodeWithText(HoursTexts.HOLIDAYS, useUnmergedTree = true).assertIsDisplayed()
+        handle().action("Raise the sheet")
+        assertEquals("Half open", state())
+        assertEquals(1, notes())
+        compose.onNodeWithText(HoursTexts.HOLIDAYS, useUnmergedTree = true).assertIsDisplayed()
+        handle().action("Raise the sheet")
+        assertEquals("Full height", state())
+        assertEquals(1, notes())
+    }
+
+    /** Audit F50 part 3 (0.1.44): the address has nothing to open, so a tap copies it ("Copied"); a long press still does. */
+    @Test
+    fun aTapOnTheAddressCopiesIt() {
+        show { Box(Modifier.size(360.dp, 700.dp)) { PlaceSheetContent(detailsUi(true), { events.add(it) }, Modifier.align(Alignment.BottomCenter)) } }
+        handle().action("Raise the sheet")
+        handle().action("Raise the sheet")
+        assertEquals("Full height", state())
+        compose.onNodeWithTag("detail-address").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(Texts.COPIED).assertIsDisplayed()
+        assertTrue(events.toString(), events.none { it is PlaceSheetEvent.OpenOutside })
+    }
 }

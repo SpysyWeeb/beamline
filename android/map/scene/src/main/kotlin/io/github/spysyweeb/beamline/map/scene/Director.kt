@@ -81,6 +81,9 @@ internal class Director(private val rules: CameraRules, private val clock: Clock
     /** BROWSE right after guidance ended: one move back to top-down, north up (cleared by a gesture). */
     private var browseReset: GeoPoint? = null
 
+    /** When the last change of phase group was entered ([enter]): its move runs for transition_ms from then (F59, F60). */
+    private var enteredAtMs = Long.MIN_VALUE / 2
+
     /** BROWSE: a place picked from a search, a list or a sheet, shown at follow_zoom (K1; cleared by a gesture). */
     private var place: GeoPoint? = null
 
@@ -119,6 +122,17 @@ internal class Director(private val rules: CameraRules, private val clock: Clock
     private var seenBearing = 0.0
     /** Item 54a: the following a tapped place ended (K1b), which the next my-location gives back as it was; null: none. */
     private var followBeforeTap: FollowKind? = null
+        set(v) {
+            field = v
+            _followBack.value = v != null
+        }
+    private val _followBack = MutableStateFlow(false)
+    /** K1b (audit F58): true while [followBeforeTap] is kept: the next my-location gives that following back (the button names it). */
+    val followBack: StateFlow<Boolean> = _followBack.asStateFlow()
+    /** K1 (0.1.44, audit F62): the following a user's gesture suspended, which [onUserGestureEnd] gives back unless it was a drag; null: none. */
+    private var followBeforeGesture: FollowKind? = null
+    /** K1 (0.1.44, audit F62): the zoom the user pinched to while following; following keeps it (null: follow_zoom). */
+    private var followZoom: Double? = null
 
     /** What PREVIEW fits; a change re-fits even after the user moved the map (new routes to show). */
     private var previewKey: Any? = null
@@ -163,7 +177,11 @@ internal class Director(private val rules: CameraRules, private val clock: Clock
         this.insets = insets
         // K1b (P8): the sheet raised over a tapped place (or the bar over it): from now on it is centred above the sheet
         if (mode == CameraMode.BROWSE && tapped != null && !tappedShown) tappedShown = tappedCovered()
-        publish(rules.transitionMs)
+        // K1 (0.1.44, audit F59 R1): the move back after guidance is re-aimed only while it runs, never repeated later
+        val since = clock.elapsedMs() - enteredAtMs
+        if (browseReset != null && since >= rules.transitionMs) browseReset = null
+        // 0.1.44 (audit F60): insets that come while a phase change's move runs re-aim it for the time it has left
+        publish(if (since < rules.transitionMs) (rules.transitionMs - since).toInt().coerceAtLeast(REAIM_MIN_MS) else rules.transitionMs)
     }
 
     fun onTrip(next: TripState) {
@@ -248,6 +266,8 @@ internal class Director(private val rules: CameraRules, private val clock: Clock
         if (gesture != MapGesture.CameraMovedByUser) return
         when (mode) {
             CameraMode.BROWSE, CameraMode.BROWSE_FOLLOW -> {
+                // K1 (0.1.44, audit F62): which following the gesture suspends, for its end (a repeat in BROWSE keeps it)
+                if (mode == CameraMode.BROWSE_FOLLOW) followBeforeGesture = if (_compassFollow.value) FollowKind.COMPASS else FollowKind.NORTH_UP
                 browseReset = null
                 place = null
                 results = null
@@ -286,6 +306,7 @@ internal class Director(private val rules: CameraRules, private val clock: Clock
                 // step: the compass turned the map, not the user's hand)
                 val before = followBeforeTap
                 followBeforeTap = null
+                followBeforeGesture = null
                 if (mode == CameraMode.BROWSE && before != null) {
                     val heading = puck?.coneDeg
                     browseNorth = false
@@ -392,6 +413,34 @@ internal class Director(private val rules: CameraRules, private val clock: Clock
         browseNorth = false
         turnUntilMs = 0L
         followBeforeTap = null   // item 54a: turned by hand, the one-press return ends
+        // K1a: a two-finger turn ends the compass turn; the following its gesture suspended comes back north up
+        if (followBeforeGesture == FollowKind.COMPASS) followBeforeGesture = FollowKind.NORTH_UP
+    }
+
+    /**
+     * K1 (0.1.44, audit F62): a gesture of the user ended, the map resting at [zoom]. Unless it was a drag
+     * ([dragged]), the following it suspended goes on at [zoom] ([followZoom]): turned by the compass again
+     * when the phone gives a heading, else at the bearing the map has (a hand turn is kept, K1a). Once per
+     * gesture; nothing when browsing did not follow before it, or a place, the results or a tapped place
+     * holds the camera since.
+     */
+    fun onUserGestureEnd(dragged: Boolean, zoom: Double) {
+        val before = followBeforeGesture
+        followBeforeGesture = null
+        if (dragged || before == null) return
+        if (mode != CameraMode.BROWSE || place != null || results != null || tapped != null) return
+        followZoom = zoom
+        val heading = puck?.coneDeg
+        if (before == FollowKind.COMPASS && heading != null) {
+            browseBearing = heading.toDouble()
+            compassFilter.reset()
+            _compassFollow.value = true
+        }
+        followFirst = true
+        // the move back to the user runs first, as item 54a's return: compass readings and follow updates wait for it
+        turnUntilMs = if (puck != null) clock.elapsedMs() + rules.transitionMs else 0L
+        setMode(CameraMode.BROWSE_FOLLOW)
+        publish(rules.transitionMs, ease = true)
     }
 
     private fun browsing() = mode == CameraMode.BROWSE || mode == CameraMode.BROWSE_FOLLOW
@@ -410,6 +459,7 @@ internal class Director(private val rules: CameraRules, private val clock: Clock
                 tapped = null
                 tappedShown = false
                 followBeforeTap = null   // item 54a: a picked place ends the one-press return
+                followBeforeGesture = null
                 place = point
                 setMode(CameraMode.BROWSE)
             }
@@ -448,6 +498,7 @@ internal class Director(private val rules: CameraRules, private val clock: Clock
      * A trip keeps its camera: nothing then.
      */
     fun onPlaceTapped(point: GeoPoint) {
+        followBeforeGesture = null   // K1 (F62): the tapped place wins over a gesture's end too
         if (mode == CameraMode.BROWSE_FOLLOW) {
             // item 54a (P8; the owner, 2026-11-27: "the tapped place wins"): following ends where the map is, its
             // bearing and zoom kept, as a drag; the next my-location gives it back as it was
@@ -556,6 +607,7 @@ internal class Director(private val rules: CameraRules, private val clock: Clock
         tapped = null
         tappedShown = false
         followBeforeTap = null   // item 54a: the results end the one-press return
+        followBeforeGesture = null
         results = points
         resultsMinZoom = minZoom
         setMode(CameraMode.BROWSE)
@@ -622,6 +674,7 @@ internal class Director(private val rules: CameraRules, private val clock: Clock
         tapped = null
         tappedShown = false
         followBeforeTap = null   // item 54a: a new phase group ends the one-press return
+        followBeforeGesture = null
         arrivedCar = null
         // K8: a change of phase group ends adding a stop (ARRIVED, IDLE)
         stopView = null
@@ -629,14 +682,20 @@ internal class Director(private val rules: CameraRules, private val clock: Clock
         stopFitBox = null
         when (kind) {
             Kind.BROWSE -> {
+                // K1/K3 (0.1.44, audit F63): a real drive ended while the car moves follows the user, north up
+                val movingOn = wasGuide && prev.guidance?.simulated == false && prev.guidance?.vehicle?.motion == Motion.MOVING && puck != null
                 // From guidance the camera is tilted and turned: one move back to top-down, north up,
                 // where the vehicle was (K1: browsing is top-down and north up). From ARRIVED it already is.
-                browseReset = if (wasGuide) lastVehiclePoint(prev) ?: puckPoint() else null
+                browseReset = if (wasGuide && !movingOn) lastVehiclePoint(prev) ?: puckPoint() else null
                 when {
                     // K2a (P46): Back from directions: the destination's window again, shown as a picked place
                     reopen != null -> {
                         place = reopen
                         setMode(CameraMode.BROWSE)
+                    }
+                    movingOn -> {
+                        followFirst = true
+                        setMode(CameraMode.BROWSE_FOLLOW)
                     }
                     // K2a (P50): a route closed before it started: the preview's framing means nothing to
                     // browsing (it left the user's position under the search bar); follow the user again,
@@ -668,10 +727,13 @@ internal class Director(private val rules: CameraRules, private val clock: Clock
             glide.reset()
             bearing.reset()
         }
+        enteredAtMs = clock.elapsedMs()
         publish(rules.transitionMs)
     }
 
     private fun setMode(m: CameraMode) {
+        // K1a (0.1.44, audit F58): whatever leaves BROWSE_FOLLOW ends the compass turn (a picked place, the results)
+        if (m != CameraMode.BROWSE_FOLLOW) _compassFollow.value = false
         mode = m
         val recenter = m == CameraMode.GUIDE_FREE || m == CameraMode.GUIDE_OVERVIEW
         val next = CameraState(mode = m, showRecenter = recenter)
@@ -719,7 +781,7 @@ internal class Director(private val rules: CameraRules, private val clock: Clock
                 ?: if (browseNorth) CameraTarget(center = null, zoom = null, bearingDeg = 0.0, pitchDeg = 0.0, padding = insets, animateMs = animateMs, ease = ease) else null
             CameraMode.BROWSE_FOLLOW -> puckPoint()?.let {
                 followFirst = false
-                CameraTarget(center = it, zoom = rules.browseFollowZoom, bearingDeg = browseBearing, pitchDeg = 0.0, padding = insets, animateMs = animateMs, ease = ease)
+                CameraTarget(center = it, zoom = followZoom ?: rules.browseFollowZoom, bearingDeg = browseBearing, pitchDeg = 0.0, padding = insets, animateMs = animateMs, ease = ease)
             }
             CameraMode.PREVIEW -> lookAtTarget(animateMs) ?: if (userMoved) null else if (stopView != null) stopFitTarget(animateMs) else previewTarget(animateMs)
             CameraMode.GUIDE_FOLLOW -> followTarget(animateMs)
@@ -1009,6 +1071,9 @@ internal class Director(private val rules: CameraRules, private val clock: Clock
         const val STOP_REFIT_MS = 5_000L
         /** K8: the vehicle leaves the view's middle when it is within this share of the box's span of an edge. */
         const val STOP_FIT_EDGE = 0.1
+
+        /** F60 (0.1.44): a phase change's move re-aimed by new insets takes at least this long. */
+        const val REAIM_MIN_MS = 200
     }
 }
 

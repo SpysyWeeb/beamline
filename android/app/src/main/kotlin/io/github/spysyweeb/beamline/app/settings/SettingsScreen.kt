@@ -6,12 +6,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -100,6 +102,8 @@ fun SettingsScreen(
     /** Audit F84d (0.1.43): whether the app may post notifications; null: no row. */
     notificationsOn: Boolean? = null,
     onNotifications: () -> Unit = {},
+    /** Audit F98 (0.1.44, rule W4): the screen keeps inside these insets on every side (a camera hole, a navigation bar at the side). */
+    safe: WindowInsets = WindowInsets.safeDrawing,
 ) {
     BackHandler(onBack = onBack)
     val s by store.settings.collectAsStateWithLifecycle()
@@ -116,13 +120,14 @@ fun SettingsScreen(
     }
     LaunchedEffect(online, driving) { reason = null }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        Box(Modifier.fillMaxSize()) {
-            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+        Box(Modifier.fillMaxSize().windowInsetsPadding(safe)) {
+            Column(Modifier.fillMaxSize()) {
                 Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onBack) { Icon(BeamlineIcons.Back, contentDescription = "Back") }
                     Text("Settings", style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
                 }
-                Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
+                // audit F98: rows no wider than 600 dp on a phone on its side, at the start under the Back row
+                Column(Modifier.widthIn(max = SETTINGS_MAX_WIDTH_DP.dp).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
                     Group(
                         "Map style",
                         listOf(
@@ -280,6 +285,9 @@ private fun Group(title: String, options: List<Option>) {
 /** P55: the reason on screen; [taps] makes every tap a new value, so its time starts again. */
 private data class ReasonShown(val text: String, val taps: Int)
 
+/** Audit F98 (0.1.44): the widest Settings' rows get (a phone on its side). */
+internal const val SETTINGS_MAX_WIDTH_DP = 600
+
 /**
  * P55: the reason a row cannot be used, after a tap on it, at the bottom of Settings. Material's
  * snackbar colours (dark by day, light by night, as the map's bar); a polite live region, so
@@ -290,7 +298,7 @@ private fun ReasonBar(text: String, modifier: Modifier) {
     Surface(
         shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.inverseSurface,
         contentColor = MaterialTheme.colorScheme.inverseOnSurface, shadowElevation = 6.dp,
-        modifier = modifier.navigationBarsPadding().padding(16.dp)
+        modifier = modifier.padding(16.dp)
             .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }.testTag("settings-reason"),
     ) {
         Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))

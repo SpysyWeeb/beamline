@@ -331,6 +331,8 @@ internal class SessionCore(
      */
     private var heldProblem: TripProblem? = null
     private var heldOver: TripProblem? = null
+    /** Audit F89 part 4 (C3): a failed change's notice shown without Retry (in GUIDING); a re-route that starts while it shows gives it Retry. */
+    private var changeNotice: TripProblem? = null
     /** Audit F83 (A3): when the destination was reached; ARRIVED ends by itself arrival.auto_end_s later (onTick). */
     private var arrivedAtMs: Long? = null
     private var estimateJob: Job? = null
@@ -944,10 +946,11 @@ internal class SessionCore(
                 st = st.copy(stopPreview = when (r) {
                     is PlanResult.Ok -> {
                         val now = if (guiding()) guidanceNow()?.remainingS else planned.firstOrNull { it.choice.id == st.selectedChoiceId }?.route?.timeS
-                        val card = Views.choice(++choiceSeq, listOf(st.routeType), r.route, r.warnings.map { it.userText }, bannerRules)
+                        val card = Views.choice(++choiceSeq, listOf(st.routeType), r.route, r.warnings, bannerRules)
                         StopPreview(place, card, now?.let { max(0.0, r.route.timeS - it) }, busy = false)
                     }
-                    is PlanResult.Failed -> StopPreview(place, null, null, busy = false, problem = problemOf(r.problem))
+                    is PlanResult.Failed -> StopPreview(place, null, null, busy = false,
+                        problem = problemOf(r.problem, labels(stops, if (guiding0) null else startName(), next.filter { !it.reached }.map { it.place }), RetryWhen.ENGINE_ONLY))
                 })
             }
         }
@@ -1140,7 +1143,8 @@ internal class SessionCore(
             pointOfInterest = StopTies.isPointOfInterest(s.place),
             door = doors[s.place]?.door?.takeIf { StopTies.isPointOfInterest(s.place) }?.let { LatLon(it.lat, it.lon) })
 
-    private fun noRoutingProblem() = TripProblem(ProblemKind.OUTSIDE_INSTALLED_MAPS, NO_ROUTING_TEXT, true)
+    /** Audit F89 part 4: no Retry; a state added plans again by itself (C5). */
+    private fun noRoutingProblem() = TripProblem(ProblemKind.OUTSIDE_INSTALLED_MAPS, NO_ROUTING_TEXT, false)
 
     /** P2-P4: every offered type with the current options, one after the other; the state after each answer. */
     private suspend fun runPlanning(rev: Long) {
@@ -1186,7 +1190,8 @@ internal class SessionCore(
                     val first = answers.first().second
                     st = st.copy(phase = Phase.CHOOSING, replanning = false, problem = when {
                         planned.isNotEmpty() -> null
-                        first is PlanResult.Failed -> problemOf(first.problem)
+                        // audit F89 part 4: Retry only where asking again can give another answer (a state added re-plans by itself, C5)
+                        first is PlanResult.Failed -> problemOf(first.problem, labels(stops, startName(), unreached.map { st.stops[it].place }), RetryWhen.ENGINE_ONLY)
                         else -> engineProblem()
                     })
                     askLights()
@@ -1216,7 +1221,7 @@ internal class SessionCore(
             else try {
                 val id = existing?.choice?.id ?: ++choiceSeq
                 // audit F40, P34: the steps preview names the stops and the lot turns at once (no engine needed)
-                Planned(Views.choice(id, types.toList(), r.route, r.warnings.map { it.userText }, bannerRules,
+                Planned(Views.choice(id, types.toList(), r.route, r.warnings, bannerRules,
                     legPlaces = legStops.map { st.stops[it].place }, lotLegs = lotLegsOf(r)), r.route, r, legStops)
             } catch (e: Exception) {
                 failures += e.javaClass.name
@@ -1261,19 +1266,24 @@ internal class SessionCore(
         }
     }
 
-    private fun problemOf(p: RoutingProblem): TripProblem = TripProblem(
-        kind = when (p) {
-            is RoutingProblem.OutsideInstalledMaps -> ProblemKind.OUTSIDE_INSTALLED_MAPS
-            is RoutingProblem.NoRoute -> ProblemKind.NO_ROUTE
-            is RoutingProblem.NoRoadNearStop -> ProblemKind.NO_ROAD_NEAR_STOP
-            is RoutingProblem.TooLong -> ProblemKind.TOO_LONG
-            is RoutingProblem.TooManyStops -> ProblemKind.TOO_MANY_STOPS
-            RoutingProblem.NeedTwoStops -> ProblemKind.NO_ROUTE
-            is RoutingProblem.EngineFailure -> ProblemKind.ENGINE
-        },
-        text = p.userText,
-        canRetry = true,
-    )
+    /**
+     * Audit F89: the planner's answer in the driver's words, with the names of the request's [stops] ([labels]) and
+     * the states installed now (a stop in a roadless tile of one is not "outside"); Retry as [retry] says.
+     */
+    private fun problemOf(p: RoutingProblem, stops: List<StopLabel>, retry: RetryWhen): TripProblem {
+        val inst = installed.value
+        return Problems.of(p, stops, inst.packs, inst.routing?.level2Tiles.orEmpty(), retry)
+    }
+
+    /**
+     * Audit F89: a request's [stops] (the start first) with the names a problem's sentence gives them:
+     * [startName] for the start (null: the phone's or the car's own position), then [places]' names.
+     */
+    private fun labels(stops: List<Stop>, startName: String?, places: List<Place>): List<StopLabel> =
+        stops.zip(listOf(startName) + places.map { it.name }) { s, name -> StopLabel(GeoPoint(s.point.lat, s.point.lon), name) }
+
+    /** The chosen start's name before guidance; null for the current position. */
+    private fun startName(): String? = (st.origin as? Origin.FromPlace)?.place?.name
 
     /** C5 and 2.2 rule 3: a new generation re-plans before guidance; in IDLE the engine is closed. */
     private fun onInstalled(set: InstalledSet) {
@@ -1473,8 +1483,9 @@ internal class SessionCore(
                     keepEnds(unreached.map { st.stops[it].place }, r)
                     val g = if (r is PlanResult.Ok && osrm != null) prepare(r.route, osrm, r, unreached.map { st.stops[it].place }) else null
                     if (g == null) {
-                        st = st.copy(phase = Phase.RESUME_OFFERED, replanning = false, problem = (r as? PlanResult.Failed)?.problem?.let(::problemOf)
-                            ?: TripProblem(ProblemKind.ENGINE, ENGINE_TEXT, true))
+                        st = st.copy(phase = Phase.RESUME_OFFERED, replanning = false,
+                            problem = (r as? PlanResult.Failed)?.problem?.let { problemOf(it, labels(stops, null, unreached.map { i -> st.stops[i].place }), RetryWhen.ALWAYS) }
+                                ?: TripProblem(ProblemKind.ENGINE, ENGINE_TEXT, true))
                         return@launchGuarded
                     }
                     hold = held
@@ -1529,7 +1540,7 @@ internal class SessionCore(
             // item 22, play test P34: the lot turn, "At the light" and each arrival's stop name
             banners = Views.decorate(Views.banners(route, bannerRules), geo, legPlaces, lotLegs, answer.lights)
             // audit F40: the guided route's steps in the banner's words too (before the follower: nothing to close)
-            choice = Views.choice(++choiceSeq, listOf(st.routeType), route, plan.warnings.map { it.userText }, bannerRules, legPlaces, lotLegs, answer.lights)
+            choice = Views.choice(++choiceSeq, listOf(st.routeType), route, plan.warnings, bannerRules, legPlaces, lotLegs, answer.lights)
             follower = followers.create(FollowerRoute(route, osrm, plan.chosen.routeIndex), rules)
         } catch (e: CancellationException) {
             throw e
@@ -2098,6 +2109,16 @@ internal class SessionCore(
      */
     private fun requestReroute(user: Boolean) {
         if (st.phase != Phase.REROUTING) st = st.copy(phase = Phase.REROUTING)
+        // audit F89 part 4 (C3): a failed change's notice from GUIDING offers Retry now that Retry acts; without it the
+        // screens would read it as O8's "No route from here" (OUTSIDE_INSTALLED_MAPS without Retry)
+        changeNotice?.let { p ->
+            changeNotice = null
+            if (st.problem === p) {
+                val q = p.copy(canRetry = true)
+                if (heldProblem === p) heldProblem = q
+                st = st.copy(problem = q)
+            }
+        }
         if (rerouteJob != null || changeJob != null) return
         val now = clock.elapsedMs()
         val lastAsk = lastRerouteAskMs
@@ -2153,12 +2174,13 @@ internal class SessionCore(
             batch {
                 rerouteJob = null
                 if (seq != rerouteSeq || st.phase != Phase.REROUTING) return@launchGuarded
-                onRerouteAnswer(r, osrm, legPlaces)
+                onRerouteAnswer(r, osrm, legPlaces, stops)
             }
         }
     }
 
-    private fun onRerouteAnswer(r: PlanResult, osrm: GuideAnswer?, legPlaces: List<Place>) {
+    /** [stops]: the request's (the car first), for a problem's sentence (audit F89). */
+    private fun onRerouteAnswer(r: PlanResult, osrm: GuideAnswer?, legPlaces: List<Place>, stops: List<Stop>) {
         val g = if (r is PlanResult.Ok && osrm != null) prepare(r.route, osrm, r, legPlaces) else null
         if (g != null) {
             keepEnds(legPlaces, r)
@@ -2184,7 +2206,7 @@ internal class SessionCore(
         }
         // O7
         attempts++
-        val tp = problem?.let(::problemOf) ?: TripProblem(ProblemKind.ENGINE, ENGINE_TEXT, true)
+        val tp = problem?.let { problemOf(it, labels(stops, null, legPlaces), RetryWhen.ALWAYS) } ?: TripProblem(ProblemKind.ENGINE, ENGINE_TEXT, true)
         st = st.copy(replanning = false, problem = tp)
         rerouteAt = if (attempts < rules.rerouteMaxAttempts) clock.elapsedMs() + (rules.rerouteRetryS * 1000).roundToLong() else null
         publish()
@@ -2240,9 +2262,10 @@ internal class SessionCore(
             if (rev == st.revision && guided != null && changeOld != null) {
                 changeReason = null
                 undoChange()
-                val tp = engineProblem()
+                // audit F89 part 4: Retry only while a re-route runs, as for a change the engine refused (below)
+                val tp = engineProblem().copy(canRetry = st.phase == Phase.REROUTING)
                 st = st.copy(replanning = replanningNow())
-                setProblem(tp, hold = true)
+                showFailedChange(tp)
                 if (st.phase == Phase.REROUTING) rerouteAt = clock.elapsedMs()
                 emit(TripEvent.RerouteFailed(tp))
             } else if (guiding()) {
@@ -2250,8 +2273,9 @@ internal class SessionCore(
                 publish()
             }
         }) {
+            val asked = listOf(origin) + unreached.map { planStop(stops[it]) }
             val (r, osrm) = if (set == null) PlanResult.Failed(RoutingProblem.OutsideInstalledMaps(emptyList(), 171), 0) to null
-            else withContext(routingDispatcher) { service.planForGuidance(inst.generation, set, listOf(origin) + unreached.map { planStop(stops[it]) }, preset) }
+            else withContext(routingDispatcher) { service.planForGuidance(inst.generation, set, asked, preset) }
             batch {
                 changeJob = null
                 if (rev != st.revision || guided == null) return@launchGuarded
@@ -2271,9 +2295,12 @@ internal class SessionCore(
                     emit(TripEvent.RouteReplaced(next.choice.id, why))
                 } else {
                     undoChange()
-                    val tp = (r as? PlanResult.Failed)?.problem?.let(::problemOf) ?: TripProblem(ProblemKind.ENGINE, ENGINE_TEXT, true)
+                    // audit F89 part 4: Retry acts only while a re-route runs (retry()); in GUIDING the button did nothing
+                    val retry = if (st.phase == Phase.REROUTING) RetryWhen.ALWAYS else RetryWhen.NEVER
+                    val tp = (r as? PlanResult.Failed)?.problem?.let { problemOf(it, labels(asked, null, legPlaces), retry) }
+                        ?: TripProblem(ProblemKind.ENGINE, ENGINE_TEXT, retry == RetryWhen.ALWAYS)
                     st = st.copy(replanning = false)
-                    setProblem(tp, hold = true)
+                    showFailedChange(tp)
                     // a re-route that this change replaced asks again
                     if (st.phase == Phase.REROUTING) rerouteAt = clock.elapsedMs()
                     emit(TripEvent.RerouteFailed(tp))
@@ -2299,6 +2326,12 @@ internal class SessionCore(
         if (typeOrOptionsChanged && oldSettings != null) {
             writeSettings { it.copy(routeType = oldSettings.routeType, avoidHighways = oldSettings.avoidHighways, avoidTolls = oldSettings.avoidTolls) }
         }
+    }
+
+    /** C3: a failed change's notice for planning.problem_hold_s; one without Retry gets it if a re-route starts meanwhile (requestReroute). */
+    private fun showFailedChange(tp: TripProblem) {
+        setProblem(tp, hold = true)
+        changeNotice = tp.takeIf { !it.canRetry }
     }
 
     /**

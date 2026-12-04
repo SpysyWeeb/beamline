@@ -226,6 +226,28 @@ class MultiPackTest {
     }
 
     /**
+     * Audit F57 part 4 (0.1.44): "View all" takes the place types of the pack at the position (two made-up packs with
+     * different category tables, opened through the hub's opener); with no position, or one in no pack, the first pack's.
+     */
+    @Test
+    fun categoriesComeFromThePackAtThePosition() {
+        val dir = java.nio.file.Files.createTempDirectory("Beamline categories test ").toFile()
+        try {
+            val a = MiniPack.search(dir, "a.sqlite", null, "INSERT INTO category VALUES (1, 'fuel', 'Gas station', 'transport', 0, 1)")
+            val b = MiniPack.search(dir, "b.sqlite", null, "INSERT INTO category VALUES (1, 'museum', 'Museum', 'culture', 0, 1)")
+            SearchHub(expectedFingerprint = null, warmUp = false, opener = { p -> SearchService.open(p.searchFile!!, null) }).use { hub ->
+                val s = set(3, pack("us-pa", "PA", PA_BOUNDS, a), pack("us-oh", "OH", OH_BOUNDS, b))
+                assertEquals(listOf("fuel"), hub.categories(s).map { it.code })
+                assertEquals(listOf("museum"), hub.categories(s, CLEVELAND).map { it.code })
+                assertEquals(listOf("fuel"), hub.categories(s, HARRISBURG).map { it.code })
+                assertEquals(listOf("fuel"), hub.categories(s, LONDON).map { it.code })
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    /**
      * problems and openGeneration are read without waiting for a call that runs on the search
      * thread (review finding: a main-thread reader would block for the length of a query). No pack
      * file needed: the opener stands in for a slow open.

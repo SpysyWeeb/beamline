@@ -33,6 +33,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -89,12 +90,14 @@ import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.PlatformTextInputMethodRequest
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick as semanticsOnClick
@@ -183,6 +186,8 @@ internal val privateKeyboard = KeyboardOptions(
 internal fun PrivateField(
     value: String, onChange: (String) -> Unit, hint: String, night: Boolean, label: String? = null,
     focus: Boolean = false, modifier: Modifier = Modifier, onSearch: (() -> Unit)? = null, selectAll: Boolean = false,
+    /** Audit F47: what the keyboard's Done key does in a dialog's field (null: it only closes the keyboard). */
+    onDone: (() -> Unit)? = null,
 ) {
     val p = palette(night)
     val fr = remember { FocusRequester() }
@@ -204,7 +209,11 @@ internal fun PrivateField(
             textStyle = TextStyle(color = p.panelText, fontSize = 17.sp),
             cursorBrush = SolidColor(p.accent),
             keyboardOptions = privateKeyboard.copy(imeAction = if (label == null) ImeAction.Search else ImeAction.Done),
-            keyboardActions = if (onSearch == null) KeyboardActions.Default else KeyboardActions(onSearch = { onSearch() }),
+            keyboardActions = when {
+                onSearch != null -> KeyboardActions(onSearch = { onSearch() })
+                onDone != null -> KeyboardActions(onDone = { onDone() })
+                else -> KeyboardActions.Default
+            },
             modifier = modifier.focusRequester(fr).semantics { contentDescription = label ?: hint },
             decorationBox = { inner ->
                 Box(Modifier.heightIn(min = 48.dp).padding(horizontal = 12.dp), contentAlignment = Alignment.CenterStart) {
@@ -362,19 +371,26 @@ internal fun PlaceRow(
     }
 }
 
-/** A row that acts ("Use my position", "Choose on the map", "Add a place"); P60 (0.1.40): its icon in front, the text in PlaceRow's column. */
+/**
+ * A row that acts ("Use my position", "Choose on the map", "Add a place"); P60 (0.1.40): its icon in front, the text in PlaceRow's column.
+ * Audit F50: [onClick] null draws it greyed and off, with [note] (why) as a second line.
+ */
 @Composable
-internal fun PlainRow(text: String, night: Boolean, icon: ImageVector? = null, onClick: () -> Unit) {
+internal fun PlainRow(text: String, night: Boolean, icon: ImageVector? = null, note: String? = null, onClick: (() -> Unit)?) {
     val p = palette(night)
+    val color = if (onClick != null) p.accent else p.offText
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(onClick = onClick)
-            .semantics(mergeDescendants = true) { role = Role.Button }.padding(start = 16.dp, end = 16.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .semantics(mergeDescendants = true) { role = Role.Button; if (onClick == null) disabled() }.padding(start = 16.dp, end = 16.dp),
     ) {
-        if (icon != null) Icon(icon, contentDescription = null, tint = p.accent, modifier = Modifier.size(24.dp).testTag(PLAIN_ROW_ICON_TAG))
+        if (icon != null) Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(24.dp).testTag(PLAIN_ROW_ICON_TAG))
         else Spacer(Modifier.size(24.dp))
         Spacer(Modifier.width(14.dp))
-        Text(text, color = p.accent, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+        Column {
+            Text(text, color = color, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            if (note != null) Text(note, color = p.subtle, fontSize = 14.sp)
+        }
     }
 }
 
@@ -427,6 +443,9 @@ internal fun SearchScreenContent(
     }
     val night = isNight()
     val p = palette(night)
+    // audit F50: the keyboard's Search key closes the keyboard, so the whole list shows where Enter puts nothing on the map
+    val keyboard = LocalSoftwareKeyboardController.current
+    val search = { keyboard?.hide(); onEvent(SearchEvent.Submit) }
     Column(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().windowInsetsPadding(sideInsets).imePadding()) {
         Surface(color = p.panel, shadowElevation = 2.dp) {
             Column(Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
@@ -446,7 +465,7 @@ internal fun SearchScreenContent(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             PrivateField(ui.query, { onEvent(SearchEvent.QueryChanged(it)) }, Texts.SEARCH_HINT, night,
-                                focus = ui.focusField, modifier = Modifier.weight(1f), onSearch = { onEvent(SearchEvent.Submit) })
+                                focus = ui.focusField, modifier = Modifier.weight(1f), onSearch = search)
                             // P44 (audit F50): the words stay more often now; one tap empties them
                             if (ui.query.isNotEmpty()) ClearTextButton(night) { onEvent(SearchEvent.QueryChanged("")) }
                         }
@@ -457,7 +476,7 @@ internal fun SearchScreenContent(
                     if (title != null) Text(title, color = p.panelText, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
                         overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 200.dp).padding(end = 8.dp).semantics { heading() })
                     PrivateField(ui.query, { onEvent(SearchEvent.QueryChanged(it)) }, Texts.SEARCH_HINT, night,
-                        focus = ui.focusField, modifier = Modifier.weight(1f), onSearch = { onEvent(SearchEvent.Submit) })
+                        focus = ui.focusField, modifier = Modifier.weight(1f), onSearch = search)
                     // P44 (audit F50): the words stay more often now; one tap empties them
                     if (ui.query.isNotEmpty()) ClearTextButton(night) { onEvent(SearchEvent.QueryChanged("")) }
                 }
@@ -489,6 +508,9 @@ private fun LazyListScope.startRows(ui: SearchUi, onEvent: (SearchEvent) -> Unit
     // P22: Change start's own words for the current position; P60: the rows' icons
     if (ui.useMyPosition) item {
         PlainRow(if (ui.mode == SearchMode.SET_START) Texts.YOUR_POSITION else Texts.USE_MY_POSITION, night, BeamlineIcons.MyLocation) { onEvent(SearchEvent.UseMyPosition) }
+    } else if (ui.useMyPositionNote != null) item {
+        // audit F50 (SP23): without a fresh, precise fix the row shows greyed with the reason, and does nothing
+        PlainRow(Texts.USE_MY_POSITION, night, BeamlineIcons.MyLocation, note = ui.useMyPositionNote, onClick = null)
     }
     if (ui.chooseOnMap) item { PlainRow(Texts.CHOOSE_ON_MAP, night, BeamlineIcons.Pin) { onEvent(SearchEvent.ChooseOnMap) } }
     for (s in ui.slots) item(key = "slot:${s.kind}") {
@@ -512,14 +534,14 @@ private fun LazyListScope.startRows(ui: SearchUi, onEvent: (SearchEvent) -> Unit
         }
         for (r in ui.recents) item(key = r.key) {
             PlaceRow(r.iconName, r.title, r.subtitle, r.distanceText, r.note, night, onClick = { onEvent(SearchEvent.RowTapped(r.key)) },
-                trailing = { RemoveButton(night, r.title) { onEvent(SearchEvent.RemoveRecent(r.key)) } })
+                trailing = { RemoveButton(night, r.title) { onEvent(SearchEvent.RemoveRecent(r.key)) } }, hours = r.hours)
         }
     }
 }
 
 private fun LazyListScope.resultRows(ui: SearchUi, onEvent: (SearchEvent) -> Unit, night: Boolean) {
     for (r in ui.savedResults) item(key = r.key) {
-        PlaceRow(r.iconName, r.title, r.subtitle, r.distanceText, r.note, night, onClick = { onEvent(SearchEvent.RowTapped(r.key)) })
+        PlaceRow(r.iconName, r.title, r.subtitle, r.distanceText, r.note, night, onClick = { onEvent(SearchEvent.RowTapped(r.key)) }, hours = r.hours)
     }
     if (ui.savedResults.isNotEmpty() && ui.results.isNotEmpty()) item { HorizontalDivider(color = palette(night).divider) }
     ui.results.forEachIndexed { i, r ->
@@ -566,37 +588,41 @@ private fun Shortcuts(list: List<ShortcutUi>, night: Boolean, onEvent: (SearchEv
     val p = palette(night)
     val scroll = rememberScrollState()
     val bg = MaterialTheme.colorScheme.background
-    Box(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-        Row(Modifier.fillMaxWidth().horizontalScroll(scroll).padding(horizontal = 12.dp).testTag(SHORTCUTS_ROW_TAG),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (s in list) {
-                Surface(
-                    onClick = { onEvent(SearchEvent.ShortcutTapped(s.id)) }, shape = RoundedCornerShape(20.dp), color = p.panel,
-                    contentColor = p.panelText, border = BorderStroke(1.dp, p.divider),
-                    modifier = Modifier.heightIn(min = 48.dp).semantics(mergeDescendants = true) { contentDescription = s.label; role = Role.Button },
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp).clearAndSetSemantics {}) {
-                        SpriteIcon(s.iconName, night, 20.dp)
-                        Spacer(Modifier.size(6.dp))
-                        Text(s.label, fontSize = 15.sp, softWrap = false)
+    // audit F50 (0.1.44): "View all" ends the row and stays in sight; the shortcuts scroll beside it
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 8.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f)) {
+            Row(Modifier.fillMaxWidth().horizontalScroll(scroll).padding(start = 12.dp).testTag(SHORTCUTS_ROW_TAG),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (s in list) {
+                    Surface(
+                        onClick = { onEvent(SearchEvent.ShortcutTapped(s.id)) }, shape = RoundedCornerShape(20.dp), color = p.panel,
+                        contentColor = p.panelText, border = BorderStroke(1.dp, p.divider),
+                        modifier = Modifier.heightIn(min = 48.dp).semantics(mergeDescendants = true) { contentDescription = s.label; role = Role.Button },
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp).clearAndSetSemantics {}) {
+                            SpriteIcon(s.iconName, night, 20.dp)
+                            Spacer(Modifier.size(6.dp))
+                            Text(s.label, fontSize = 15.sp, softWrap = false)
+                        }
                     }
                 }
             }
-            // Batch O3 (docs/next-round.md item 27): every place type, in a grid
-            Surface(
-                onClick = { onEvent(SearchEvent.ViewAll) }, shape = RoundedCornerShape(20.dp), color = p.panel,
-                contentColor = p.accent, border = BorderStroke(1.dp, p.divider),
-                modifier = Modifier.heightIn(min = 48.dp).testTag(VIEW_ALL_TAG)
-                    .semantics(mergeDescendants = true) { contentDescription = Texts.VIEW_ALL; role = Role.Button },
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp).clearAndSetSemantics {}) {
-                    Text(Texts.VIEW_ALL, fontSize = 15.sp, fontWeight = FontWeight.Medium, softWrap = false)
-                }
+            // P47 (0.1.40): at large text the row runs off the screen; a fade at the side with more says it scrolls
+            if (scroll.canScrollForward) EdgeFade(bg, atEnd = true, Modifier.matchParentSize().testTag(SHORTCUTS_FADE_TAG))
+            if (scroll.canScrollBackward) EdgeFade(bg, atEnd = false, Modifier.matchParentSize())
+        }
+        Spacer(Modifier.width(8.dp))
+        // Batch O3 (docs/next-round.md item 27): every place type, in a grid
+        Surface(
+            onClick = { onEvent(SearchEvent.ViewAll) }, shape = RoundedCornerShape(20.dp), color = p.panel,
+            contentColor = p.accent, border = BorderStroke(1.dp, p.divider),
+            modifier = Modifier.heightIn(min = 48.dp).testTag(VIEW_ALL_TAG)
+                .semantics(mergeDescendants = true) { contentDescription = Texts.VIEW_ALL; role = Role.Button },
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp).clearAndSetSemantics {}) {
+                Text(Texts.VIEW_ALL, fontSize = 15.sp, fontWeight = FontWeight.Medium, softWrap = false)
             }
         }
-        // P47 (0.1.40): at large text the row runs off the screen; a fade at the side with more says it scrolls
-        if (scroll.canScrollForward) EdgeFade(bg, atEnd = true, Modifier.matchParentSize().testTag(SHORTCUTS_FADE_TAG))
-        if (scroll.canScrollBackward) EdgeFade(bg, atEnd = false, Modifier.matchParentSize())
     }
 }
 
@@ -689,7 +715,9 @@ internal fun PillButton(
                 Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
             }
-            Text(text, fontSize = 15.sp, fontWeight = FontWeight.Medium, softWrap = false)
+            // audit F41: a label wider than the row ends in "…", never cut (the screen reader has it whole); the label is
+            // the row's last child, so it gets what is left of a bounded row and its own width in a scrolling one
+            Text(text, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -760,13 +788,17 @@ internal fun PlaceSheetContent(ui: PlaceSheetUi, onEvent: (PlaceSheetEvent) -> U
             if (!open) {
                 val main = ui.actions.firstOrNull { it == PlaceAction.DIRECTIONS || it == PlaceAction.ADD_STOP || it == PlaceAction.OPEN_STATES }
                 val keep = ui.actions.firstOrNull { it == PlaceAction.SAVE || it == PlaceAction.EDIT }
-                // F41 (0.1.40): Save wraps under the main button when both do not fit (large text, a long drive time), never cut off
-                if (main != null || keep != null) FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp).testTag(PLACE_PEEK_ACTIONS_TAG),
-                ) {
-                    if (main != null) PillButton(placeActionLabel(main, ui.driveTimeText), night, primary = true) { onEvent(PlaceSheetEvent.Act(main)) }
-                    if (keep != null) PillButton(placeActionLabel(keep), night, primary = false, icon = placeActionIcon(keep)) { onEvent(PlaceSheetEvent.Act(keep)) }
+                // F41 (0.1.40): Save wraps under the main button when both do not fit (large text, a long drive time), never cut off;
+                // audit F41 (0.1.44): under the window's cap the buttons scroll, so a short window never drops one (a FlowRow
+                // in a bounded height places only what fits whole)
+                if (main != null || keep != null) Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp).testTag(PLACE_PEEK_ACTIONS_TAG),
+                    ) {
+                        if (main != null) PillButton(placeActionLabel(main, ui.driveTimeText), night, primary = true) { onEvent(PlaceSheetEvent.Act(main)) }
+                        if (keep != null) PillButton(placeActionLabel(keep), night, primary = false, icon = placeActionIcon(keep)) { onEvent(PlaceSheetEvent.Act(keep)) }
+                    }
                 }
             }
             if (open) Column(
@@ -776,7 +808,8 @@ internal fun PlaceSheetContent(ui: PlaceSheetUi, onEvent: (PlaceSheetEvent) -> U
                 if (hours != null) {
                     // S10: the status; a tap shows the whole week (the details height). The 0.1.40 replay: the line sits right
                     // under the distance (centred in its 48 dp tap box it read as a missing row above it); at the middle
-                    // height the tap box goes on below the line, at the details height (no tap) there is none
+                    // height the tap box goes on below the line, at the details height (no tap) there is none. The box keeps
+                    // 12 dp under its last line, so a second line (the holiday caveat) never sits on the buttons
                     Column(
                         Modifier.fillMaxWidth().padding(start = 40.dp, top = 2.dp)
                             .then(if (details) Modifier else Modifier.heightIn(min = 48.dp).clickable { sheet.set(SheetHeight.FULL) })
@@ -784,10 +817,12 @@ internal fun PlaceSheetContent(ui: PlaceSheetUi, onEvent: (PlaceSheetEvent) -> U
                                 if (!details) role = Role.Button
                                 contentDescription = hoursWords(hours) + if (details) "" else ", " + Texts.SHOW_DETAILS.lowercase()
                             }
-                            .testTag(PLACE_STATUS_TAG),
+                            .testTag(PLACE_STATUS_TAG)
+                            .then(if (details) Modifier else Modifier.padding(bottom = 12.dp)),
                         verticalArrangement = Arrangement.Top,
                     ) {
-                        HoursLine(hours, night, fontSize = 15)
+                        // audit F44: the holiday caveat under the status; at the details height the week under it says it
+                        HoursLine(hours, night, fontSize = 15, note = !details)
                     }
                 }
                 // the buttons 12 dp under what is above them (at the middle height the status line's tap box is that room)
@@ -989,10 +1024,12 @@ private fun ContactLine(
 ) {
     val p = palette(night)
     val opens = enabled && action != null && c.value != null
+    // audit F50: the address has nothing to open, so a tap copies it too
+    val copies = action == null
     val m = if (!enabled) Modifier else Modifier.combinedClickable(
-        onClickLabel = if (opens) actionLabel else null,
+        onClickLabel = if (opens) actionLabel else if (copies) Texts.COPY else null,
         onLongClickLabel = Texts.COPY,
-        onClick = { if (opens) onEvent(PlaceSheetEvent.OpenOutside(action, c.value)) },
+        onClick = { if (opens) onEvent(PlaceSheetEvent.OpenOutside(action, c.value)) else if (copies) copy(tag, c.copy) },
         onLongClick = { copy(tag, c.copy) },
     )
     Row(
@@ -1026,18 +1063,26 @@ internal const val PLACE_SHEET_TAG = "place-sheet"
 // ---------------------------------------------------------------------------------------------
 // The saved places screen (2.6)
 
+/** Audit F98 (0.1.44): the widest the saved list's rows get (dp), on a phone held sideways or a tablet. */
+internal const val SAVED_LIST_MAX_WIDTH_DP = 600
+
 @Composable
-internal fun SavedPlacesContent(ui: SavedListUi, onEvent: (SavedEvent) -> Unit, modifier: Modifier) {
+internal fun SavedPlacesContent(
+    ui: SavedListUi, onEvent: (SavedEvent) -> Unit, modifier: Modifier,
+    /** Audit F98 (0.1.44): the sides a side navigation bar or a camera hole takes on a phone held sideways (as the search screen's, P47). */
+    sideInsets: WindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal),
+) {
     val night = isNight()
     val p = palette(night)
-    Column(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding()) {
+    Column(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().windowInsetsPadding(sideInsets)) {
         Surface(color = p.panel, shadowElevation = 2.dp) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
                 BackButton(night) { onEvent(SavedEvent.Back) }
                 Text(Texts.SAVED_PLACES, color = p.panelText, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.semantics { heading() })
             }
         }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+        // audit F98: the rows are no wider than SAVED_LIST_MAX_WIDTH_DP, at the start under Back
+        LazyColumn(Modifier.weight(1f).widthIn(max = SAVED_LIST_MAX_WIDTH_DP.dp).fillMaxWidth()) {
             if (ui.notice != null) item { NoticeCard(ui.notice, night) { onEvent(SavedEvent.NoticeDismissed) } }
             // a writable full list always has its Home and Work rows (or "Set home" / "Set work"), so no rows
             // means a read-only store: the list then shows only its notice (SP53), no switch
@@ -1070,76 +1115,111 @@ internal fun SavedPlacesContent(ui: SavedListUi, onEvent: (SavedEvent) -> Unit, 
 // ---------------------------------------------------------------------------------------------
 // The Edit menu and the dialogs (2.2-2.6)
 
+/** Audit F47: below this height of room (dp) the Save and Rename dialogs scroll as one, with narrower margins. */
+internal const val SAVED_DIALOG_SHORT_DP = 360f
+
+/** Audit F47: a room under [SAVED_DIALOG_SHORT_DP] (a phone on its side with the keyboard up, split screen). */
+internal fun savedDialogShort(roomDp: Float): Boolean = roomDp < SAVED_DIALOG_SHORT_DP
+
+/** Audit F46 (0.1.44): a tap beside the dialog closes the menu and a question only; Save and Rename keep what was typed. */
+internal fun scrimDismisses(ui: SavedDialogUi): Boolean = ui is SavedDialogUi.Menu || ui is SavedDialogUi.Confirm
+
 @Composable
 internal fun SavedDialogContent(ui: SavedDialogUi, onEvent: (SavedEvent) -> Unit, modifier: Modifier) {
     val night = isNight()
     val p = palette(night)
-    // a tap outside the dialog dismisses it; a plain gesture, not a screen-reader stop (the dialog has "Cancel" and Back).
+    // a tap outside the menu or a question dismisses it (audit F46: Save and Rename stay, with what was typed); a plain
+    // gesture, not a screen-reader stop (the dialog has "Cancel" and Back).
     // F47 (0.1.40): the scrim stops at the keyboard (the dialog centres in what is left); the body scrolls; the problem
     // line and Cancel / Save stay at the bottom, so landscape, large text and the keyboard never push them out
-    Box(modifier.fillMaxSize().background(Color(0x66000000)).pointerInput(Unit) { detectTapGestures { onEvent(SavedEvent.DialogDismiss) } }.imePadding(),
+    val dismisses = scrimDismisses(ui)
+    Box(modifier.fillMaxSize().background(Color(0x66000000))
+        .pointerInput(dismisses) { detectTapGestures { if (dismisses) onEvent(SavedEvent.DialogDismiss) } }.imePadding(),
         contentAlignment = Alignment.Center) {
-        Surface(
-            shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface, contentColor = p.panelText, shadowElevation = 8.dp,
-            // taps inside the dialog stay inside it
-            modifier = Modifier.padding(24.dp).widthIn(max = 420.dp).fillMaxWidth().pointerInput(Unit) { detectTapGestures { } },
-        ) {
-            Column(Modifier.padding(20.dp)) {
-                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                    when (ui) {
-                        is SavedDialogUi.Menu -> {
-                            DialogTitle(ui.title, p)
-                            for (item in ui.items) {
-                                Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { onEvent(SavedEvent.MenuChosen(item.action)) }
-                                    .semantics { role = Role.Button }, contentAlignment = Alignment.CenterStart) {
-                                    Text(item.label, fontSize = 16.sp, color = if (item.action == EditAction.DELETE) p.problem else p.panelText)
-                                }
-                            }
-                        }
-                        is SavedDialogUi.Save -> {
-                            DialogTitle(Texts.SAVE_PLACE, p)
-                            Text(ui.placeTitle, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            if (ui.placeSubtitle != null) Text(ui.placeSubtitle, color = p.subtle, fontSize = 14.sp, maxLines = 2)
-                            Spacer(Modifier.size(12.dp))
-                            // F47: the chips wrap, so "Other" (a point's default) is never cut off
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                for (k in ui.kinds) KindChip(k, night) { onEvent(SavedEvent.KindChosen(k.kind)) }
-                            }
-                            if (ui.name != null) {
-                                Spacer(Modifier.size(12.dp))
-                                Text(Texts.NAME, color = p.subtle, fontSize = 13.sp)
-                                Surface(shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, p.divider), color = Color.Transparent) {
-                                    // P57: a hint says what goes here; P56: the name given opens selected
-                                    PrivateField(ui.name, { onEvent(SavedEvent.NameChanged(it)) }, Texts.NAME_HINT, night, label = Texts.NAME, focus = true,
-                                        modifier = Modifier.fillMaxWidth(), selectAll = true)
-                                }
-                            }
-                            if (ui.replaceText != null) Text(ui.replaceText, fontSize = 14.sp, modifier = Modifier.padding(top = 10.dp))
-                        }
-                        is SavedDialogUi.Rename -> {
-                            DialogTitle(Texts.RENAME, p)
-                            Text(Texts.NAME, color = p.subtle, fontSize = 13.sp)
-                            Surface(shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, p.divider), color = Color.Transparent) {
-                                // P56: the old name opens selected, so typing replaces it
-                                PrivateField(ui.name, { onEvent(SavedEvent.NameChanged(it)) }, Texts.NAME_HINT, night, label = Texts.NAME, focus = true,
-                                    modifier = Modifier.fillMaxWidth(), selectAll = true)
-                            }
-                        }
-                        is SavedDialogUi.Confirm -> {
-                            DialogTitle(ui.title, p)
-                            if (ui.text != null) Text(ui.text, fontSize = 15.sp)
-                        }
-                    }
-                }
-                when (ui) {
-                    is SavedDialogUi.Menu -> Buttons(night, null, true, onEvent)
-                    is SavedDialogUi.Save -> { Problem(ui.problem, p); Buttons(night, ui.confirmText, ui.canConfirm, onEvent) }
-                    is SavedDialogUi.Rename -> { Problem(ui.problem, p); Buttons(night, Texts.SAVE, ui.canConfirm, onEvent) }
-                    // P58: Remove's confirm is red, as the menu's Remove
-                    is SavedDialogUi.Confirm -> Buttons(night, ui.confirmText, true, onEvent, destructive = ui.destructive)
+        // audit F47 (0.1.44): in a short room (under SAVED_DIALOG_SHORT_DP) the margins shrink and body, problem line and
+        // buttons scroll as one, so nothing is squeezed: the buttons keep their height, the field brings itself into view.
+        // One shape for both rooms, only the modifiers change: the keyboard coming and going on its side changes the room,
+        // and the Name field must stay the same field (its caret, no second focus request that calls the keyboard back).
+        BoxWithConstraints(contentAlignment = Alignment.Center) {
+            val short = savedDialogShort(maxHeight.value)
+            val whole = rememberScrollState()
+            val body = rememberScrollState()
+            Surface(
+                shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface, contentColor = p.panelText, shadowElevation = 8.dp,
+                // taps inside the dialog stay inside it
+                modifier = Modifier.padding(if (short) 8.dp else 24.dp).widthIn(max = 420.dp).fillMaxWidth().pointerInput(Unit) { detectTapGestures { } },
+            ) {
+                Column(if (short) Modifier.padding(12.dp).verticalScroll(whole) else Modifier.padding(20.dp)) {
+                    Column(if (short) Modifier else Modifier.weight(1f, fill = false).verticalScroll(body)) { SavedDialogBody(ui, night, p, onEvent) }
+                    SavedDialogFooter(ui, night, p, onEvent)
                 }
             }
         }
+    }
+}
+
+/** The dialog's body: the menu's items, Save's place, kinds and name, Rename's name, a question's words. */
+@Composable
+private fun SavedDialogBody(ui: SavedDialogUi, night: Boolean, p: Palette, onEvent: (SavedEvent) -> Unit) {
+    // audit F47: the keyboard's Done key saves when Save could (so Save is one key away with the buttons scrolled off)
+    val done: (() -> Unit)? = if (ui is SavedDialogUi.Save && ui.canConfirm || ui is SavedDialogUi.Rename && ui.canConfirm) {
+        { onEvent(SavedEvent.DialogConfirm) }
+    } else null
+    when (ui) {
+        is SavedDialogUi.Menu -> {
+            DialogTitle(ui.title, p)
+            for (item in ui.items) {
+                Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { onEvent(SavedEvent.MenuChosen(item.action)) }
+                    .semantics { role = Role.Button }, contentAlignment = Alignment.CenterStart) {
+                    Text(item.label, fontSize = 16.sp, color = if (item.action == EditAction.DELETE) p.problem else p.panelText)
+                }
+            }
+        }
+        is SavedDialogUi.Save -> {
+            DialogTitle(Texts.SAVE_PLACE, p)
+            Text(ui.placeTitle, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (ui.placeSubtitle != null) Text(ui.placeSubtitle, color = p.subtle, fontSize = 14.sp, maxLines = 2)
+            Spacer(Modifier.size(12.dp))
+            // F47: the chips wrap, so "Other" (a point's default) is never cut off
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (k in ui.kinds) KindChip(k, night) { onEvent(SavedEvent.KindChosen(k.kind)) }
+            }
+            if (ui.name != null) {
+                Spacer(Modifier.size(12.dp))
+                Text(Texts.NAME, color = p.subtle, fontSize = 13.sp)
+                Surface(shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, p.divider), color = Color.Transparent) {
+                    // P57: a hint says what goes here; P56: the name given opens selected
+                    PrivateField(ui.name, { onEvent(SavedEvent.NameChanged(it)) }, Texts.NAME_HINT, night, label = Texts.NAME, focus = true,
+                        modifier = Modifier.fillMaxWidth(), selectAll = true, onDone = done)
+                }
+            }
+            if (ui.replaceText != null) Text(ui.replaceText, fontSize = 14.sp, modifier = Modifier.padding(top = 10.dp))
+        }
+        is SavedDialogUi.Rename -> {
+            DialogTitle(Texts.RENAME, p)
+            Text(Texts.NAME, color = p.subtle, fontSize = 13.sp)
+            Surface(shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, p.divider), color = Color.Transparent) {
+                // P56: the old name opens selected, so typing replaces it
+                PrivateField(ui.name, { onEvent(SavedEvent.NameChanged(it)) }, Texts.NAME_HINT, night, label = Texts.NAME, focus = true,
+                    modifier = Modifier.fillMaxWidth(), selectAll = true, onDone = done)
+            }
+        }
+        is SavedDialogUi.Confirm -> {
+            DialogTitle(ui.title, p)
+            if (ui.text != null) Text(ui.text, fontSize = 15.sp)
+        }
+    }
+}
+
+/** The dialog's problem line and its buttons. */
+@Composable
+private fun SavedDialogFooter(ui: SavedDialogUi, night: Boolean, p: Palette, onEvent: (SavedEvent) -> Unit) {
+    when (ui) {
+        is SavedDialogUi.Menu -> Buttons(night, null, true, onEvent)
+        is SavedDialogUi.Save -> { Problem(ui.problem, p); Buttons(night, ui.confirmText, ui.canConfirm, onEvent) }
+        is SavedDialogUi.Rename -> { Problem(ui.problem, p); Buttons(night, Texts.SAVE, ui.canConfirm, onEvent) }
+        // P58: Remove's confirm is red, as the menu's Remove
+        is SavedDialogUi.Confirm -> Buttons(night, ui.confirmText, true, onEvent, destructive = ui.destructive)
     }
 }
 

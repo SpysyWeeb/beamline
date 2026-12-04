@@ -59,7 +59,25 @@ class StyleLoads {
     @Synchronized
     fun isPlain(): Boolean = plain
 
+    /** Audit F23 (0.1.44): the failed-map card's words, and whether it offers Try again (beside States and OK). */
+    data class MapCard(val text: String, val tryAgain: Boolean)
+
     companion object {
         const val FAILED_TEXT = "The map could not be shown."
+        const val BLANK_TEXT = "The map could not be shown, so the screen stays blank."
+        const val STALE_TEXT = "The map could not be updated, so it stays as it was."
+        const val STILL_FAILED = "The map still could not be shown."
+
+        /**
+         * Audit F23 part 4 (0.1.44, rule W4): the card when the style could not be made ([composeFailed]: says what the
+         * screen shows, blank or the map shown before ([everShown]), with Try again), else when MapLibre refused it
+         * ([loadFailed], F61's card as it is); null when OK [hidden] it or nothing failed.
+         */
+        fun mapCard(composeFailed: Boolean, loadFailed: Boolean, hidden: Boolean, everShown: Boolean): MapCard? = when {
+            hidden -> null
+            composeFailed -> MapCard(if (everShown) STALE_TEXT else BLANK_TEXT, tryAgain = true)
+            loadFailed -> MapCard(FAILED_TEXT, tryAgain = false)
+            else -> null
+        }
     }
 }

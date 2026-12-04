@@ -11,6 +11,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.runtime.LaunchedEffect
 import io.github.spysyweeb.beamline.ui.theme.rememberSheetState
 import io.github.spysyweeb.beamline.ui.theme.LocalSheetLag
@@ -124,7 +125,8 @@ internal fun StatusChip(status: GuidanceStatusUi, onEvent: (DriveEvent) -> Unit,
     val text = Presentation.statusText(status) ?: return
     val alert = status is GuidanceStatusUi.GpsLost || status is GuidanceStatusUi.RerouteFailed
     Surface(
-        shape = RoundedCornerShape(50),
+        // audit F89: a pill on one line; a fixed radius, so the ends of a taller chip never cut its lines
+        shape = RoundedCornerShape(20.dp),
         color = if (alert) Amber else MaterialTheme.colorScheme.surface,
         contentColor = if (alert) AmberInk else MaterialTheme.colorScheme.onSurface,
         shadowElevation = 3.dp,
@@ -135,7 +137,10 @@ internal fun StatusChip(status: GuidanceStatusUi, onEvent: (DriveEvent) -> Unit,
                 CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
                 Spacer(Modifier.width(8.dp))
             }
-            Text(text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(vertical = 8.dp), maxLines = 2)
+            // audit F89: a problem sentence that names a place keeps its advice: three lines, a longer one marked; the text
+            // takes only the room the end gap or Retry leaves
+            Text(text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f, fill = false).padding(vertical = 8.dp),
+                maxLines = 3, overflow = TextOverflow.Ellipsis)
             if (status is GuidanceStatusUi.RerouteFailed && status.canRetry) {
                 TextButton(onClick = { onEvent(DriveEvent.Nav(NavIntent.Retry)) }) { Text(DriveTexts.RETRY, color = AmberInk) }
             } else {
@@ -482,7 +487,11 @@ private fun SimulatedBadge() {
     )
 }
 
-/** The map buttons while guided: Overview always, Recenter when the camera left the car (K4, K5). */
+/**
+ * The map buttons while guided: Overview always, Recenter when the camera left the car (K4, K5). Audit F64 part 1: each is
+ * drawn as large as it takes a tap, at least 48 dp ([mapButtonsNeedDp] counts it): a tap on the rim of a smaller button in
+ * its 48 dp slot went to the map under it.
+ */
 @Composable
 internal fun MapButtons(showRecenter: Boolean, onEvent: (DriveEvent) -> Unit, modifier: Modifier = Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.End) {
@@ -490,7 +499,7 @@ internal fun MapButtons(showRecenter: Boolean, onEvent: (DriveEvent) -> Unit, mo
             onClick = { onEvent(DriveEvent.ShowOverview) },
             containerColor = MaterialTheme.colorScheme.surface,
             contentColor = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.testTag(DriveTags.OVERVIEW),
+            modifier = Modifier.size(48.dp).testTag(DriveTags.OVERVIEW),
         ) { Icon(DriveIcons.overview, contentDescription = DriveTexts.OVERVIEW) }
         if (showRecenter) {
             Surface(
@@ -499,9 +508,9 @@ internal fun MapButtons(showRecenter: Boolean, onEvent: (DriveEvent) -> Unit, mo
                 color = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary,
                 shadowElevation = 4.dp,
-                modifier = Modifier.testTag(DriveTags.RECENTER),
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag(DriveTags.RECENTER),
             ) {
-                Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(DriveIcons.recenter, contentDescription = null, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(DriveTexts.RECENTER, fontWeight = FontWeight.SemiBold)

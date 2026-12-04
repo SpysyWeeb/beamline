@@ -180,6 +180,47 @@ class CompassTest {
         assertEquals(0.0, cam.target.value!!.bearingDeg, "following north up")
     }
 
+    /** 0.1.44 (audit F58 parts 1-3): whatever leaves BROWSE_FOLLOW ends the compass turn (the button, the hint, the sensor). */
+    @Test
+    fun `a picked place ends the compass turn`() {
+        cam.onPuck(Fx.puck(Fx.ORIGIN, cone = 90f))
+        cam.onMyLocation()
+        cam.onMyLocation()
+        assertTrue(cam.compassFollow.value)
+        cam.onShowPlace(Fx.MUSEUM)
+        assertEquals(CameraMode.BROWSE, mode)
+        assertFalse(cam.compassFollow.value, "the picked place is not turned by the compass")   // today: true
+    }
+
+    @Test
+    fun `the results end the compass turn`() {
+        cam.onPuck(Fx.puck(Fx.ORIGIN, cone = 90f))
+        cam.onMyLocation()
+        cam.onMyLocation()
+        assertTrue(cam.compassFollow.value)
+        cam.onShowResults(listOf(Fx.MALL, Fx.DEST), 8.0)
+        assertEquals(CameraMode.BROWSE, mode)
+        assertFalse(cam.compassFollow.value, "the results are not turned by the compass")   // today: true
+    }
+
+    /** 0.1.44 (audit F58 part 4): the step stays (K1a, K1b); the compass is off before the press, so the button says what it does. */
+    @Test
+    fun `after a picked place my-location turns north up first with the compass off`() {
+        cam.onPuck(Fx.puck(Fx.ORIGIN, cone = 90f))
+        cam.onMyLocation()
+        cam.onMyLocation()
+        cam.onShowPlace(Fx.MUSEUM)
+        cam.onMapBearing(40.0)
+        cam.onMyLocation()
+        val north = cam.target.value!!
+        assertFalse(cam.compassFollow.value, "the compass is off at the north-up step")   // today: true
+        assertEquals(null, north.center, "the map turns where it is")
+        assertEquals(0.0, north.bearingDeg)
+        cam.onMyLocation()
+        assertEquals(CameraMode.BROWSE_FOLLOW, mode)
+        assertFalse(cam.compassFollow.value, "following north up")
+    }
+
     @Test
     fun `without a compass reading the second tap keeps following north up`() {
         cam.onPuck(Fx.puck(Fx.ORIGIN, cone = null))

@@ -148,6 +148,39 @@ class CameraViewsTest {
         assertEquals(Fx.ROUTE[1], target!!.center)   // the one move back after guidance, not the place
     }
 
+    // ---- K1 after guidance (0.1.44, audit F59 residual R1) ----
+
+    /** Browsing with no window: the status bar and the search bar. */
+    private val bare = EdgeInsetsDp(top = 80f, bottom = 64f)
+
+    @Test
+    fun `a window open when guidance ended does not bring the camera back when it closes`() {
+        cam.onViewport(411f, 891f, bare)
+        val v = Fx.ROUTE[2]
+        cam.onTrip(Fx.guiding(Fx.vehicle(v, 10_000)))
+        cam.onPlaceTapped(Fx.MALL)                   // a POI label tapped while guiding: its window opens
+        cam.onTrip(TripState())                      // the trip ends with the window open
+        assertEquals(v, target!!.center)             // the one move back to top-down, north up
+        clock.now += 100
+        cam.onViewport(411f, 891f, peek)             // the browsing insets, the window among them: the move re-aimed
+        assertEquals(v, target!!.center)
+        clock.advanceS(5.0)
+        cam.onPlaceLeft()                            // the window closed
+        cam.onViewport(411f, 891f, bare)
+        assertNull(target)                           // today: centred on v again, the map slides back
+    }
+
+    @Test
+    fun `a place tapped after guidance ended is never answered with the old position`() {
+        cam.onViewport(411f, 891f, bare)
+        cam.onTrip(Fx.guiding(Fx.vehicle(Fx.ROUTE[2], 10_000)))
+        cam.onTrip(TripState())
+        cam.onCameraAt(mid, 16.0, 0.0)
+        cam.onPlaceTapped(mid)
+        cam.onViewport(411f, 891f, peek)
+        assertTrue(target == null || target!!.center == mid, "${target?.center}")
+    }
+
     // ---- K1b (P8) ----
 
     private val peek = EdgeInsetsDp(top = 80f, bottom = 264f)   // status bar + search bar; the peek sheet + credit row
@@ -329,6 +362,42 @@ class CameraViewsTest {
         clock.advanceS(0.3)
         d.onPuck(Fx.puck(mid, cone = null))
         assertEquals(mid, d.target.value!!.center)
+    }
+
+    /**
+     * Audit F58 (rule K1b): the button names what its next press does. While that press gives back the following
+     * a tapped place ended (no north-up step first, even on a turned map), followBack says so; the press itself, a
+     * pan, a turn by hand, a picked place and the results end it, as they end the one-press return.
+     */
+    @Test
+    fun `F58 followBack holds while the next my-location gives the following back`() {
+        cam.onViewport(411f, 891f, peek)
+        cam.onCameraAt(mid, 16.0, 0.0)
+        cam.onPuck(Fx.puck(mid))                     // the phone gives a heading (30)
+        assertFalse(cam.followBack.value)
+        cam.onMyLocation()                           // following north up
+        cam.onMyLocation()                           // following turned by the compass
+        cam.onPlaceTapped(shop)
+        cam.onMapBearing(30.0)                       // the map stays turned as the compass left it
+        assertTrue(cam.followBack.value)
+        cam.onPlaceLeft()                            // the window closed: still one press away
+        assertTrue(cam.followBack.value)
+        cam.onMyLocation()
+        assertEquals(CameraMode.BROWSE_FOLLOW, mode)
+        assertFalse(cam.followBack.value)
+        val ends = listOf<() -> Unit>(
+            { cam.onGesture(MapGesture.CameraMovedByUser) }, { cam.onUserRotate() },
+            { cam.onShowPlace(Fx.MALL) }, { cam.onShowResults(listOf(Fx.MALL, Fx.DEST), 8.0) },
+        )
+        for (end in ends) {
+            cam.onMapBearing(0.0)
+            if (mode != CameraMode.BROWSE_FOLLOW) cam.onMyLocation()
+            assertEquals(CameraMode.BROWSE_FOLLOW, mode)
+            cam.onPlaceTapped(shop)
+            assertTrue(cam.followBack.value)
+            end()
+            assertFalse(cam.followBack.value)
+        }
     }
 
     @Test

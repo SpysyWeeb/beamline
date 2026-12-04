@@ -1006,6 +1006,82 @@ not break across two lines in the banner; the results view shows at most the 20 
     still has to slide (`LocalSheetLag`, ui/theme), so the camera gets the height the sheet is going to
     as it starts; the settle is 60 ms (RouteSheetHeightsTest: on the old code three frames in the
     camera had 255 of 575 dp).
+    *Built in 0.1.44* (groups C, D, E and H and the rest of F89; every open part was checked against the
+    code of 0.1.43 first and fixed with a test that failed before, except F62 part 3, the gesture repeated
+    each second while a finger moves the map: the app has no JVM seam for that repeat, its test of the
+    camera's side passed before too, and a 30 s swipe on an emulator checked it; the rules are marked
+    "0.1.44, audit F<n>" in `docs/architecture.md`, `docs/architecture-saved-places.md`, `docs/architecture-downloads.md` and
+    `docs/online-design.md`; per finding: `docs/audits/2026-11-26-app-audit.md`, "Status after 0.1.44").
+    Search and the place window: Back from a search opened over results brings the pins, the list and the
+    words back [F10]; "Search this area" keeps the list's height [F42]; a place you edited keeps its hours in
+    the result rows [F43]; "opens Thu at 8 AM" when the opening is not today, an extension shown but not
+    dialled, "Holiday hours may differ" wherever the status shows [F44]; hours and Call that a busy file held
+    back come within a minute [F45]; Save and Rename stay whole on a phone on its side with the keyboard up,
+    and the keyboard's Done saves [F47]; the X on a recent has Undo [F49]; the Search key closes the keyboard
+    in every mode, a tap copies the address, "View all" stays in sight, "Use my position" shows greyed with
+    its reason, recents and saved matches say whether they are open [F50]; a state whose search part cannot
+    be used is named, a guess in another town or state says so, a house number typed without a town is found
+    along the road you are on, and "View all" lists the types of the state you search in [F57]; the window's
+    lowest height never drops its buttons (in a very short window they are reached by raising it) and a long
+    label ends in "…" [F41]; the window and the list stay behind Android's location question and the End or
+    Drop question, and Back from the new route returns to them [F19]; a stray tap beside Save or Rename keeps
+    the typed name [F46]; "Nothing found in this area" and "Searching this area…" are notes, not buttons, and
+    a map moved during an area search is offered again [F51]; at the arrival the destination's window sits
+    above the arrival card so Done stays in reach, has no Directions, and closes with the trip [F96].
+    Map and camera: a picked place or the results turn the compass off, and the sensor rests while the app is
+    not on screen; after a tapped place my-location says "Show my position", as its press does [F58]; closing a window after guidance ended no longer slides the map back to the car [F59];
+    a pinch or a two-finger turn while following keeps following at the zoom you chose, a long pan while
+    guiding is not cut by Recenter's timer, and a tap up to 20 dp from a label still hits it [F62];
+    my-location says "Looking for your position" until a fix comes, a compass tap without a heading says why,
+    and End while driving keeps following you, north up [F63]; one camera move at Start and End, not two
+    [F60]; Overview and Recenter take a tap anywhere in 48 dp [F64]; coming back through Recents after Android
+    closed the app opens the map on your position [F94]; zooming in after a pick's tap turns its button on,
+    a point outside the states has one line, a point saved before its street was known gets the street line
+    in the same run, a read-only saved file keeps its sentence after OK, and a row of the list opened from
+    Settings opens its Edit menu [F97]. States and downloads: each tap on "Search states" brings the field up [F65]; the list
+    follows every selection, the same state again too, an update shows "↻" on the map, and a pan while zoomed
+    in no longer leaves the map blank when the finger lifts [F66]; Free up
+    space asks Android for what is missing, with two fallbacks [F67]; a failed update leaves a normal row, a
+    paused update says so, the Update sheet's house-number box is its own, Check again says "Checking the
+    list…" and then the time, and stopping an update says the state stays [F70]; TalkBack reads the job
+    card's title, not every tick, a greyed Update says why, and "... is ready" or a failure come with the
+    phone's normal sound [F71]; the Cancel question closes when the job can no longer be cancelled, Details
+    and OK act on their own banner, the map no longer flashes before the first-run picker, a busy installer
+    is waited for quietly, and a file missing for a moment no longer deletes the download [F68]; the States
+    screen never opens under the first-run picker [F69]. First run, layout and messages: Back on "Choose your
+    state" is the bar's second button, "Look at the map while you wait" is remembered at the next start, it
+    reads "Look at the map" after a failure, and a refusal at Start is not asked again by a download [F93];
+    bars sit above an open window instead of over its buttons, and TalkBack reads bars and message cards
+    [F22]; the failed-map card sits with the other messages, says what happened, and has Try again, States
+    and OK [F23]; a line said again keeps its whole 4 s, and a sent note ends with "Note sent to
+    OpenStreetMap", a refused one with "OpenStreetMap did not accept a note." [F24]; Settings and Saved
+    places keep clear of the camera hole and a side navigation bar, their rows at most 600 dp wide [F98]. The planner's texts: the far-stop warning in the user's units with
+    the stop's name, a problem names the place instead of "Stop 2", Retry only where asking again can help,
+    and a stop on a lake or empty land of an installed state reads "No road on the installed maps is near
+    ..." instead of asking to install a state [F89]. The re-check found F52 and F59 fixed already (F59's
+    one remaining path is the fix above).
+    *Left for the owner in 0.1.44:* every place looked at stays a recent, the 0.1.40 decision [F48]; an
+    empty tap on the map closes the place window, a raised one too, item 47's decision [F62 part 5]; a tap
+    on a stop's or the destination's pin opens nothing, and while a trip exists a place tapped low on the
+    map can end up under its window [F62 parts 6, 7b]; a house the search engine itself located in another
+    town still reads "Exact address" [F57 part 2]; "Street only" stays where no point or range along the
+    road covers the number [F57 part 3]; after a picked place the first my-location press turns the map
+    north up before it goes to you (rules K1a, K1b; the button now says so) [F58 part 4]; the overview goes
+    back by itself after 10 s, with no countdown [F64 parts 2, 3]; a point with no named street within 60 m
+    keeps its coordinates: "Near <town>" or a wider reach for the street, to choose [F97 part 3a]; a States
+    button on a failed route sheet, and with it naming the missing state ("Install the Ohio map") [F89 part
+    3]; a pin on a lake of an installed state still says "Outside the installed maps" in its window [F89
+    part 6]; what only a real phone shows: a pinch while following, a pin from a long press low on the map,
+    the sound of "... is ready", and whether the phone's storage page takes the bytes Free up space sends
+    as what is missing, as the app means them, or as the whole need [F62, F67, F71]; a double tap while the
+    map follows a moving position still loses its zoom at the next position [F62]. Older than 0.1.44 and
+    seen in its checks: after Download on the States screen the new job's card is added above the part of
+    the list in view, so it is not seen until the list is scrolled up; while guiding, a place window opens
+    over Recenter and the speed signs.
+    *The stale search test*: the test of an address found by its house-number range took a Brookville
+    street that later gained address points, so it failed on a correct answer; it now picks, by a fixed
+    query of the address file, a street with ranges and no points whose number no namesake has, and keeps
+    its checks unchanged. It passes.
 50. **The play test's findings** (the owner, 2026-11-26: "Maybe we need to do another audit of sonnet
     play testers that can look at how the app works rather than the code?"). Sonnet testers used 0.1.39
     on three emulators through screenshots (8 missions); every finding was reproduced by a fresh tester:

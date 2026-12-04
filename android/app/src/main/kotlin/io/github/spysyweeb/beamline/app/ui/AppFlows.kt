@@ -21,10 +21,12 @@ import io.github.spysyweeb.beamline.app.online.OsmRef
 import io.github.spysyweeb.beamline.app.online.OsmType
 import io.github.spysyweeb.beamline.app.online.OutboxItem
 import io.github.spysyweeb.beamline.app.online.OutboxState
+import io.github.spysyweeb.beamline.app.online.SendResult
 import io.github.spysyweeb.beamline.app.online.SpeedLimits
 import io.github.spysyweeb.beamline.app.online.SpeedSession
 import android.util.Log
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -34,6 +36,7 @@ import io.github.spysyweeb.beamline.api.map.MapGesture
 import io.github.spysyweeb.beamline.api.model.Bounds
 import io.github.spysyweeb.beamline.api.model.GeoPoint
 import io.github.spysyweeb.beamline.api.model.Place
+import io.github.spysyweeb.beamline.api.model.SavedPlace
 import io.github.spysyweeb.beamline.api.model.PlaceSource
 import io.github.spysyweeb.beamline.api.nav.NavIntent
 import io.github.spysyweeb.beamline.api.nav.Origin
@@ -189,7 +192,19 @@ class AppFlows(private val g: AppGraph) {
     /** P46: the way back from a route preview to the place window whose Directions planned it. */
     private val preview = PreviewBack()
     var confirm by mutableStateOf<ConfirmUi?>(null)
-    var snackbar by mutableStateOf<String?>(null)
+    private var snackbarText by mutableStateOf<String?>(null)
+
+    /** Audit F24 (0.1.44): counts every line said, also the same line again; AppRoot's bar timer runs from the last. */
+    var snackbarSeq by mutableIntStateOf(0)
+        private set
+
+    /** The line in the bottom bar; setting null (its time ran out) is not counted. */
+    var snackbar: String?
+        get() = snackbarText
+        set(v) {
+            snackbarText = v
+            if (v != null) snackbarSeq++
+        }
 
     /** A new note waiting for the public-note notice's "Send" or "Not now" (docs/online-design.md section 3). */
     var notePending by mutableStateOf<OutboxItem?>(null)
@@ -250,6 +265,11 @@ class AppFlows(private val g: AppGraph) {
     /** Audit F61 (0.1.43): MapLibre could not show the style, also without the own-changes layer: the failed-map card. */
     var mapLoadFailed by mutableStateOf(false)
 
+    /** Audit F23 (0.1.44): the failed-map card's Try again; a line says when the map still cannot be made. */
+    fun retryMapStyle() {
+        g.scope.launch { if (!g.retryMapStyle()) snackbar = io.github.spysyweeb.beamline.app.map.StyleLoads.STILL_FAILED }
+    }
+
     /** Audit F25 (0.1.43): the OSM object the open place window edits (AppRoot sets it), for the edit waiting for a sign-in. */
     @Volatile var openSheetOsm: String? = null
 
@@ -308,6 +328,9 @@ class AppFlows(private val g: AppGraph) {
     /** S11b: the user moved the map since these results showed. */
     private var movedOverResults = false
 
+    /** Audit F51: the user's moves while an area is searched. */
+    private val areaMoves = AreaMoves()
+
     /** S1b (0.1.40, P6): the user moved the map by hand since its window last held their position (K1 and S11 moves are the app's). */
     private var mapMovedByUser = false
 
@@ -316,6 +339,8 @@ class AppFlows(private val g: AppGraph) {
         cameraCenter = center
         cameraZoom = zoom
         cameraBounds = bounds
+        areaMoves.rested()
+        g.savedFeature.onMapZoom(zoom)   // audit F97 part 1 (SP24): zooming in after a map pick's tap counts at the rest
         // P6: the user in sight again (a drag back, or my-location's follow): a later app move away is not theirs
         // (near is another module's property: no smart cast)
         if (bounds != null && searchContext().takeIf { it.source == NearSource.GPS }?.near?.let { bounds.contains(it) } == true) mapMovedByUser = false
@@ -334,6 +359,7 @@ class AppFlows(private val g: AppGraph) {
         val area = cameraBounds ?: return
         areaSearch = AreaSearch.SEARCHING
         movedOverResults = false
+        areaMoves.searchStarted()
         val before = g.search.results.value?.places
         g.scope.launch {
             val found = g.search.searchArea(center, area)
@@ -342,8 +368,11 @@ class AppFlows(private val g: AppGraph) {
                 g.director.onPlaceLeft()
                 g.sheetPlace.value = null
             }
-            // audit F9 (0.1.43): no answer while the same results show: "Could not search this area · Try again"
-            areaSearch = TripGates.areaAfter(found, sameResults = g.search.results.value?.places.let { it != null && it === before })
+            // audit F9 (0.1.43): no answer while the same results show: "Could not search this area · Try again".
+            // Audit F51: a map moved meanwhile is offered again, now or at its next rest
+            val a = areaMoves.after(found, sameResults = g.search.results.value?.places.let { it != null && it === before })
+            areaSearch = a.state
+            movedOverResults = a.offerAtNextRest
         }
     }
 
@@ -388,6 +417,7 @@ class AppFlows(private val g: AppGraph) {
         // behind the window once the route has ended. P21: the step shown belongs to the preview's route.
         g.scope.launch {
             var prev = g.session.state.value.phase
+            var arrivedAt: Place? = null   // audit F96: the destination while ARRIVED (the stops may be gone when it ends)
             g.session.state.collect { s ->
                 val r = g.search.results.value
                 if (s.phase != Phase.IDLE && s.phase != Phase.RESUME_OFFERED && r != null && r.stop == null) closeResults()
@@ -403,7 +433,18 @@ class AppFlows(private val g: AppGraph) {
                     linkRecent = null
                     if (HandoverRules.guidedTo(lr, s.phase, s.stops.lastOrNull()?.place?.point)) g.recents.add(lr)
                 }
+                // audit F96 (rule A3): the destination's window closes when ARRIVED ends (another place's stays)
+                if (TripGates.closesWindowAfterArrival(prev, s.phase, g.sheetPlace.value, arrivedAt)) closeSheet()
+                arrivedAt = s.stops.lastOrNull()?.place.takeIf { s.phase == Phase.ARRIVED }
                 prev = s.phase
+            }
+        }
+        // audit F97 part 3 (SP16): a point saved or moved before its street was known gets the street when it is found
+        g.scope.launch {
+            var before: List<SavedPlace>? = null
+            g.saved.places.collect { now ->
+                AppRules.pointsToName(before, now).forEach { p -> lookUpStreet(p) { g.savedFeature.streetFound(p, it) } }
+                before = now
             }
         }
         // audit F87 (0.1.43): the location switch. Off while a trip is guided: the line says why there is no GPS (the drive
@@ -554,6 +595,8 @@ class AppFlows(private val g: AppGraph) {
      */
     fun openSearch(mode: SearchMode, typed: String? = null, near: GeoPoint? = null, onePick: Boolean = false) {
         val layer = Layer.Search(nextSearchId++, mode, forSave = false)
+        // audit F10: the results the search opens over (it ends them) come back when it closes without an answer
+        if (mode == SearchMode.GO_TO) overResults.opened(layer.id, g.search.results.value, resultsFromGrid)
         openSession(mode, near, onePick)
         searchOwner = layer.id
         stack.add(layer)
@@ -576,6 +619,9 @@ class AppFlows(private val g: AppGraph) {
 
     /** The results on the map are a place type's, picked in the "View all" grid ([backFromResults]). */
     private var resultsFromGrid = false
+
+    /** Audit F10: the results a GO_TO search was opened over, put back when it closes without an answer ([popSearch]). */
+    private val overResults = SearchOverResults()
 
     private fun onSearchOutput(o: SearchOutput) {
         // item 52 (H7, K10): a place picked in the search a link's words opened, during a trip, opens the stop card
@@ -657,7 +703,11 @@ class AppFlows(private val g: AppGraph) {
     /** Pops the top search layer; a search below it whose session was replaced is opened again. */
     private fun popSearch() {
         val i = stack.indexOfLast { it is Layer.Search }
-        if (i >= 0) stack.removeAt(i)
+        if (i >= 0) {
+            val closed = stack.removeAt(i) as Layer.Search
+            // audit F10: no fit and no director call, the camera stays (the director still holds these places)
+            overResults.closed(closed.id, phase)?.let { if (g.search.restoreResults(it.results)) resultsFromGrid = it.fromGrid }
+        }
         addStopClosed()
         reopenTopSearch()
     }
@@ -686,6 +736,7 @@ class AppFlows(private val g: AppGraph) {
     }
 
     private fun closeSearchAndList() {
+        overResults.drop()   // audit F10: an answer, a pick, a trip, OpenStates or a link (clearForLink) leaves the results ended
         val hadSearch = stack.any { it is Layer.Search }
         stack.removeAll { it is Layer.Search || it == Layer.SavedList }
         addStopClosed()
@@ -781,7 +832,6 @@ class AppFlows(private val g: AppGraph) {
             }
             is SavedOutput.ShowPlace -> {
                 closeSearchAndList()
-                stack.remove(Layer.Settings)
                 showPicked(o.place)
             }
             is SavedOutput.Picked -> {
@@ -910,10 +960,9 @@ class AppFlows(private val g: AppGraph) {
             is PlaceSheetEvent.Act -> when (e.action) {
                 PlaceAction.DIRECTIONS -> {
                     // P46: Back from this preview comes back to this window and to the results behind it:
-                    // a copy is kept (PreviewBack); the live ones close as before, so nothing hidden lingers
+                    // a copy is kept (PreviewBack). Audit F19: the live ones close when PlanTo is sent (sendPlan),
+                    // so they stay behind Android's location question and the two questions
                     val way = PreviewBack.Way(ui.place, g.search.results.value, resultsFromGrid)
-                    closeResults()
-                    closeSheet()
                     planTrip(ui.place, way)
                 }
                 PlaceAction.ADD_STOP -> {
@@ -954,33 +1003,37 @@ class AppFlows(private val g: AppGraph) {
 
     private fun planByPhase(place: Place, way: PreviewBack.Way?) {
         val trip = g.session.state.value
-        when (trip.phase) {
-            Phase.IDLE, Phase.PLANNING, Phase.CHOOSING -> {
-                preview.planned(way)   // P46: null for a trip planned another way: Back closes it with Undo
-                send(NavIntent.PlanTo(place))
-            }
+        when (TripGates.planStep(trip.phase)) {
+            PlanStep.AT_ONCE -> sendPlan(place, way, before = null)
             // audit F32 (0.1.43): the button names the act, and the question says it cannot be undone (decision 7: the next trip
-            // plans at once, so the session's UndoEnd could not bring this one back)
-            Phase.RESUME_OFFERED -> {
+            // plans at once, so the session's UndoEnd could not bring this one back). Audit F19: Cancel, a tap outside and
+            // Back only close the question: the window and the list stay
+            PlanStep.ASK_DROP -> {
                 val destination = trip.stops.lastOrNull()?.place?.name ?: ""
                 val c = TripGates.directionsConfirm(trip.phase, destination, place.name)!!
-                confirm = ConfirmUi(c.text, c.label) {
-                    send(NavIntent.DiscardResume)
-                    send(NavIntent.PlanTo(place))
-                }
+                confirm = ConfirmUi(c.text, c.label) { sendPlan(place, way, before = NavIntent.DiscardResume) }
             }
-            Phase.GUIDING, Phase.REROUTING -> {
+            PlanStep.ASK_END -> {
                 val c = TripGates.directionsConfirm(trip.phase, "", place.name)!!
-                confirm = ConfirmUi(c.text, c.label) {
-                    send(NavIntent.End)
-                    send(NavIntent.PlanTo(place))
-                }
+                confirm = ConfirmUi(c.text, c.label) { sendPlan(place, way, before = NavIntent.End) }
             }
-            Phase.ARRIVED -> {
-                send(NavIntent.Done)
-                send(NavIntent.PlanTo(place))
-            }
+            PlanStep.AFTER_DONE -> sendPlan(place, way, before = NavIntent.Done)
         }
+    }
+
+    /**
+     * Audit F19 (0.1.44): the trip to [place] is sent: a window's Directions ([way]) closes its results and then its
+     * window now (this order, so closeSheet does not go back to the results), not at the tap; [before] (End,
+     * DiscardResume, Done) goes first. P46: [way] null for a trip planned another way (Back closes it with Undo).
+     */
+    private fun sendPlan(place: Place, way: PreviewBack.Way?, before: NavIntent?) {
+        if (way != null) {
+            closeResults()
+            closeSheet()
+        }
+        preview.planned(way, afterEnd = before != null)
+        before?.let(::send)
+        send(NavIntent.PlanTo(place))
     }
 
     // ------------------------------------------------------------------ map gestures (item 5)
@@ -988,6 +1041,7 @@ class AppFlows(private val g: AppGraph) {
     fun onGesture(gesture: MapGesture) {
         g.director.onGesture(gesture)
         if (gesture == MapGesture.CameraMovedByUser && g.search.results.value != null) movedOverResults = true
+        if (gesture == MapGesture.CameraMovedByUser) areaMoves.userMoved(searching = areaSearch == AreaSearch.SEARCHING)
         if (gesture == MapGesture.CameraMovedByUser) mapMovedByUser = true   // P6: S1b follows the user's own moves only
         creditUntilMs = 0L // the first touch of the map fades the credit (item 8)
         // item 54b (rule S12): while the Add stop search is typed in over the map, pans and pinches move it (K8), taps do nothing
@@ -1330,13 +1384,19 @@ class AppFlows(private val g: AppGraph) {
 
     /** The States screen; never before the driver notice is accepted (it fetches the catalog when it opens: item 3, N4). */
     fun openStates() {
-        if (!AppRules.noticeAccepted(g.appState.state.value)) {
-            Log.i(TAG, "States not opened: the driver notice is not accepted yet")
+        val accepted = AppRules.noticeAccepted(g.appState.state.value)
+        if (!TripGates.opensStates(accepted, pickerShown())) {
+            if (accepted) Log.i(TAG, "States not opened: the first-run picker shows")
+            else Log.i(TAG, "States not opened: the driver notice is not accepted yet")
             return
         }
         stack.remove(Layer.States)
         stack.add(Layer.States)
     }
+
+    /** Audit F69 part 5: the first-run picker shows (AppRoot's pickerShown, read from the same states). */
+    private fun pickerShown(): Boolean = revealDone && AppRules.noticeAccepted(g.appState.state.value) && g.online.state.value.choiceMade &&
+        g.getPacks.showFirstRunPicker.value && !firstRunClosed
 
     // ------------------------------------------------------------------ online features (batch O1)
 
@@ -1707,18 +1767,29 @@ class AppFlows(private val g: AppGraph) {
             io.github.spysyweeb.beamline.app.online.PutResult.ADDED -> stack.removeAll { it is Layer.Report }
         }
         snackbar = NOTE_SENDING
-        sendOutboxNow()
+        sendOutboxNow(ownId = item.id)
     }
 
-    /** Sends what waits and says how it went (the form's Send, "Send now" in My reports). */
-    fun sendOutboxNow() {
-        if (g.outbox.items.value.none { it.state == OutboxState.WAITING }) return
+    /**
+     * Sends what waits and says how it went (the form's Send, "Send now" in My reports). Audit F24 (0.1.44): after the
+     * form's Send, the note just written ([ownId]) answers with its own outcome, also when another pass sent it first;
+     * "Sending your note..." never stays as the last word.
+     */
+    fun sendOutboxNow(ownId: String? = null) {
+        fun say(r: SendResult) {
+            val words = TripGates.sendResultText(r, ownId?.let { id -> g.outbox.items.value.firstOrNull { it.id == id } })
+            if (words != null) snackbar = words else if (snackbar == NOTE_SENDING) snackbar = null
+        }
+        if (g.outbox.items.value.none { it.state == OutboxState.WAITING }) {
+            if (ownId != null) say(SendResult(0, 0, 0, false))
+            return
+        }
         if (!g.online.state.value.osmAllowed) {
             snackbar = NOTE_SWITCH_OFF
             return
         }
         // audit F72 (0.1.43): also a busy OSM, a sign-out by OSM and an outbox that could not be written are said
-        g.sendOutbox { r -> snackbar = TripGates.sendResultText(r, snackbar) }
+        g.sendOutbox(::say)
     }
 
     /**

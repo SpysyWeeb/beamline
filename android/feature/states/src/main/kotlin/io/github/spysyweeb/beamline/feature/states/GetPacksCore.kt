@@ -1,6 +1,7 @@
 package io.github.spysyweeb.beamline.feature.states
 
 import android.content.Context
+import android.os.SystemClock
 import android.util.Log
 import io.github.spysyweeb.beamline.api.data.InstallStatus
 import io.github.spysyweeb.beamline.api.data.InstalledData
@@ -22,11 +23,13 @@ import io.github.spysyweeb.beamline.download.handoffFor
 import io.github.spysyweeb.beamline.download.net.CatalogAddress
 import io.github.spysyweeb.beamline.download.net.PackHttp
 import io.github.spysyweeb.beamline.feature.states.map.StateShapes
+import io.github.spysyweeb.beamline.feature.states.model.BusyRetry
 import io.github.spysyweeb.beamline.feature.states.model.Continuing
 import io.github.spysyweeb.beamline.feature.states.model.Dialog
 import io.github.spysyweeb.beamline.feature.states.model.FileChoice
 import io.github.spysyweeb.beamline.feature.states.model.FirstRun
 import io.github.spysyweeb.beamline.feature.states.model.JobSwitch
+import io.github.spysyweeb.beamline.feature.states.model.Recovery
 import io.github.spysyweeb.beamline.feature.states.model.SheetKind
 import io.github.spysyweeb.beamline.feature.states.model.StatesInput
 import io.github.spysyweeb.beamline.feature.states.model.StatesPresenter
@@ -43,6 +46,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -76,6 +80,10 @@ internal data class ScreenState(
     val startProblem: String? = null,
     /** P25: [selected] was picked on the map (a tap or the chooser): outlined, not zoomed. A row's selection clears it. */
     val selectedOnMap: Boolean = false,
+    /** F66: raised by every selection, the same state again included, so the list and the map follow each one. */
+    val selectedSeq: Int = 0,
+    /** F70: the open Update sheet's own house-number choice; null: as the installed pack has them. */
+    val sheetAddresses: Boolean? = null,
 )
 
 /** A file install started from a screen (not persisted: docs/architecture.md 2.12). */
@@ -137,10 +145,11 @@ internal class GetPacksCore(
     val shapes: StateShapes by lazy {
         context.assets.open("states/us_states.json").use { StateShapes.parse(it.readBytes().decodeToString()) }
     }
-    @Volatile private var recovered = false
+    /** F68: onAppVisible's recover, once; a second call waits for the first to end. */
+    private val recovery: Recovery? = engine?.let { e -> Recovery { e.recover() } }
 
-    /** An unfinished download was looked for (onAppVisible's recover), or there is no downloader. */
-    private val jobRecovered = MutableStateFlow(engine == null)
+    /** An unfinished download was looked for (onAppVisible's recover, to its end), or there is no downloader. */
+    private val jobRecovered: StateFlow<Boolean> = recovery?.done ?: MutableStateFlow(true)
 
     /** The notification question is on screen: asked, not yet answered (1.1 step 5). */
     private val notificationQuestion = MutableStateFlow(false)
@@ -200,6 +209,8 @@ internal class GetPacksCore(
                 val before = prev
                 prev = j
                 flags.update { it.copy(switched = JobSwitch.flag(it.switched, before, j)) }
+                // F68: "Stop downloading ...?" closes when the job can no longer be cancelled (it is being installed, or it ended)
+                if (j == null || !StatesPresenter.cancellable(j.phase)) screen.update { if (it.dialog == Dialog.CancelJob) it.copy(dialog = null) else it }
                 if (j == null) return@collect
                 if (j.phase == JobPhase.DONE) {
                     if (j.firstRun) ui.update { it.copy(showOnMap = j.packId, firstRunPickerDone = true) }
@@ -214,12 +225,16 @@ internal class GetPacksCore(
             }
         }
         // The in-process watcher (6.4 rule 5): a download held by a trip or a busy installer is installed when that ends.
+        // F68: tried at most every 5 s (a repair or a removal holding the installer refuses each try, and each try
+        // started the service); a change within the wait gets one delayed look, which a newer change replaces.
         scope.launch {
-            combine(job, installed.installed, installed.install) { j, set, st -> Triple(j, set, st) }.collect { (j, set, st) ->
-                if (j?.phase != JobPhase.WAITING) return@collect
+            val retry = BusyRetry()
+            combine(job, installed.installed, installed.install) { j, set, st -> Triple(j, set, st) }.collectLatest { (j, set, st) ->
+                if (j?.phase != JobPhase.WAITING) return@collectLatest
                 val go = (j.wait == WaitReason.TRIP_IN_PROGRESS && set.changesHeldBy == null) ||
                     (j.wait == WaitReason.INSTALLER_BUSY && st !is InstallStatus.Running && set.changesHeldBy == null)
-                if (go) runEngine()
+                if (!go) return@collectLatest
+                retry.tryAfterWait({ SystemClock.elapsedRealtime() }) { runEngine() } // a clock the user's time settings do not move
             }
         }
     }
@@ -240,12 +255,9 @@ internal class GetPacksCore(
 
     fun onAppVisible() {
         val e = engine ?: return
+        val r = recovery ?: return
         scope.launch(actions) {
-            if (!recovered) {
-                recovered = true
-                e.recover()
-            }
-            jobRecovered.value = true
+            r.run()
             val j = e.job.value ?: return@launch
             if (j.continuesByItself()) {
                 flags.update { Continuing.started().let { c -> it.copy(continuing = c.on, movingSinceMs = c.movingSinceMs) } }
@@ -334,6 +346,7 @@ internal class GetPacksCore(
             continuing = f.continuing, switched = f.switched, serviceRefused = f.serviceRefused, readyPackId = if (mode == StatesMode.MANAGE) sc.readyPackId else null,
             removeProblem = sc.removeProblem, changesOptionalParts = installed.changesOptionalParts, debug = debug, file = sc.file,
             fileInstallName = fi?.name, fileProblem = sc.fileProblem, startProblem = sc.startProblem, selectedOnMap = sc.selectedOnMap,
+            selectedSeq = sc.selectedSeq, sheetAddresses = sc.sheetAddresses,
         )
     }
 
@@ -362,11 +375,11 @@ internal class GetPacksCore(
                 is CatalogState.Loading -> c.cached?.catalog?.packs?.firstOrNull { it.state == code }
                 else -> null
             }
-        screen.update { it.copy(selected = code, selectedOnMap = onMap, sheetOpen = true, sheetPack = entry, sheetKind = kind, chooser = null, mapHint = false, startProblem = null) }
+        screen.update { it.select(code, entry, kind, onMap) }
     }
 
     fun closeSheet() {
-        screen.update { it.copy(sheetOpen = false, sheetPack = null, sheetKind = SheetKind.STATE, file = null, fileArchive = null, startProblem = null) }
+        screen.update { it.copy(sheetOpen = false, sheetPack = null, sheetKind = SheetKind.STATE, sheetAddresses = null, file = null, fileArchive = null, startProblem = null) }
     }
 
     /** P12: typing in the search; a selected state the search no longer lists is no longer selected (its outline and zoom go). */
@@ -387,6 +400,16 @@ internal class GetPacksCore(
 
     fun setIncludeAddresses(on: Boolean) = settings.update { it.copy(includeAddresses = on) }
 
+    /** The open sheet's house-number box (F70): an update's (its job kind is UPDATE) is its own; any other is the setting (1.1 step 4). */
+    fun houseNumbers(on: Boolean) {
+        val sc = screen.value
+        val update = sc.sheetOpen && (sc.sheetKind == SheetKind.UPDATE ||
+            (sc.sheetKind == SheetKind.STATE && installed.installed.value.packs.any { it.state == sc.selected }))
+        var write = false
+        screen.update { s -> s.houseNumbers(on, update).let { (next, w) -> write = w; next } }
+        if (write) setIncludeAddresses(on)
+    }
+
     /**
      * Download (or Update, or Add house numbers) from the open sheet. The engine's start (it writes
      * job.json) runs on [actions]; [then] gets the result on the main thread (the screen asks for the
@@ -406,11 +429,15 @@ internal class GetPacksCore(
             SheetKind.UPDATE -> JobKind.UPDATE
             SheetKind.STATE -> if (inst != null) JobKind.UPDATE else JobKind.INSTALL
         }
-        val include = if (kind == JobKind.ADD_OPTIONAL) true else settings.settings.value.includeAddresses
+        val include = when (kind) {
+            JobKind.ADD_OPTIONAL -> true
+            JobKind.UPDATE -> sc.sheetAddresses ?: (inst?.addressesFile != null) // F70: as the state has them, or this sheet's box
+            JobKind.INSTALL -> settings.settings.value.includeAddresses
+        }
         scope.launch(actions) {
             val result = e.start(entry, kind, include, allowMetered, firstRun)
             if (result == StartResult.Started) {
-                if (firstRun) ui.applyNow { FirstRun.picked(it) }
+                ui.applyNow { FirstRun.started(it, firstRun) }
                 closeSheet()
                 runEngine()
             } else if (result is StartResult.Refused) {
@@ -445,9 +472,11 @@ internal class GetPacksCore(
      * would close).
      */
     fun cancel() {
-        val j = job.value
         screen.update { it.copy(dialog = null) }
         scope.launch(actions) {
+            // F68: the job as it is now, in order with the other actions: one being installed or ended is left alone
+            val j = job.value
+            if (j == null || !StatesPresenter.cancellable(j.phase)) return@launch
             ui.applyNow { FirstRun.afterCancel(it, j, installed.installed.value) }
             engine?.cancel()
         }
@@ -462,6 +491,9 @@ internal class GetPacksCore(
     }
 
     fun notNow() = ui.update { FirstRun.picked(it) }
+
+    /** F93 part 2 (docs/architecture-downloads.md 1.5): the first-run screen left for the map during its download: later starts open the map. */
+    fun lookedAtMap() = ui.update { FirstRun.lookedAtMap(it) }
 
     fun notificationsAsked() {
         notificationQuestion.value = true
@@ -571,6 +603,29 @@ internal fun ScreenState.typed(text: String, name: (String) -> String?): ScreenS
     val kept = selected?.takeIf { StatesPresenter.matches(it, name(it) ?: it, text) }
     return copy(query = text, selected = kept, selectedOnMap = selectedOnMap && kept != null)
 }
+
+/**
+ * Opens [code]'s sheet: a new selection each time (F66: [ScreenState.selectedSeq] raised, the same state again
+ * included), except Update or Add house numbers of the state already selected (its window's buttons): that keeps
+ * the selection as it was made, so a state picked on the map is not zoomed behind the next sheet (P25, audit F66).
+ */
+internal fun ScreenState.select(code: String, entry: CatalogPack?, kind: SheetKind, onMap: Boolean): ScreenState {
+    val same = kind != SheetKind.STATE && code == selected
+    return copy(
+        selected = code, selectedOnMap = if (same) selectedOnMap else onMap, selectedSeq = if (same) selectedSeq else selectedSeq + 1,
+        sheetOpen = true, sheetPack = entry, sheetKind = kind, sheetAddresses = null, chooser = null, mapHint = false, startProblem = null,
+    )
+}
+
+/**
+ * The sheet's house-number box (F70): on an Update sheet ([update]) the choice is that update's alone
+ * ([ScreenState.sheetAddresses]); on any other it is the setting for new states, which is to be written (true).
+ */
+internal fun ScreenState.houseNumbers(on: Boolean, update: Boolean): Pair<ScreenState, Boolean> =
+    if (update) copy(sheetAddresses = on) to false else this to true
+
+/** OK on a banner (F68): "... is ready." ([ready]) or a refused removal closes that one only; the other then shows. */
+internal fun ScreenState.closeBanner(ready: Boolean): ScreenState = if (ready) copy(readyPackId = null) else copy(removeProblem = null)
 
 /** A list of states last fetched at [checkedAtMs] is to be fetched again: none yet, [maxAgeMs] old or more, or from the future (a clock moved back). */
 internal fun listIsStale(checkedAtMs: Long?, nowMs: Long, maxAgeMs: Long): Boolean =

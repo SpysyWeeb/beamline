@@ -75,7 +75,8 @@ below are Pennsylvania's: 548 MB measured (appendix A) plus a placeholder of 31 
    (`InstalledSet.scanned`), only while no pack is on the phone (none installed and none listed in
    `InstalledSet.issues`), and either the user has not yet picked a state, a file or "Not now", or a
    download started on this screen is not finished (1.5). The catalog is fetched as this screen
-   opens. Top to bottom in portrait (in landscape the map is on the left, the list on the right):
+   opens. While it shows, the States screen is not opened (a download notification's tap shows this
+   screen), and one opened before it showed is closed (0.1.44, audit F69). Top to bottom in portrait (in landscape the map is on the left, the list on the right):
    - Title: **Choose your state**
    - Line: "Beamline downloads the maps, directions and search for your state once. After that it
      works without a signal."
@@ -91,7 +92,8 @@ below are Pennsylvania's: 548 MB measured (appendix A) plus a placeholder of 31 
    - A search field: "Search states" (filters the whole list, the states on this phone included, by
      name or postal code; a Clear button empties it; when nothing matches, the line "No state matches
      your search." shows under it; a search that hides the selected state clears the selection, and the
-     map goes back to the whole country).
+     map goes back to the whole country). The field gives up its focus when the keyboard goes (0.1.44,
+     audit F65), so each tap brings it to the top again.
    - The **list**: section "Available" (each row: name, line "579 MB download · data from Nov 14,
      2026"), section "Not available yet" (rows without a line: the heading says it, and TalkBack reads it
      as the row's state), and if any, "Needs a newer Beamline" (likewise, "Needs a newer version of
@@ -99,11 +101,15 @@ below are Pennsylvania's: 548 MB measured (appendix A) plus a placeholder of 31 
    - A **bar fixed to the bottom of the screen**, outside the scrolling list, so it is visible
      and reached without passing the 51 rows (also first in TalkBack's order after the
      title): two text buttons, **Use a file instead** and **Not now**, the second under the first when
-     they do not fit side by side (a large font). It is hidden while the keyboard is up.
+     they do not fit side by side (a large font). It is hidden while the keyboard is up. Back on this
+     screen is that bar's second button (Not now, or Look at the map while you wait): it never leaves the
+     app (0.1.44, audit F93).
    Map and list always agree: a tap on a state on the map selects it (outlined, its row highlighted;
    the map does not zoom, since the sheet opens over it; in landscape the list scrolls the row to just
    under the search field when it is not in view); a tap on a row selects it (the map zooms to the
-   state and outlines it). Either way the **state sheet** opens. A tap never starts a download. In
+   state and outlines it); each time it is selected, the same state again included; Update or Add
+   house numbers in the selected state's window is not a new selection, so a state picked on the map
+   is not zoomed behind the next sheet (0.1.44, audit F66). Either way the **state sheet** opens. A tap never starts a download. In
    portrait the banners, the progress view, the map card and the search field scroll with the list
    (the search field stays at the top once it gets there, and goes there when it is focused), so the
    list keeps its room with the keyboard up, at a large font and during a download. In landscape the
@@ -137,7 +143,10 @@ below are Pennsylvania's: 548 MB measured (appendix A) plus a placeholder of 31 
    - **Not enough space** (the estimate of 2.6 is above the free space): the "On this phone" line
      becomes "Needs about 1.9 GB free. This phone has 0.8 GB free." and the button **[Free up
      space]** (opens the system storage screen, `ACTION_MANAGE_STORAGE` with
-     `EXTRA_REQUESTED_BYTES`); [Cancel].
+     `EXTRA_REQUESTED_BYTES`); [Cancel]. Free up space asks Android for the bytes that are missing
+     (need less free, not the whole need); no such page: the storage settings; neither: the line
+     "Couldn't open the phone's storage settings. Free up space in the phone's Settings app." (0.1.44,
+     audit F67). The same holds for 1.4's Not enough space.
    - **While the list is still loading** (a tap on the map or a row before it arrives): the sheet
      shows the state's name and "Getting the list of states…", and fills in when the list arrives.
    - A sheet shows and downloads the catalog entry it opened with: a list refresh while it is open
@@ -156,8 +165,10 @@ below are Pennsylvania's: 548 MB measured (appendix A) plus a placeholder of 31 
    The map card stays (the state outlined), and so do the search field and the list below the
    progress view; a tap on another state opens its sheet with Download disabled and the line "One
    state at a time. Pennsylvania is downloading." The fixed bottom bar shows **Use a file instead**
-   and **Look at the map while you wait** (in place of Not now).
-   Then, on Android 13+, if the notification permission was never asked, the system asks once.
+   and **Look at the map while you wait** (in place of Not now); after a failed download it reads
+   **Look at the map** (0.1.44, audit F93).
+   Then, on Android 13+, if the notification permission was never asked (never asked by a download,
+   and not refused at Start either: 0.1.44, audit F93), the system asks once.
    The download is already running behind the dialog, and the answer changes only the
    notifications. If it is refused, the progress view adds the line "Notifications are off, so
    Beamline can't tell you when it's done." with **[Turn on]** (opens the app's notification
@@ -170,7 +181,11 @@ below are Pennsylvania's: 548 MB measured (appendix A) plus a placeholder of 31 
    (FINISHING); no Pause or Cancel while installing. Waiting, paused and stopped downloads show the
    texts of 1.4 in the same view.
    **Cancel** asks first: "Stop downloading Pennsylvania?" / "The 238 MB downloaded so far are
-   deleted." **[Delete]** [Keep downloading]. On the first-run screen, Delete returns to the picker
+   deleted." **[Stop and delete]** [Keep downloading] (the button read Delete until 0.1.44; an update
+   asks "Stop updating Pennsylvania?" and adds "Pennsylvania stays on this phone as it is.", audit
+   F70). The question closes by itself when the job can no longer be cancelled (the hand-off to the
+   installer has begun, READY or INSTALLING, or the job ended; 0.1.44, audit F68). On the first-run
+   screen, Stop and delete returns to the picker
    (list, map and the Not now button back) and clears the remembered first-run choice, so the next
    start shows the picker again.
 6. **Installed.** On the first-run screen the picker closes by itself and the map opens fitted to
@@ -187,7 +202,10 @@ below are Pennsylvania's: 548 MB measured (appendix A) plus a placeholder of 31 
    "Downloading Pennsylvania", text "238 MB of 579 MB", a progress bar, the action **Pause** (and
    **Use mobile data** while it waits for Wi-Fi); tapping it opens the States screen. Cancel is only
    in the app, behind its confirmation. At the end the ongoing notification goes and a normal one
-   stays: "Pennsylvania is ready" / "Tap to open the map." When the download stops for any reason
+   stays: "Pennsylvania is ready" / "Tap to open the map." The end of a job (ready, failed) is posted
+   on the channel "Download results" (default importance, so with the phone's normal sound, no badge);
+   a stop stays on "Downloads" (0.1.44, audit F71); a failure's text is "Open Beamline to see what
+   happened.". When the download stops for any reason
    other than finishing (the user's Pause included), the ongoing notification is replaced by a
    normal low-importance one with the text 1.4 gives that stop, by default "Download paused ·
    43 %" / "Open Beamline to continue." (tap: the States screen), so a Pause from the lock screen
@@ -221,19 +239,26 @@ opened from Settings → States, from the map's chip (1.5), from search's `OpenS
   other ways keep today's "copied outside the app, not checked" note.
 - Section **Add a state**: the same map card, search field and list as on the first run, without
   "Not now".
-- Footer: "List checked Nov 15, 2026." with a text button **Check again**.
+- Footer: "List checked Nov 15, 2026." with a text button **Check again** (on the day of the check
+  "List checked today, 3:42 PM."; while a check runs "Checking the list…" with the button off; 0.1.44,
+  audit F70).
 - The fixed bottom bar: **Use a file instead**.
 
 Adding: exactly 1.1 steps 2-5. When installed: the row moves to "On this phone" and a banner says
 "Ohio is ready." with **[Show on map]** (closes the screen, fits the map to Ohio) and [OK].
 While another state is downloading, the sheet's Download button is disabled with the line "One
-state at a time. Pennsylvania is downloading."
+state at a time. Pennsylvania is downloading."; a greyed Update or house-number action says the same
+under its row (0.1.44, audit F71).
 
 Removing: **Remove** → dialog "Remove Pennsylvania?" / "Its maps, directions and search are deleted
 from this phone. This frees 1.1 GB. You can download it again." **[Remove]** (red) [Keep]. During a trip
 (`InstalledSet.changesHeldBy` not null) Remove is disabled with the line "You can't remove a state
 during a trip."; while a download job for that state exists (an update or house numbers) it is
-disabled with "Pennsylvania is being updated. Cancel the update to remove it." If the installer
+disabled with "Pennsylvania is being updated. Cancel the update to remove it." (a paused update:
+"The update of Pennsylvania is paused. Cancel the update to remove it."). A failed job leaves no such
+row: a failed update's row is a normal installed row again, and a state whose first download failed
+shows as available in the list and on the map, while the failure's card stays until OK (0.1.44,
+audit F70). If the installer
 still refuses, the banner says "Couldn't remove Pennsylvania. Nothing was changed." with
 **[Details]** (the installer's own words, on screen only: never logged, rule N3).
 
@@ -273,7 +298,8 @@ map it stays coloured as installed. Update → sheet:
 > **[Update]**  [Not now]
 
 The house-number box starts as the installed pack has it (ticked when `addressesFile != null`),
-with the part's "Sources" line under it. The credit line, the privacy line and the mobile-data,
+with the part's "Sources" line under it, and it is this update's alone: it does not write
+`Settings.includeAddresses`, and the sheet's size follows it (0.1.44, audit F70). The credit line, the privacy line and the mobile-data,
 offline and not-enough-space lines of 1.1 step 4 apply as they are; the space estimate counts the
 old pack, which stays on the phone until the new one is in place (2.6). The flow is the download
 flow; the installer replaces the old pack atomically (`docs/architecture.md` 2.2 rule 1). Nothing announces
@@ -307,7 +333,7 @@ never be installed, or when the user cancels.
 | Android 15+ stops the service after 6 h in 24 h | Notification "Download paused" / "Open Beamline to continue." | `onTimeout` → PAUSED(SYSTEM_STOPPED), `stopSelf()` within a second; continues when the app is opened |
 | A file's SHA-256 is wrong | Nothing the first time (the bar steps back by that part); the second time **Download stopped** / "Part of Pennsylvania arrived damaged twice. The parts that arrived whole are kept. Try again later." [Try again] [Cancel] | First mismatch: that file deleted and downloaded again from byte 0; second: PAUSED(DAMAGED): that part's files deleted, every verified part kept; Try again fetches only the missing part |
 | The server's file changed under a resume (412, or a new ETag) | Nothing (the bar steps back) | That file restarts from byte 0 |
-| A file is gone from the server (404 or 410, at CHECKING or during the download) | If a newer build of the same state is listed: "A newer Pennsylvania was published. Downloading that one." Else **Pennsylvania is no longer offered** / "The list of states changed. Check the list again." [Check again] | Re-fetches the list; switches the job to the newer build (new folder, old files deleted; the house-number choice, the mobile-data choice and the first-run flag carry over) or FAILED(NO_LONGER_OFFERED), files deleted |
+| A file is gone from the server (404 or 410, at CHECKING or during the download) | If a newer build of the same state is listed: "A newer Pennsylvania was published. Downloading that one." If the list still names this build: as a short error (0.1.44, audit F68). Else **Pennsylvania is no longer offered** / "The list of states changed. Check the list again." [Check again] | Re-fetches the list; switches the job to the newer build (new folder, old files deleted; the house-number choice, the mobile-data choice and the first-run flag carry over); the list still names this build (same id and `pack_version`): tried again like a server error, with the back-off, the verified parts kept (0.1.44, audit F68); else FAILED(NO_LONGER_OFFERED), files deleted |
 | The pack's `manifest.json` disagrees with the list (found at CHECKING, before any part is fetched) | **Download failed** / "The list of states and the download server disagree about Pennsylvania. Check the list again later." [Check again] [OK] | FAILED(LIST_MISMATCH); only the manifest was fetched |
 | The installer rejects the pack | **Pennsylvania can't be installed** / "Nothing was changed on this phone." [Details] [OK]; Details shows the installer's own words (on screen only: never logged, rule N3) | FAILED(REJECTED); job folder deleted (a retry would fetch the same bytes) unless the reason is space, then PAUSED(NO_SPACE) with files kept |
 | Downloaded during a trip | **Pennsylvania is downloaded** / "It will be installed when your trip ends." | WAITING(TRIP_IN_PROGRESS); the service stops; installed when `changesHeldBy` becomes null (in-process), or on the next app start |
@@ -352,8 +378,11 @@ failure always has a place:
 
 - While nothing is installed and a download started on the first-run screen is not finished
   (any phase, including PAUSED, and FAILED until its message is dismissed), every start of the
-  app shows the first-run screen in its progress view (`showFirstRunPicker` stays true). "Look at
-  the map while you wait" goes to the map for this visit only.
+  app shows the first-run screen in its progress view (`showFirstRunPicker` stays true) until the
+  user leaves it with "Look at the map while you wait" or Back. That choice is remembered
+  (`getpacks/ui.json`, `looked_at_map`; 0.1.44, audit F93): later starts open the map, whose chip
+  shows the download, and cancelling the download or dismissing its failure clears it, so the picker
+  comes back.
 - On the map, the chip shows the job whenever one exists: "Downloading Pennsylvania · 43 %",
   "Waiting for Wi-Fi · Pennsylvania", "Download paused · Pennsylvania", "Installing
   Pennsylvania…", "Pennsylvania wasn't installed" (FAILED, until dismissed). With no job and no
@@ -1014,7 +1043,8 @@ for long transfers. I follow its other findings (OkHttp, `If-Match`, re-resolvin
   the files; Continue goes back to CHECKING; Cancel deletes the job folder. Whenever the job stops
   short of DONE (a pause of any reason, a failure), the service replaces its ongoing notification
   by a normal low-importance one ("Download paused · 43 %" / "Open Beamline to continue.", or the
-  failure's title) before `stopSelf()`.
+  failure's title) before `stopSelf()`. The end of a job (ready, failed) is posted on the channel
+  "Download results" (default importance); a stop stays on "Downloads" (0.1.44, audit F71).
 - **Progress to the UI:** `engine.job: StateFlow<DownloadJob?>` lives in the process (`GetPacks` is
   created once in `AppGraph`); the screen collects it; the service collects it for the
   notification. No broadcast, no IPC.
@@ -1749,7 +1779,7 @@ class DownloadEngine(
     /** "Use mobile data" for this job (WAITING NOT_UNMETERED goes on at once). */
     fun allowMetered(): Unit = TODO("track G")
 
-    /** Stops and deletes the job folder; [job] becomes null. The UI confirms first. Not possible while INSTALLING. */
+    /** Stops and deletes the job folder; [job] becomes null. The UI confirms first. Not possible while READY or INSTALLING (the hand-off has begun; 0.1.44, audit F68). */
     fun cancel(): Unit = TODO("track G")
 
     /** Forgets a DONE or FAILED job ([job] becomes null); a FAILED job's folder (job.json only) is deleted. */
@@ -1901,7 +1931,8 @@ pack added when a merged tile set of 634.4 MB is already on the phone: I = 634.4
                        BAD_RESPONSE, DAMAGED, CLOCK) ◄── pause(), ENOSPC, onTimeout, wait > 6 h, recover(),
                                                          no byte in 8 attempts, a broken rule, 2nd bad hash, clock
    files gone:  FAILED(NO_LONGER_OFFERED, LIST_MISMATCH, NEEDS_NEWER_APP) ◄── from CHECKING, DOWNLOADING
-                cancel() (confirmed) from any phase but INSTALLING ──► (none), folder deleted
+                cancel() (confirmed) from any phase but READY or INSTALLING (the hand-off has begun;
+                0.1.44, audit F68) ──► (none), folder deleted
                 already installed (recover, CHECKING) ──► DONE, folder deleted
 ```
 
@@ -1921,8 +1952,9 @@ Transitions in words (the engine's tests, 10.1, have one case per line):
    with the next back-off step (reset after any byte gained); `max_attempts_without_progress`
    attempts without a byte gained → PAUSED(SERVER_UNREACHABLE). `ClockProblem` → PAUSED(CLOCK).
    404/410 → re-fetch the catalog: a newer `pack_version` of the same id → a new job for it (old
-   folder deleted; kind, `include_optional`, `allow_metered` and `first_run` carried over); else
-   FAILED(NO_LONGER_OFFERED). A refused redirect, too many hops, a body longer than declared, a
+   folder deleted; kind, `include_optional`, `allow_metered` and `first_run` carried over); the
+   list still names this build (same id and `pack_version`) → tried again like a server error,
+   WAITING(RETRYING) with the back-off (0.1.44, audit F68); else FAILED(NO_LONGER_OFFERED). A refused redirect, too many hops, a body longer than declared, a
    `Content-Encoding` or another 4xx → PAUSED(BAD_RESPONSE). ENOSPC → PAUSED(NO_SPACE). Hash
    mismatch → that part again from 0 once, then PAUSED(DAMAGED) with that part's files deleted and
    the verified parts kept.
@@ -1950,7 +1982,7 @@ Transitions in words (the engine's tests, 10.1, have one case per line):
 | Job record | `<downloads>/<pack_id>-<pack_version>/job.json`, format `beamline-download-job/1`: `catalog_url`, `catalog_serial`, the whole catalog entry (JSON as received), `kind`, `include_optional`, `allow_metered`, `first_run`, `phase`, `wait`, `pause`, `fail`, `detail`, `deaths_without_progress`, `bytes_at_last_death`, per part `{"etag", "transfer_verified", "verified", "hash_failures"}` | Atomically (temporary file, fsync, rename) on every change of phase, reason, ETag, verified flag or death count; never for byte progress |
 | Bytes | `<downloads>/<pack_id>-<pack_version>/.transfer-<part>`, `<file>`, `manifest.json` | Streamed; fsync every `sync_every_bytes` and at the end of each file; the file length is the progress |
 | Catalog cache | `<files>/getpacks/catalog.json` (bytes as received), `catalog-meta.json` (`url`, `etag`, `serial`, `checked_ms`) | After every accepted fetch |
-| First-run choice, notification asked, pending "show on map" | `<files>/getpacks/ui.json` (`{"first_run_picker_done": true, "notifications_asked": true, "show_on_map": "us-pa"}`) | Choice: on Not now, Download, Use a file, or when the first scan finds any pack; cleared when a first-run download is cancelled or its failure dismissed. Notification: on the permission request. `show_on_map`: when a first-run job is DONE; removed when I reports the camera moved (6.9) |
+| First-run choice, notification asked, pending "show on map", looked at the map | `<files>/getpacks/ui.json` (`{"first_run_picker_done": true, "notifications_asked": true, "show_on_map": "us-pa", "looked_at_map": true}`) | Choice: on Not now, Download, Use a file, or when the first scan finds any pack; cleared when a first-run download is cancelled or its failure dismissed. Notification: on the permission request. `show_on_map`: when a first-run job is DONE; removed when I reports the camera moved (6.9). Look: on Look at the map while you wait or Back during a first-run download; cleared with the choice (0.1.44, audit F93) |
 
 `<downloads>` = `getExternalFilesDir(null)/downloads` (same volume as `packs/`, so the installer's
 move is a rename; removed with the app). A job folder never outlives its job: DONE and cancelled
@@ -2104,8 +2136,9 @@ shapes (a later territory) is listed under "Available" without a map shape.
 
 Accessibility (the list is the full path; research, Android and Compose guidance in appendix B):
 rows at least 48 dp, one row per state with `mergeDescendants`, a unique description (the state
-name), `stateDescription` from the row, section titles as `heading()`, the progress text in a
-`liveRegion = Polite`, the sheet with `paneTitle`; the map card has one description, "Map of the
+name), `stateDescription` from the row, section titles as `heading()`, the job card's title (not
+its progress line, which changes twice a second; 0.1.44, audit F71) in a `liveRegion = Polite`, the
+sheet with `paneTitle`; the map card has one description, "Map of the
 United States. The list below has every state.", and stays tappable; status never by colour alone
 (outline style, the section heading and the row's TalkBack state say it too); texts reflow at 200 %
 font size. The bottom bar
@@ -2165,7 +2198,8 @@ units).
 
 **Drawing** (Compose `Canvas`, no MapLibre): fills, then outlines, inset boxes, the selection
 outline, labels. By status: AVAILABLE `surfaceVariant` fill, 1 dp outline; INSTALLED and
-UPDATE_AVAILABLE primary colour at 55 % with a 1.5 dp outline and " ✓" after the code (Canvas text
+UPDATE_AVAILABLE primary colour at 55 % with a 1.5 dp outline and " ✓" after the code (" ↻" for
+UPDATE_AVAILABLE, so an update shows on the map: 0.1.44, audit F66) (Canvas text
 uses the system font, so the mark draws; the style's glyph limit does not apply here);
 IN_PROGRESS `primaryContainer` with a 2 dp primary outline and " ↓"; NOT_AVAILABLE background fill
 with a dashed 1 dp outline; UNKNOWN as AVAILABLE without labels' marks; the selected state a 3 dp
@@ -2339,7 +2373,10 @@ class GetPacks(
      * False until the first scan (InstalledSet.scanned). Then true while no pack is on the phone
      * (none installed, none among the issues) and either the user has not picked a state, a file
      * or "Not now", or a download started on the first-run screen is not finished (any phase;
-     * FAILED until dismissed). I shows StatesScreen(FIRST_RUN) after the driver notice while true.
+     * FAILED until dismissed) and the user has not left its progress view for the map ("Look at the
+     * map while you wait" or Back: remembered in ui.json until that download is cancelled or its
+     * failure dismissed; 0.1.44, audit F93). I shows StatesScreen(FIRST_RUN) after the driver notice
+     * while true.
      */
     val showFirstRunPicker: StateFlow<Boolean> get() = TODO("track G")
 

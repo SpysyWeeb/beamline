@@ -155,7 +155,7 @@ orchestrator): `:routing:core` (N) is compiled by P through `:routing:packs` and
 | `beamline-nav` | `AppGraph` (single-thread executor as a dispatcher) | every state change of the navigation session; the follower; timers |
 | `beamline-routing` | `AppGraph` | every Valhalla call (planner, OSRM request, stop-order matrix); the engine is never used from two threads |
 | `beamline-search` | `AppGraph` | every SQLite search call; stale answers are dropped, never cancelled (the bundled SQLite cannot interrupt a query) |
-| `Dispatchers.Default` | coroutines | the street at a point (`AppGraph.streetAt`, on `doorHub`): a dropped pin (item 31), a map pick, a save dialog's point (0.1.40 P17/P18); one lookup at a time. Saved places are never renamed by it (old points keep their coordinates) |
+| `Dispatchers.Default` | coroutines | the street at a point (`AppGraph.streetAt`, on `doorHub`): a dropped pin (item 31), a map pick, a save dialog's point (0.1.40 P17/P18); one lookup at a time. Saved places are never renamed by it (old points keep their coordinates), except a point saved or moved in this run of the app before its street was known, which takes the street line once it is found (0.1.44, audit F97; SP16) |
 | `Dispatchers.IO` | coroutines | pack install, copy, merge, scans, JSON stores (`saved-places.json` on its store's writer, `docs/architecture-saved-places.md` SP51); downloads (inside `DownloadService`). The one read of a small start-up file before the first frame (`settings.json`, `app-state.json`, the one-line `last-camera.txt`) stays on the main thread by design; their writes are on IO |
 
 ## 2. Contracts
@@ -646,11 +646,16 @@ data class RouteChoice(
     /** Index into [geometry] where each leg ends (one per stop). */
     val legEnds: List<Int>,
     val bounds: Bounds,
-    /** Plain-word warnings ("The route reaches stop 2 0.9 mi from the point you chose."). */
+    /** Plain-word warnings that carry no distance ("No route to this place avoids toll roads. This route uses them."); a stop tied to a road far from it is in [farSnaps]. */
     val warnings: List<String>,
     /** Item 47: the route's turns in order, in the banner's words, for the route sheet's steps preview. */
     val steps: List<RouteStep> = emptyList(),
+    /** 0.1.44 (audit F89): the stops the engine tied to a road far from where they were asked for; the route sheet writes the sentence with the user's units and the stop's name. */
+    val farSnaps: List<FarSnap> = emptyList(),
 )
+
+/** 0.1.44 (audit F89): the route starts ([stop] 0) or reaches its [stop]-th stop (1 = the first stop of this route, in the order of [RouteChoice.legEnds]) [gapM] metres from the point asked for. */
+data class FarSnap(val stop: Int, val gapM: Double)
 
 /** One turn of a route (item 47): its arrow and words as the banner says them, the roads after it, how far they go, and where it is. */
 data class RouteStep(val kind: ManeuverKind, val primary: String, val roads: List<String>, val afterM: Double, val point: GeoPoint)
@@ -713,8 +718,11 @@ enum class ProblemKind {
     ENGINE,
 }
 
-/** A problem in plain words (texts from :routing:core RoutingProblem where one exists). */
-data class TripProblem(val kind: ProblemKind, val text: String, val canRetry: Boolean)
+/** A problem in plain words: the session writes the sentence from :routing:core's RoutingProblem, with the stops' names (0.1.44, audit F89). */
+data class TripProblem(val kind: ProblemKind, val text: String, val canRetry: Boolean) {
+    /** PV2: [text] can name a place, so it is not printed. */
+    override fun toString(): String = "TripProblem(kind=$kind, canRetry=$canRetry)"
+}
 
 data class TripState(
     val phase: Phase = Phase.IDLE,
@@ -982,6 +990,29 @@ sealed interface SimEvent {
 `ManeuverKind` and `LaneMark` have exactly the names of `:routing:banner`'s `ManeuverIcon` and
 `LaneMark`, and `RoutingSet.level2TileId` equals `:routing:core`'s `Geo.tileId(p, 2)`; the
 `:core:api` tests check all three against the real modules.
+
+The planner knows the stops by number only, and neither it nor the session has the user's units
+(0.1.44, audit F89). A stop the engine tied to a road far from where it was asked for is carried as
+data (`RouteChoice.farSnaps`: the stop and the gap in metres); the route sheet writes the sentence with
+the user's units and the stop's name, first among the warnings: "The route starts 8.8 mi from your
+position." (or "from <the chosen start>."), "The route ends 0.9 mi from Presque Isle State Park." for
+the route's last stop, "The route passes 0.9 mi from <stop>." for one before it. While the trip is
+planned again (PLANNING: a swap, another start, a stop added) the sheet still shows the route it had
+until the answer comes, and writes no such sentence for it, since its stops are no longer the trip's
+(0.1.44, audit F89). `RouteChoice.warnings`
+keeps only warnings without a distance. The session writes a problem's sentence (`TripProblem.text`)
+from the planner's answer with the stops' names, never their numbers: "West Side Market is outside the
+installed maps. Install the map of the state it is in.", for the phone's own position "You are outside
+the installed maps. Install the map of the state you are in.", for several "Your position and West Side
+Market are outside the installed maps. Install the maps of the states they are in."; when the planner
+cannot say which stop, or the caller cannot name its stops, "A stop is outside the installed maps.
+Install the map of the state it is in." A name longer than 30 characters is cut at a word and ends in
+"…" (in O8's sentences too), so a long name never pushes the advice off the guidance chip; several
+names share 40 characters (the user's position counted as written): the shorter stay whole and the
+longer are cut to one length (0.1.44, audit F89). The planner's own texts (`RoutingProblem.userText`,
+`RouteWarning.userText`, which `:routing:demo` reads too) name no stop and carry no distance. Since a
+problem's text can name a place, `TripProblem.toString()` and the session's `StopLabel` leave it out
+(PV2).
 
 ### 2.4 Session implementation entry points (`:nav:session`, owned by N)
 
@@ -1576,8 +1607,17 @@ class CameraDirector(rules: CameraRules, clock: Clock) {
     fun onHeading(deg: Float): Unit = TODO("track M")
     /** K1a: the user began turning the map with two fingers: the compass no longer leads. */
     fun onUserRotate(): Unit = TODO("track M")
+    /**
+     * K1 (0.1.44, audit F62): a gesture of the user has ended and the map rests at [zoom]. [dragged]
+     * false (what two fingers did, a double tap): the following that the gesture suspended goes on, at
+     * [zoom]; true (one finger alone carried the map): nothing more (the drag ended following, as
+     * before). A second call for the same gesture does nothing.
+     */
+    fun onUserGestureEnd(dragged: Boolean, zoom: Double): Unit = TODO("track M")
     /** K1a: true while browsing follows the phone's compass. */
     val compassFollow: StateFlow<Boolean> get() = TODO("track M")
+    /** K1b (audit F58): true while the next [onMyLocation] gives back the following a tapped place ended, as it was (no north-up step first). */
+    val followBack: StateFlow<Boolean> get() = TODO("track M")
 }
 ```
 
@@ -1847,7 +1887,7 @@ data class SearchUi(
      */
     val nearText: String? = null,
     val message: String? = null,
-    /** 0.1.40 (play test P45): "Recent places cleared", shown with "Undo" at the bottom after "Clear" until Undo, typing, Back or UndoExpired; null: no bar. */
+    /** 0.1.40 (play test P45): "Recent places cleared", or (0.1.44, audit F49) "Removed from recent places" / "2 removed from recent places" after a row's X, shown with "Undo" at the bottom until Undo, typing, Back or UndoExpired; null: no bar. */
     val undoText: String? = null,
     /** 0.1.40 (play test P47): NO_RESULTS after typed words, the line under [message] ("Check the spelling, or try fewer words."); null otherwise (a chip's or a type's search). */
     val noResultsHint: String? = null,
@@ -1865,6 +1905,8 @@ data class SearchUi(
     val savedNotice: String? = null,
     /** START in SAVE mode: the "Use my position" row (a fresh fix within saved.position_max_accuracy_m, SP23); START in SET_START: the "Your position" row, with a fresh fix (the context is GPS, P22). */
     val useMyPosition: Boolean = false,
+    /** 0.1.44 (audit F50): START in SAVE mode without a usable fix: why the "Use my position" row shows greyed ("No position yet", "Your position is not precise enough yet"); null: the row is as [useMyPosition] says. */
+    val useMyPositionNote: String? = null,
     /** Raise the keyboard when the screen opens; in every mode, also ADD_STOP while driving (P26, 0.1.40). */
     val focusField: Boolean = true,
     /** Batch O3 ("View all", item 27): the grid of every place type shows over the start rows; null: not shown. */
@@ -1878,9 +1920,10 @@ sealed interface SearchEvent {
     data class ShortcutTapped(val id: String) : SearchEvent
     /** A result, a recent or a saved result ("saved:<id>"). */
     data class RowTapped(val key: String) : SearchEvent
+    /** The X on a recent's row; since 0.1.44 (audit F49) followed by the Undo bar of [SearchUi.undoText]. */
     data class RemoveRecent(val key: String) : SearchEvent
     data object ClearRecents : SearchEvent
-    /** 0.1.40 (play test P45): "Undo" on the bar after "Clear": the recents come back as they were. */
+    /** 0.1.40 (play test P45): "Undo" on the bar after "Clear" or (0.1.44, audit F49) after a row's X: the recents come back as they were before the bar came up. */
     data object UndoClearRecents : SearchEvent
     /** 0.1.40 (P45): the bar's time is up (10 s, or the phone's accessibility time; never while TalkBack explores by touch): the clear is final. */
     data object UndoExpired : SearchEvent
@@ -2092,13 +2135,21 @@ class SearchFeature(
      * P46 (0.1.40): results the app kept while a route preview ran (as [results] gave them) shown again,
      * their hours as of now; false, and nothing changes, while other results show or when a state one of
      * them came from is no longer installed; false for stop results (item 51: never kept). The app calls
-     * it when Back from directions has reopened the destination's window and the route has ended.
+     * it when Back from directions has reopened the destination's window and the route has ended, and
+     * (0.1.44, audit F10) when a search opened over the results closes without an answer or a pick.
      */
     fun restoreResults(results: ResultsUi): Boolean = impl.restoreResults(results)
     /** S11b: "Search this area": the results' words again around [center], only places inside [area]; they replace the results, the camera stays. The number found (0: the results stay as they were); null when they ended or changed meanwhile, or no pack could be read. */
     suspend fun searchArea(center: GeoPoint, area: Bounds): Int? = impl.searchArea(center, area)
     /** Counts up when hours, phone or website of a place arrived from its pack: a place sheet made before is made again (S10). */
     val detailsLoaded: StateFlow<Int> get() = impl.detailsLoaded
+    /**
+     * S10 (0.1.44, audit F45): reads hours, phone and website of [place] from its pack unless they are
+     * known or being read; [detailsLoaded] counts up when they arrive. The app calls it from an effect
+     * for the place whose window shows, again each minute and when the installed set changes;
+     * [placeSheet] starts no read. A read that failed is asked again by the next call.
+     */
+    fun loadDetails(place: Place): Unit = impl.loadDetails(place)
     /** Recomputes the statuses of the results rows at the clock (the app calls it each minute, S10). */
     fun refreshHours(): Unit = impl.refreshHours()
     /**
@@ -2992,7 +3043,9 @@ route stays).
    never a motorway or a ramp. No such street within 300 m: the engine answers 171 and the same
    request is asked once more without those two keys (the place is then reached by its service
    way); the plan keeps the request that answered (`ChosenRoute`), so the OSRM form follows the same
-   path. A `Stop.locationOptions` key wins over these (test points on a motorway on purpose). A
+   path. A stop the planner then calls outside the installed maps, whose tile has no file but which
+   lies in an installed state's box beside an installed tile, is not called outside: "No road on the
+   installed maps is near ..." (0.1.44, audit F89; rule O8). A `Stop.locationOptions` key wins over these (test points on a motorway on purpose). A
    place more than 100 m from any street (inside a large car park) therefore ends at the street, up
    to 300 m away; the arrival card then says how far the place still is (D2). The location key
    `street` is documented in 3.9.1 as not implemented, so the app ties an address itself (rule 4).
@@ -3509,6 +3562,14 @@ Every rule id below needs at least one JVM test in `:nav:session` (N's definitio
   session asks again by itself), no attempts counted; asked again as soon as a deciding fix is
   covered. An engine answer 170/171 for the origin is treated the same way. The trip bar and the
   notification title say "No route from here" (D3, D6; play test P5, 0.1.40).
+  A stop the planner calls outside the installed maps whose level-2 tile has no file but which lies in
+  an installed state's box beside a tile that has one (a lake or empty land of that state, or the first
+  tiles across its line: a box cannot tell the two apart) is not called outside: "No road on the
+  installed maps is near Dropped pin. If it is in another state, install that state's map." (the
+  phone's own position: "... near you. If you are in another state, ..."; several: "near you and
+  Dropped pin. If they are in another state, ..."), kind NO_ROAD_NEAR_STOP, or NO_ROUTE ("No road
+  connects these stops.") for the engine's 170; a stop farther out is still named outside (0.1.44,
+  audit F89, `Problems.roadlessTile`). The check of the car's own tile above is not changed.
 - **O9** Start from elsewhere: at Start, if the first deciding fix is more than
   `start_far_from_route_m` (200 m) from the route, the session re-routes at once from the car (O4).
   A simulated start begins on the route, so this never fires in simulation.
@@ -3527,7 +3588,11 @@ Every rule id below needs at least one JVM test in `:nav:session` (N's definitio
   itself `arrival.auto_end_s` (300 s) after the arrival (audit F83, 0.1.43; 0 never); then IDLE: the
   pack-change hold is released and position collection stops, and so the guidance service, its
   notification and keep-screen-on, which follow `AppGraph.driving()`, end with it (no timer of their
-  own). While ARRIVED the app may show one
+  own). The destination's window, if open, closes when ARRIVED ends; another place's window stays
+  (0.1.44, audit F96). The destination's window raised from the arrival card sits above the card while
+  both fit, so Done stays in reach; the card covers the navigation bar, so the window does not pad for it
+  and no empty band stays between them; where they do not (a phone on its side) it covers the card as
+  before (0.1.44, audit F96). While ARRIVED the app may show one
   question about the place in the arrival card once the car has stood still for 15 s at the stop (0.1.41,
   `docs/online-design.md` 4.8, AP3: within 30 m of the route's end or off the route's line since 0.1.42); the
   session does not change for it.
@@ -3581,6 +3646,11 @@ Every rule id below needs at least one JVM test in `:nav:session` (N's definitio
   new stops not reached; `replanning` = true until the answer. Until then guidance continues on the
   old route. OK: swap (`RouteReplaced(STOPS_CHANGED)`), save `trip.json`. Failed: the change is
   undone (old stops back), `problem` set for `planning.problem_hold_s` (8 s), event `RerouteFailed`.
+  A failed change shows Retry only while a re-route runs, the one phase in which it does something
+  (0.1.44, audit F89); a re-route's own failure (O7) keeps it. A notice shown in GUIDING without Retry
+  gets it when a re-route starts while it shows, so it is never read as O8's "No route from here"; a
+  change that fails unexpectedly (audit F37) follows the same rule. On the chip under the banner a
+  problem's sentence takes up to three lines; a longer one ends in "…" (0.1.44, audit F89).
   Audit F38 (0.1.43): such a held notice (a refused change, too many stops) also goes after
   `problem_hold_s` in REROUTING, and the re-route's own problem it covered shows again ("Finding a new
   route..." when it had none); a re-route answer that set or cleared the problem meanwhile wins.
@@ -3632,11 +3702,13 @@ Every rule id below needs at least one JVM test in `:nav:session` (N's definitio
 - **P2** Every offered type is planned with the current options, in presets order, one after the
   other on `beamline-routing`; the state is published after each answer, so Fastest shows first.
 - **P3** Same route (length within 1 m, time within 0.5 s, same shape size: the planner's
-  `sameRoute`) from several types = one `RouteChoice` with all their type ids.
+  `sameRoute`) from several types = one `RouteChoice` with all their type ids. A stop the engine tied
+  to a road far from it is carried as data (`RouteChoice.farSnaps`); the route sheet writes the
+  sentence with the user's units and the stop's name (0.1.44, audit F89; 2.3).
 - **P4** The trip starts with the route type from settings when it is an offered type, else the
   presets' default, which the session then writes to settings (a stored "shortest" becomes
   "fastest": Shortest left in batch D, docs/next-round.md item 13). Selected choice = the one holding the trip's `routeType`, else the first, and
-  selecting a choice this way sets the trip's `routeType` as C7 does. All types failing: `problem` = the first type's problem; CHOOSING with no choices, Retry offered.
+  selecting a choice this way sets the trip's `routeType` as C7 does. All types failing: `problem` = the first type's problem; CHOOSING with no choices; Retry is offered only when asking again can give another answer (an engine failure: 0.1.44, audit F89; "... is outside the installed maps", "No road connects these stops", "This trip is too long ..." and "No state with routes is installed. Add a state." show without it, and a state added meanwhile re-plans by itself, C5). The stop preview of C8 follows the same rule.
 - **P5** Start takes `holdPackChanges("Not while guiding")` first: null (an install or removal is
   running) refuses Start with `problem` PACKS_BUSY ("A state is being installed. Start again when
   it has finished."). Then it asks the engine once more for the OSRM form of the chosen request
@@ -3677,9 +3749,30 @@ Every rule id below needs at least one JVM test in `:nav:session` (N's definitio
 
 - **K1** BROWSE: top-down (pitch 0), north up, never moved by the app except: my-location →
   BROWSE_FOLLOW (centre on the puck, zoom `follow_zoom`, today's z9.99 cap outside the states kept),
-  until a user gesture → BROWSE, or a place tapped on the map (K1b, 0.1.41: the next my-location gives that following
-  back); a cold start with location allowed (and turned on) begins in
-  BROWSE_FOLLOW too, from the last known position, and moves when the first fix comes; a place
+  until the user drags the map with one finger → BROWSE, or a place tapped on the map (K1b, 0.1.41: the next my-location gives that following
+  back). What two fingers do (a pinch, a turn, two fingers sliding the map) and a double tap suspend
+  following while the fingers are down and give it back when the map comes to rest after they lift, at
+  the zoom the user left (turned by the compass again when it was and the phone gives a heading, else at
+  the map's bearing; a two-finger turn ends the compass turn, K1a); following keeps that zoom (after a
+  later my-location too, and item 54a's return) until the app's process ends, while a picked place and
+  the results keep `follow_zoom` (0.1.44, audit F62: `CameraDirector.onUserGestureEnd`; the app's
+  `GestureWatch` says what a drag is: one finger alone carrying the map, by any distance in a touch that
+  never had two fingers, by more than 25 dp in one that had; MapLibre tells two fingers by a move begun
+  with two, a scale or a rotation begun, or the map moved with two; a touch's notes are forgotten when the
+  next touch begins (unless a fling of it still runs), so two fingers that moved nothing never make the
+  next one-finger drag the end of a pinch). One exception is known and not fixed in 0.1.44: a double tap
+  while the map glides after a moving position is not reported by MapLibre (the tap's zoom replaces a
+  camera move still running), so the next follow move goes back to the zoom following had. Following
+  before the first fix says so: the button shows the blue crosshair without its dot and reads "Looking for your position", and after
+  2 s a line says the same (after 20 s "Still looking for your position. This can take longer indoors.";
+  its OK hides it until following starts again); no time ends the following (0.1.44, audit F63). The
+  app's root hears of the puck only when a fix comes or goes or its heading does, not at every fix
+  (0.1.44, audit F63). A cold start with location allowed (and turned on) begins in
+  BROWSE_FOLLOW too, from the last known position, and moves when the first fix comes; also when Android
+  restores the activity in a new process (0.1.44, audit F94). A map made again while the app runs
+  (Android re-creating the activity) under a camera target without a zoom, such as a place tapped on the
+  map (K1b), keeps the earlier map's zoom (and its centre when the target names none), placed at once,
+  not eased up from zoom 0 (0.1.44, audit F62). A place
   picked from a search result, a saved place, a recent or a sheet (`CameraDirector.onShowPlace`;
   not a place tapped on the map, which is on screen already: K1b) → BROWSE centred on it at
   `follow_zoom` in the area the insets leave free (above the place sheet: `AppRules.cameraInsets`
@@ -3695,6 +3788,10 @@ Every rule id below needs at least one JVM test in `:nav:session` (N's definitio
   a position (location not allowed, off or not known yet) a cold start shows the map where it was
   left last time (`last-camera.txt`, 2.12, capped outside the states), the whole installed set only
   on the very first open; the one-off "<state> is ready." fit after an install is kept.
+  Guidance ended (End in GUIDING or REROUTING; `Director.enter`): while the car moves on a real drive
+  with a position known → BROWSE_FOLLOW, north up (0.1.44, audit F63); stopped or simulated → BROWSE
+  over where the car was, with one move back to top-down, north up; a later change of the insets does
+  not repeat that move (0.1.44, audit F59: insets that come while it runs only re-aim it).
 - **K1a** Turning while browsing (0.1.27; the owner, 2026-11-24: "allow users to rotate the map, with a
   compass ... when they click on it, it will point north, if they click it again, it points in the
   direction the phone compass is pointing"; one button since 0.1.28: "the screen rotating with the
@@ -3711,7 +3808,9 @@ Every rule id below needs at least one JVM test in `:nav:session` (N's definitio
   0.1.30 (the owner: "a little bit of snapping when the compass is moving 1 degree at a time ... a
   super small amount of smoothing without adding any kind of delay") the sensor reads every 8 ms
   (faster than the screen redraws) and `CompassFilter`, a One Euro filter (minimum cut-off 1 Hz,
-  beta 2, derivative cut-off 3 Hz), calms it in place of 0.1.29's half-degree steps. Simulated:
+  beta 2, derivative cut-off 3 Hz), calms it in place of 0.1.29's half-degree steps. The fast sensor
+  runs only while the map follows the compass and an activity of the app is started, so neither it nor
+  the map's turning goes on in the background (0.1.44, audit F58). Simulated:
   turning at a steady speed the map is under 0.1 degree behind; when a turn starts from still at
   most about 0.4 degree (2 ms at a quick turn); held still it wobbles about half as much as the
   sensor. Moves under 0.02 degree are skipped. Since 0.1.33 (the owner: "the rotation should be done in
@@ -3722,13 +3821,17 @@ Every rule id below needs at least one JVM test in `:nav:session` (N's definitio
   re-timed it past a second). A drag ends the following
   and the compass turn (the map stays as it is); a two-finger turn ends only the compass turn. A place tapped on the
   map ends both too (K1b, 0.1.41), and the next my-location press gives back the following it ended, as it was.
+  A picked place and the results on the map end the compass turn too (0.1.44, audit F58: whatever leaves
+  BROWSE_FOLLOW ends it, and the low-accuracy line with it).
   Otherwise a small red mark on the button's rim always points to north (since 0.1.29). The button's look is
   option A of the owner's choice (2026-11-24): a bold crosshair, blue with a dot while following, a
   lighter night panel with a thin outline. The map
   fills the whole screen, behind the status bar and the navigation bar (0.1.29). Browsing's own moves (a picked place) keep the
   bearing browsing has. A new phase group (a route choice, guidance, arrival, back to browsing) starts
   north up with the compass not leading. Without a compass reading the second tap keeps following
-  north up. The constants are `Director`'s COMPASS_STEP_DEG and `CompassFilter`'s. Audit F85 (0.1.43):
+  north up, and a line says why: "No compass direction yet. Move the phone in a figure 8 to calibrate
+  it.", or "This phone has no compass, so the map stays north up." (0.1.44, audit F63); the button's
+  label promises the compass only while the phone gives a heading ("Following your position"). The constants are `Director`'s COMPASS_STEP_DEG and `CompassFilter`'s. Audit F85 (0.1.43):
   headings are true north only: no heading is sent (to the puck's cone or the turned map) until the
   magnetic declination is known (from a fix, else the phone's last known position, looked up again at
   most every 5 s while there is none), nor while the compass's accuracy is below medium (`HeadingGate`).
@@ -3743,8 +3846,9 @@ Every rule id below needs at least one JVM test in `:nav:session` (N's definitio
   turn where the map is, its bearing and zoom kept, as a drag does; the next my-location press gives back
   that following as it was (north up, or turned by the phone's compass when it was and it gives a heading),
   without K1a's north-up-first step, unless the map was moved or turned by hand, or a picked place or the
-  results were shown, in between; closing the window leaves the map where it is. The camera stays while the
-  place's pin (28 x 38 dp, its tip at the point, 8 dp to spare) lies wholly in the area the insets leave
+  results were shown, in between; closing the window leaves the map where it is. Meanwhile the button's label
+  is "Show my position", never K1a's "Turn the map north up" (0.1.44, audit F58; `CameraDirector.followBack`).
+  The camera stays while the place's pin (28 x 38 dp, its tip at the point, 8 dp to spare) lies wholly in the area the insets leave
   free. Once it does not (the sheet raised, or opened over a place low on the screen; at the tap, just under
   the search bar; the camera coming to rest after a move begun before the tap, a follow's glide included),
   the camera centres the pin there at the zoom and bearing the map has, and keeps it there at every height
@@ -3801,11 +3905,15 @@ Every rule id below needs at least one JVM test in `:nav:session` (N's definitio
   must not turn back. A new route (a re-route after a missed turn, another trip) and a vehicle off
   the route keep nothing of the old turn. A camera.json without `guide.lean` never leans.
 - **K4** Any user gesture in GUIDE_FOLLOW → GUIDE_FREE; `showRecenter` = true. Recenter, or
-  `recenter_after_s` (15 s) without a gesture → GUIDE_FOLLOW.
+  `recenter_after_s` (15 s) without a gesture → GUIDE_FOLLOW. The time counts from the last second a
+  finger was on the map (0.1.44, audit F62: the app repeats the gesture each second while a move of the
+  map that MapLibre announced as the user's goes on; fingers resting on the map without moving it are not
+  a gesture), so a slow pan is not cut.
 - **K5** Overview → GUIDE_OVERVIEW: top-down, north up, fit the remaining route, padded by
   `overview.padding_dp` (72 dp; `preview.padding_dp` when the file has none) plus the insets: the
   driving arrow's picture is 136 dp square, and with 48 dp its glow touched the edge (play test P32);
-  back to GUIDE_FOLLOW after `return_after_s` (10 s) or on Recenter.
+  back to GUIDE_FOLLOW after `return_after_s` (10 s) or on Recenter. Overview and Recenter take a tap
+  in at least 48 x 48 dp, the size they are drawn (0.1.44, audit F64).
 - **K6** ARRIVED: animate to top-down, north up, the car and the destination framed together above
   the arrival card, and above the destination's window when it is raised from the card (P4 of the
   0.1.39 play test, 0.1.40: the route ends at the street a place is tied to, up to 300 m away, 2.11
@@ -3861,6 +3969,9 @@ Every rule id below needs at least one JVM test in `:nav:session` (N's definitio
   recents with "Recent places cleared" and "Undo" at the bottom of the screen for 10 s (longer when the
   phone's accessibility setting asks for more time; while TalkBack explores by touch, until Undo, typing
   or Back); Undo puts them back in their order; typing or closing makes the clear final (0.1.40, P45).
+  The X on a recent's row removes it the same way: "Removed from recent places" (a second X while the
+  bar shows: "2 removed from recent places") with "Undo", which puts back every row removed since the
+  bar came up; typing makes it final (0.1.44, audit F49).
   "No places found" after typed words adds "Check the spelling, or try fewer words."; in GO_TO it offers
   "Add a state" (0.1.40, P47).
 - **S3** Packs asked: every pack with a usable search part whose bounds grown by
@@ -3870,6 +3981,11 @@ Every rule id below needs at least one JVM test in `:nav:session` (N's definitio
   (`SearchHub.OPEN_RETRY_MS`, also for a pack that failed to open; F54), so the other pack's rows
   still show; only when every asked pack failed the search says "Search could not read the map data.
   Try again." (not "No places found"), and the next keystroke or Enter searches again.
+  A pack refused for the generation (another address normaliser, no fingerprint, a search part marked
+  unusable) is named on the search screen when no other line claims it: "Search can't use the
+  Pennsylvania map. Update it on the States screen." (two or more: "Search can't use 2 installed maps.
+  Update them on the States screen."; after no places, "No places found. " before it) (0.1.44, audit
+  F57); a pack that only failed to open or read for now stays unnamed while another answers.
 - **S4** Merge: if all asked packs have the same `searchRankingSha256`, results are merged by
   score; otherwise the pack containing the position first, then the others. Duplicates (same kind,
   same folded title, within `merge.dedupe_m` = 100 m) keep the higher score. Limit `merge.limit` (10).
@@ -3880,14 +3996,21 @@ Every rule id below needs at least one JVM test in `:nav:session` (N's definitio
   query: on a phone without Ohio, "247 Main Street, Conneaut" does not put 247 East 6th Street in
   Erie first), in Kotlin and in `query.py` alike; the address lookup's answer (`SearchService`) is scored on the
   engine's scale (exact and first: the best engine score + `house_located`; estimated and first: the
-  best + 0.0001; a guess, last: the lowest - 0.0001), so the merge by score keeps an exact address
+  best + 0.0001; a guess, last: the lowest - 0.0001, and its row says "Not in the town you typed" or "Not
+  in the state you typed" in place of its precision note, "Exact address" or "Estimated address": 0.1.44,
+  audit F57), so the merge by score keeps an exact address
   of one pack above an estimated one of another ("247 Main Street, Conneaut" near Erie: Ohio's
   exact house before Pennsylvania's estimated "247 Main St, Conneautville"). With a town or ZIP typed
   the lookup goes by the typed street's name in that town (`SearchService`). With none, since 0.1.42
   (docs/next-round.md item 55), a house number is looked up along the street the list shows where the search
   is ranked: the street row nearest to the place the words name (its line), else to the position, else the
   first; when the engine located the house on that street, nothing more. Its own answers first, else those of
-  the road's next pieces (rows of the same name whose line starts or ends within 40 m of its line).
+  the road's next pieces (rows of the same name whose line starts or ends within 40 m of its line). The
+  road's next pieces are followed from piece to piece (up to 6 looked along, the street included; a stub
+  under 100 m only passes on), the piece the user stands on counts even when the engine's answer lists only
+  its neighbour, and a "town" that is the end of the street's own name ("Carlisle Pike", "Lincoln Way
+  West") is read as that street when the engine named no place and the town's lookup found no house
+  (0.1.44, audit F57).
   `AddressIndex.alongStreet` finds, whatever the spelling or ZIP: census or OSM ranges covering the number whose
   point lies within 25 m of the line on an edge running within 30 degrees of it (never an edge of no length);
   address points within 200 m of the line, only on a street of the street's own name (its join key and OSM's
@@ -3919,7 +4042,9 @@ Every rule id below needs at least one JVM test in `:nav:session` (N's definitio
   type label of a place's subtitle in a pack built before ("Neighbourhood in Erie" is shown
   "Neighborhood in Erie"); names are never changed.
 - **S6** Shortcuts come from `search_app.json` (Gas, Rest stops, Food, Coffee, Parking, EV
-  charging, Hotels): each a term the engine already understands and a sprite icon name.
+  charging, Hotels): each a term the engine already understands and a sprite icon name. The "View all"
+  chip ends the row and stays in sight while the shortcuts scroll (0.1.44, audit F50); its grid's types
+  are those of the pack the search is ranked in (0.1.44, audit F57), else the first with search data.
 - **S7** The place sheet offers DIRECTIONS and, while a trip exists (`tripActive`: phase PLANNING,
   CHOOSING, GUIDING or REROUTING), ADD_STOP first; then SAVE ("Save") or, for a saved place, EDIT
   ("Edit") last (SP19). A place no routing tile covers gets the note "Outside the installed maps" and
@@ -3935,6 +4060,11 @@ Every rule id below needs at least one JVM test in `:nav:session` (N's definitio
   "Drop your trip to {destination} and go to {name}?" (Cancel / Go: `DiscardResume`, then
   `PlanTo`); PLANNING, CHOOSING → `PlanTo`; GUIDING, REROUTING → "End this trip and go to {name}?"
   (Cancel / Go: `End`, then `PlanTo`); ARRIVED → `Done`, then `PlanTo`.
+  The window and the results behind it close when `PlanTo` is sent, not at the tap: they stay behind
+  Android's location question and behind the two questions, and Cancel leaves them. Back from the
+  preview returns to the window (P46) also when the trip came through a question or from ARRIVED
+  (0.1.44, audit F19). In ARRIVED the destination's own window has no DIRECTIONS; another place's keeps
+  it (0.1.44, audit F96).
 - **S8** The search bar (SP1-SP3): a pill at the top of the map, under the status bar, with the
   Settings button beside it (the States button under it was removed on 2026-11-21: States is in Settings), hint and accessibility label
   "Search places or addresses", shown while the phase is IDLE or RESUME_OFFERED and no search
@@ -3964,31 +4094,41 @@ Every rule id below needs at least one JVM test in `:nav:session` (N's definitio
   `details.match_within_m` (100 m); shown when every one of them that has hours, phone or website
   has the same ones (one shop is often several POIs: a store and its fuel canopies), else nothing,
   never a guess; a saved place by the name it had when saved (`SavedPlace.placeName`, not "Home"),
-  batch G; a dropped pin is never looked up). The text is read with
+  batch G; a dropped pin is never looked up). They are read too for the recents and the saved matches
+  the search screen lists (each once; 0.1.44, audit F50). A read that failed (the search file of a pack
+  that covers the place, or of the place's own pack, busy or unreadable for now) is not "none", and a pack
+  refused elsewhere does not make it one; such a read is asked again at the next minute or when the
+  window opens again; the app starts the window's read from an effect while the window shows, never
+  while drawing it (0.1.44, audit F45). The text is read with
   `ch.poole:OpeningHoursParser` (MIT) and evaluated by `OpeningHours` in `:core:search` at the
   phone's clock and time zone, over the subset that needs no guess: rules with `;` (a later rule
   naming a weekday replaces earlier ones for it, except an `off` with times, which closes only those
   times) and `,` (adds), `24/7`, weekday ranges, times (also past midnight: `Fr-Sa 18:00-02:00`),
   `off` / `closed`; rules naming only public or school holidays are left out (no holiday calendar)
-  and the week says "Holiday hours may differ"; dates, months, years, weeks, nth weekdays, sunrise
+  and the status says "Holiday hours may differ" under it wherever it shows (rows, the window; at the
+  details height the week says it; 0.1.44, audit F44); dates, months, years, weeks, nth weekdays, sunrise
   and other variable times, open ends, `unknown`, fallback rules and anything the parser refuses
   make the whole text unreadable: nothing is shown (never a guess; 97.1 % of the Pennsylvania pack's
   places with hours are readable). The status, its colour always with its words: green "Open now",
   yellow "Closing soon" (from exactly one hour before closing; the lead's choice), red "Closed now"
   (from the closing minute on); the next change after " · " in US 12-hour time: "until 9 PM",
-  "closes at 9 PM", "opens at 7 AM", with the weekday when a day or more away ("opens Mon at 7 AM"),
-  "open 24 hours". On the place sheet (the status; the week, Monday to Sunday, at the details
+  "closes at 9 PM", "opens at 7 AM" for an opening later today, with the weekday for any other day
+  ("opens Mon at 7 AM"; 0.1.44, audit F44: by the calendar date, not by 24 hours; "until" names the
+  weekday only when a day or more away), "open 24 hours". On the place sheet (the status; the week, Monday to Sunday, at the details
   height, to which a tap on the status raises the sheet) and on every result row of the search
-  screen and of the results on the map; recomputed each minute. The place sheet's details height
+  screen and of the results on the map; recomputed each minute. A row of the user's own change shows
+  the same hours as its window: the user's, else the pack's (0.1.44, audit F43). The place sheet's details height
   (batch G; the owner, 2026-11-20, docs/next-round.md item 20) writes out what the pack has: what
   the place is (the category's label, or the OSM value in words: "Hairdresser"), the whole week
   (today in bold, "Holiday hours may differ" where it applies; nothing without readable hours),
   every number of `phone` on its own line (US-shaped ones as "(814) 555-0123", others as the pack
-  has them), every web address of `website` a browser can open (without "http://", "https://" and
+  has them; a number is dialled up to the first character that is not part of it, so an extension is
+  shown, not dialled: 0.1.44, audit F44), every web address of `website` a browser can open (without "http://", "https://" and
   a trailing "/", over 40 characters shortened in the middle with "…") and the postal address from
   `addr:*` and the pack's state ("4662 West Ridge Road, Erie, PA 16506"). A tap on a number or a web
   address opens the dialer or the browser exactly as Call and Website do; a long press copies it
-  (the address too) with a short "Copied" note; while guiding (GUIDING, REROUTING) the lines show
+  (the address too) with a short "Copied" note; the address has nothing to open, so a tap copies it
+  too (0.1.44, audit F50); while guiding (GUIDING, REROUTING) the lines show
   but neither does anything.
   "Call" opens the phone's dialer with the first number (`ACTION_DIAL`, no permission); "Website"
   opens the first address (http or https; a bare domain gets `https://`) in the phone's browser,
@@ -4023,14 +4163,19 @@ Every rule id below needs at least one JVM test in `:nav:session` (N's definitio
   (P6) its best match first and the others nearest first (`SearchController.shaped`). When the words
   name a place ("coffee in corry": `MultiSearchResponse.namedPlace`), "nearest" and the 25 miles are
   measured from that place, not from the ranking position; the rows' distances stay from the user.
-  Enter asks nothing again: it puts the list's rows on the map. Since 0.1.40 (play test P44) a tap on
+  Enter asks nothing again: it puts the list's rows on the map. Where Enter puts nothing on the map (a
+  start, a save, a search while driving) the keyboard's Search key closes the keyboard, so the whole list
+  shows (0.1.44, audit F50). Since 0.1.40 (play test P44) a tap on
   a row of that list in GO_TO while not driving, when it has two or more rows, does the same with that
   row's sheet open (`ResultsUi.selected`): the bar keeps the words and closing the sheet goes back to
   the list, as after a chip; one row, another mode or driving: the pick of S7 as before. A shortcut chip and a type of the "View all" grid are a
   whole question: their answer goes straight to the map as Enter's does (in GO_TO while not
   driving; elsewhere a list as before); Back from a grid type's results opens the grid again. While
   the results show, the map's search bar holds their words and an X that ends them; a tap on the
-  words opens the search with them typed (`SearchBar(query, onClear)`).
+  words opens the search with them typed (`SearchBar(query, onClear)`). Leaving that search without an
+  answer or a pick (Back, its arrow) puts the results, their selection and the bar's words back as they
+  were (0.1.44, audit F10: `SearchFeature.restoreResults`); an answer, a pick, a trip or a removed state
+  leaves them ended. "Search this area" is offered again at the next move of the map.
 - **S1b** A moved map is searched (0.1.31; the owner, 2026-11-25). A search for a place (GO_TO) opened
   while the part of the map the user sees (S11b's window, at the last rest) does not hold their
   position ranks from the map's centre instead of the fix ("Near the map center"); the rows'
@@ -4052,9 +4197,11 @@ Every rule id below needs at least one JVM test in `:nav:session` (N's definitio
   places first, P2; the window's line names the area, "Near Millcreek", P6). They
   replace the pins and the list (none selected, an open place sheet closes; the rows' distances stay
   from the user); the camera stays where the user put it. None there: "Nothing found in this area"
-  and the results stay, until the map moves again. No answer (a pack could not be read; audit F9,
+  (a note, not a button, as "Searching this area…"; 0.1.44, audit F51) and the results stay, until the map moves again. No answer (a pack could not be read; audit F9,
   0.1.43): "Could not search this area · Try again", and a tap searches the area again. Other results, or none, end the offer
-  (`SearchFeature.searchArea`, `AppFlows.areaSearch`).
+  (`SearchFeature.searchArea`, `AppFlows.areaSearch`). A map moved while an area is searched is offered
+  again when the answer is in, or at the next rest when it still moves; a failure keeps its Try again,
+  which then searches where the map is (0.1.44, audit F51).
 - **S12** Adding a stop on the map (item 51, 0.1.40; the owner: "'Add a stop during a trip' should show the
   map so the user knows where the stop is, and on the list, it should be sorted by what takes the least
   amount of time to route to, like a '+2 min'"). The Add stop search opens with the keyboard up (P26) and
@@ -4211,12 +4358,19 @@ Every rule id below needs at least one JVM test in `:nav:session` (N's definitio
   up raises the sheet before the rows scroll, a drag down scrolls the rows to their top first and
   then lowers it; the sheet rests at its heights (no height in between). Since item 47 (2026-11-25) a
   change of height slides (`animateContentSize`, no bounce) and the camera takes the new insets once
-  they have settled for 180 ms (`AppRoot` INSETS_SETTLE_MS), so the map refits after the slide. A tap on the handle (or on the header joined to it) raises one height,
+  they have settled for 60 ms (`AppRoot` INSETS_SETTLE_MS; since 0.1.39, when the sheets began to report
+  the height they go to at once, so it only merges the first frames of a change), so the map refits after the slide.
+  Insets that arrive while a phase change's move runs (Start, End) re-aim that move for the time it has
+  left, at least 200 ms, instead of starting a second one (0.1.44, audit F60). A tap on the handle (or on the header joined to it) raises one height,
   from the highest back to the lowest. A screen reader finds the handle by "Results list", "Route
   choice" or "Place details", with its height ("Lowered", "Half open", "Full height") and the actions
   "Raise the sheet" and "Lower the sheet"; the handle is 40 x 4 dp in the sheet's muted text colour
-  (item 47). A new results list opens at the middle height, a new place at the lowest (item 47: its
-  name, distance, whether it is open, and its main button and Save), a new trip's sheet (three heights
+  (item 47). A new results list opens at the middle height (a new answer, also for the same words;
+  "Search this area" keeps the height the list has: 0.1.44, audit F42), a new place at the lowest (item 47: its
+  name, distance, whether it is open, and its main button and Save; that height never drops a button:
+  each keeps its full height, a label too long for its pill ends in "…", and where the buttons do not fit
+  under the window's cap, in a short window or with a large font, they are reached by raising the
+  window, which a drag there does first: 0.1.44, audit F41), a new trip's sheet (three heights
   since item 47: the arrival time, destination and a "2 routes" chip with Start; the small cards with
   Start; everything, with the steps preview, `StepsPreview`, five steps then "Show all N steps", a tap
   on one marks it on the map and shows it at the middle height, which says "Step 3 of 12" with Previous
@@ -4520,7 +4674,8 @@ includes it. Downloads have their own foreground service (type `dataSync`, G's).
     typed (`IME_FLAG_NO_PERSONALIZED_LEARNING`, no autocorrect or suggestions).
 - Permissions in context: location is asked when the user taps my-location, Directions or a saved
   place's one-tap route (SP12) without a start point; `POST_NOTIFICATIONS` (Android 13+) right after
-  the first Download has started, and (audit F84d, 0.1.43) at Start and Resume while it is not granted
+  the first Download has started (never asked by a download, and not refused at Start either: 0.1.44,
+  audit F93; otherwise the download's line says notifications are off), and (audit F84d, 0.1.43) at Start and Resume while it is not granted
   and Android still shows its question (never asked, or refused once), never more; a refusal says
   "Notifications are off for Beamline, so turn alerts cannot show while you use other apps. You can
   allow them in the app's settings." with "App settings". Settings has a "Notifications" row ("On",
@@ -5052,7 +5207,19 @@ runs only its own modules' tasks, as above, is not affected.
    again to leave Beamline.", play test P28), an Undo bar ("Stop removed", "Mom's removed": play tests
    P10, P58; in the open stops editor its own note line instead), a plain snackbar; on its side they
    centre in the map beside the side panel; while the Add stop panel shows (item 54b) they sit above it, on its
-   side above the keyboard (`AppRules.barBottomDp`); a long line wraps beside its action, 12 dp from the map's sides. The top of the
+   side above the keyboard (`AppRules.barBottomDp`); upright they sit above an open place window, results
+   list or stop results too, and at such a window's full height at its top, under the top row (0.1.44,
+   audit F22); a long line wraps beside its action, 12 dp from the map's sides. A plain snackbar stays 4 s
+   from the last time it was said, the same line said again included (0.1.44, audit F24). Bars and
+   message cards are polite live regions, so a screen reader says them when they come (0.1.44, audit
+   F22). When the map's style cannot be made, a message card says so ("The map could not be shown, so
+   the screen stays blank."; "The map could not be updated, so it stays as it was." when a map shows
+   already; "The map still could not be shown." after a Try again that failed too) with Try again,
+   States and OK (OK hides it until the map's style changes; each new failure, a Try again that failed
+   included, is such a change and shows the card again, 0.1.44, audit F23); a style MapLibre refused twice (audit F61)
+   gets "The map could not be shown." with States and OK. It sits in the bottom message row like the
+   others: the location line, then this card, the compass line, the looking line of K1 and a link's
+   note (0.1.44, audit F23). The top of the
    map as rule S8 says (`docs/architecture-saved-places.md` SP1-SP3): the search pill with the
    Settings button beside it while no trip exists (a States button stood under it until 0.1.14),
    the top row and the bottom row (credit, my-location) clear of the status bar, a navigation bar on either
@@ -5072,8 +5239,11 @@ runs only its own modules' tasks, as above, is not affected.
    the `OPEN_MAP` intent, the first-run screen closing, "Show on map"): close the States screen,
    `moveCamera(CameraTarget(fit = bounds, padding = 32 dp))`, snackbar "<name> is ready.", then
    `getPacks.showOnMapDone()`.
+   Settings and Saved places keep inside the safe drawing area on every side (status bar, navigation
+   bar, a display cutout), as About does, and cap their rows at 600 dp wide (0.1.44, audit F98).
 5. Gestures: Tap on a POI → `Place(MAP_POI)` → `PlaceSheet`; LongPress → `Place("Dropped pin",
-   subtitle = coordinates, MAP_PIN)` → `PlaceSheet`; Tap elsewhere closes the sheet. A tap on a saved
+   subtitle = coordinates, MAP_PIN)` → `PlaceSheet`; Tap elsewhere closes the sheet. A tap looks 20 dp
+   around the finger for a pin or a label (0.1.44, audit F62; 12 dp before). A tap on a saved
    marker (`pinId` `"saved:<id>"`) → the sheet of that saved place (SP44). While a map pick runs,
    every Tap and LongPress goes to `SavedPlacesFeature.onMapTap(point, poi, cameraZoom)` instead, with
    no sheet and no dropped pin (SP16, SP24).
@@ -5223,7 +5393,7 @@ runs only its own modules' tasks, as above, is not affected.
 | 6.70 | Shields while guiding (owner, 2026-11-18; batch A) | The style's `roads_shields` layers are moved above the route ahead's copy while guiding and back after it; road names stay under the line (K3) | The driven road's route number ("US 19", "I 90") was hidden under the line; moving the one shield layer keeps the browsing order and its label priority as the style has them |
 | 6.71 | Map style Automatic (owner, 2026-11-16; batch A) | Sunrise and sunset on the phone (NOAA equations in `:core:settings`), night from civil dusk to civil dawn with a 0.5 degree margin each way, from the last known position, else the middle of the installed state, else the phone; checked every minute and at the switch while the app is open; "Same as phone" its own choice; a stored "automatic" means the new Automatic (2.10) | No network and no new library; civil twilight is the standard edge of "dark"; the margin stops a flicker; the owner asked for the real switch |
 | 6.72 | Speed-limit sign and speed (owner, 2026-11-17; batch A) | D8: the stretch's limit from `annotation.maxspeed` in `Guidance.speedLimitKmh` (one field added to the frozen `Trip.kt`), the GPS speed in a badge beside it, yellow at 5 mph / 8 km/h over and red at 10 / 16, a dash without a good fix; top start under the banner | The data is already in every route answer; one optional field keeps every other user of `Guidance` unchanged; the corner under the banner is the only one free of the trip bar, the map buttons and the credit |
-| 6.73 | Results on the map (owner, 2026-11-16; batch B) | S11: Enter in GO_TO shows up to 20 matches, nearest first, as RESULT pins (the destination pin's art at 80 %, the selected one the white PICKED pin) with a list at the bottom; the camera fits as many of the nearest as fit at z8 or closer; the results end with a new search, Back, the close button or a trip | Reuses the pick path and the pin art (no new artwork); fitting only what the states draw keeps the map from showing the empty overview; a single match needs no list |
+| 6.73 | Results on the map (owner, 2026-11-16; batch B) | S11: Enter in GO_TO shows up to 20 matches, nearest first, as RESULT pins (the destination pin's art at 80 %, the selected one the white PICKED pin) with a list at the bottom; the camera fits as many of the nearest as fit at z8 or closer; the results end with a new search, Back, the close button or a trip; leaving the search opened from the bar over them without an answer or a pick puts them back as they were (0.1.44, audit F10) | Reuses the pick path and the pin art (no new artwork); fitting only what the states draw keeps the map from showing the empty overview; a single match needs no list |
 | 6.74 | Opening hours (owner, 2026-11-17; batch B) | S10: Simon Poole's OpeningHoursParser (MIT, Maven Central, no runtime dependency) parses; Beamline's own `OpeningHours` evaluates a subset and refuses the rest; holiday-only rules left out with a note; read apart from the search by entry id | The ready evaluators (io.leonard's opening-hours-evaluator, MIT) treat public holidays as never matching and let later rules add to earlier ones, which can show a wrong status; a subset that refuses what it cannot evaluate never guesses; the search answers and the conformance reference stay as they were |
 | 6.75 | Call and Website (owner, 2026-11-17; batch B) | S10: `ACTION_DIAL` and `ACTION_VIEW` on a tap, not while driving | No permission, no network code in the app (N1, N5); the phone's own apps do the rest |
 | 6.76 | No alleys (owner, 2026-11-16; batch C1) | 2.11 "Every request": stops tied to the nearest residential-or-higher street within 300 m (not a motorway or ramp), else as before; `alley_factor` 5 on every route | 1322 Erie POIs with an address: 641 were tied to a driveway, 221 to a parking aisle, 63 to an alley; the hard filter with a 171 fallback keeps a place reachable that only a service way reaches; Valhalla 3.9.1 does not implement the `street` hint |

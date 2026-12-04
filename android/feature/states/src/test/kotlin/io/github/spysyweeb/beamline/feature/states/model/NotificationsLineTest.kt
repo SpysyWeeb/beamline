@@ -23,6 +23,19 @@ class NotificationsLineTest {
         assertTrue(shown(enabled = false, askable = false, asked = false, open = false), "granted but switched off, or Android 12 and older")
     }
 
+    /**
+     * F93 part 4 (docs/architecture-downloads.md 1.1 step 5): a question refused at Start (Android then says to show a rationale) is not asked again by a
+     * download; the line shows at once instead (the download marks the question as asked, with none on screen).
+     */
+    @Test
+    fun aQuestionRefusedAtStartIsNotAskedAgainByADownload() {
+        assertFalse(StatesPresenter.asksNotifications(askable = true, askedHere = false, refusedOnce = true), "refused at Start")
+        assertTrue(StatesPresenter.asksNotifications(askable = true, askedHere = false, refusedOnce = false), "never asked")
+        assertFalse(StatesPresenter.asksNotifications(askable = true, askedHere = true, refusedOnce = false), "asked by a download already")
+        assertFalse(StatesPresenter.asksNotifications(askable = false, askedHere = false, refusedOnce = false), "granted, or Android 12 and older")
+        assertTrue(shown(enabled = false, askable = true, asked = true, open = false), "the line at once")
+    }
+
     @Test
     fun `never while notifications can be shown`() {
         assertFalse(shown(enabled = true, askable = false, asked = true, open = false))

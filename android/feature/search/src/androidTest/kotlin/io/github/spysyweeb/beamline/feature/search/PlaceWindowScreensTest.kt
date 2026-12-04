@@ -12,6 +12,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
+import io.github.spysyweeb.beamline.ui.theme.PRIMARY_BUTTON_HEIGHT
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.click
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalConfiguration
@@ -36,6 +43,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.Density
@@ -221,6 +230,27 @@ class PlaceWindowScreensTest {
         assertTrue("details: ${gap()} px between the distance and the status", gap() <= px(6.dp))
     }
 
+    /**
+     * Audit F44's holiday caveat at the middle height: the buttons stay 12 dp under it, as under every other line above
+     * them (the device check saw it about 6 dp above Directions and Save).
+     */
+    @Test
+    fun theHolidayNoteKeepsItsRoomAboveTheButtons() {
+        val subs = Place("Made Up Subs", GeoPoint(42.12795, -80.08596), PlaceSource.MAP_POI, "123 Made Up Street, Erie, PA 16501", "fast_food")
+        val week = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun").map { HoursDayUi(it, "11 AM–11 PM", it == "Fri") }
+        val ui = PlaceSheetUi(
+            subs, "fast_food", subs.name, subs.subtitle, "0.1 mi", null, listOf(PlaceAction.DIRECTIONS, PlaceAction.SAVE),
+            hours = HoursUi(OpenState.OPEN, HoursTexts.OPEN, "until 11 PM", week, HoursTexts.HOLIDAYS),
+        )
+        show { Box(Modifier.size(411.dp, 891.dp)) { PlaceSheetContent(ui, {}, Modifier.align(Alignment.BottomCenter)) } }
+        handle().action("Raise the sheet")
+        assertEquals("Half open", state())
+        val note = bounds(compose.onNodeWithText(HoursTexts.HOLIDAYS, useUnmergedTree = true))
+        val save = bounds(compose.onNode(hasText(Texts.SAVE) and hasClickAction()))
+        assertTrue("${(save.top - note.bottom) / ctx.resources.displayMetrics.density} dp between the note and the buttons",
+            save.top - note.bottom >= px(12.dp) - 1f)
+    }
+
     /** P9 guard: on its side at large text the where part costs the peek no extra line. */
     @Test
     fun peekKeepsItsHeightWithItsWhereLine() {
@@ -302,14 +332,15 @@ class PlaceWindowScreensTest {
         compose.onNode(hasText(Texts.SAVE) and hasClickAction()).assertIsDisplayed()
     }
 
-    /** F47: in a short window at 1.3x the buttons stay on screen and the body scrolls to the last chip. */
+    /** F47: in a short window at 1.3x the buttons are reached (0.1.44: by the one scroll) and the body scrolls to the last chip. */
     @Test
     fun saveDialogFitsAShortWindow() {
         val kinds = listOf(SavedKind.HOME, SavedKind.WORK, SavedKind.OTHER).map { KindChoiceUi(it, Texts.kindLabel(it), it == SavedKind.HOME) }
         val ui = SavedDialogUi.Save("Erie Zoo", "423 West 38th Street, Erie", kinds, null,
             "This replaces your home: Erie Maritime Museum, 100 East Front Street, Erie.", null, "Replace", true)
         show(fs = 1.3f) { Box(Modifier.size(360.dp, 300.dp)) { SavedDialog(ui, {}) } }
-        compose.onNode(hasText("Replace") and hasClickAction()).assertIsDisplayed()
+        // audit F47 (0.1.44): a room under 360 dp scrolls as one, so the buttons are reached by a short scroll
+        compose.onNode(hasText("Replace") and hasClickAction()).performScrollTo().assertIsDisplayed()
         compose.onNodeWithContentDescription("Other").performScrollTo().assertIsDisplayed()
     }
 
@@ -485,5 +516,123 @@ class PlaceWindowScreensTest {
         edit.performClick()
         hoursPill("Edit hours").performClick()
         assertEquals(listOf<PlaceSheetEvent>(PlaceSheetEvent.Act(PlaceAction.EDIT), PlaceSheetEvent.Act(PlaceAction.EDIT_HOURS)), events)
+    }
+
+    // ---------------------------------------------------------------- 0.1.44: audit F41, F46, F47
+
+    /**
+     * Audit F47 (0.1.44): a phone on its side with the keyboard up (a 640 x 160 dp room) at 1.3x: body, problem line and
+     * buttons scroll as one; Save keeps its 52 dp, the problem line is read whole, the Name field comes into view.
+     */
+    @Test
+    fun saveDialogKeepsItsButtonsWholeInAShortRoom() {
+        val kinds = listOf(SavedKind.HOME, SavedKind.WORK, SavedKind.OTHER).map { KindChoiceUi(it, Texts.kindLabel(it), it == SavedKind.OTHER) }
+        val problem = "You already have a place called Quokka Shop on the Peach Street side. Choose another name for this one."
+        val ui = SavedDialogUi.Save("Dropped pin", "Near East 5th Street, Erie", kinds, "Quokka Shop on the Peach Street side", null, problem, "Save", false)
+        show(fs = 1.3f) { Box(Modifier.size(640.dp, 160.dp).testTag("room")) { SavedDialog(ui, {}) } }
+        val room = bounds(compose.onNodeWithTag("room"))
+        val save = compose.onNode(hasText(Texts.SAVE) and hasClickAction())
+        save.performScrollTo().assertIsDisplayed()
+        assertTrue("Save is ${bounds(save).height} px tall", bounds(save).height >= px(52.dp) - 1f)
+        val line = compose.onNodeWithText(problem, useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        val b = bounds(line)
+        assertTrue("the problem line $b in the room $room", b.top >= room.top - 1f && b.bottom <= room.bottom + 1f)
+        compose.onNode(hasSetTextAction()).performScrollTo().assertIsDisplayed()
+    }
+
+    /**
+     * Audit F47: on its side the room grows when the keyboard goes and shrinks when it comes back. The Name field stays
+     * the same field, so its caret stays where it was and it asks for no focus again (before: a new field at each change,
+     * the whole name selected and the keyboard called back).
+     */
+    @Test
+    fun renameKeepsItsCaretWhenTheKeyboardComesAndGoes() {
+        var room by mutableStateOf(160.dp)
+        var name by mutableStateOf("Quokka Shop")
+        show { Box(Modifier.size(640.dp, room)) { SavedDialog(SavedDialogUi.Rename(name, null, true), { if (it is SavedEvent.NameChanged) name = it.text }) } }
+        val field = compose.onNode(hasSetTextAction())
+        val id = field.fetchSemanticsNode().id
+        field.performTextInputSelection(TextRange(name.length))
+        compose.runOnUiThread { room = 411.dp }   // the keyboard put away: not short
+        compose.waitForIdle()
+        compose.runOnUiThread { room = 160.dp }   // and back: short
+        compose.waitForIdle()
+        assertEquals("the same field", id, field.fetchSemanticsNode().id)
+        assertEquals(TextRange(11), field.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
+        field.performTextInput(" 2")
+        compose.waitForIdle()
+        assertEquals("Quokka Shop 2", name)
+    }
+
+    private fun hoursUi() = museumUi().copy(
+        driveTimeText = "1 h 59 min",
+        hours = HoursUi(OpenState.OPEN, HoursTexts.OPEN, "until 6 PM", week),
+    )
+    private val directions = "${Texts.DIRECTIONS} · 1 h 59 min"
+
+    /**
+     * Audit F41 part 2 (0.1.44): a short window (290 dp high) at 1.3x never drops Save from the peek: it is placed whole, in
+     * the peek's own scroll, within its range (before: not placed). A semantic scroll (performScrollTo) is not used: it goes
+     * through the sheet's nested scroll (rule D10, :ui:theme), which raises the sheet first.
+     */
+    @Test
+    fun peekNeverDropsAButtonInAShortWindow() {
+        show(fs = 1.3f, height = 290) { Box(Modifier.size(328.dp, 290.dp)) { PlaceSheetContent(hoursUi(), {}, Modifier.align(Alignment.BottomCenter)) } }
+        assertEquals("Lowered", state())
+        compose.onNode(hasText(directions) and hasClickAction()).assertIsDisplayed()
+        val save = compose.onNode(hasText(Texts.SAVE) and hasClickAction()).assertExists()
+        assertTrue("Save is not placed", save.fetchSemanticsNode().layoutInfo.isPlaced)
+        val whole = save.getUnclippedBoundsInRoot()
+        assertTrue("Save is ${whole.bottom - whole.top} tall", whole.bottom - whole.top >= PRIMARY_BUTTON_HEIGHT - 0.5.dp)
+        val peek = compose.onNode(hasScrollAction() and hasAnyDescendant(hasTestTag(PLACE_PEEK_ACTIONS_TAG)))
+        val range = peek.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].maxValue()
+        val view = peek.getUnclippedBoundsInRoot()
+        assertTrue("Save ends ${whole.bottom - view.bottom} under the peek's view, its scroll reaches ${range / ctx.resources.displayMetrics.density} dp",
+            px(whole.bottom - view.bottom) <= range + 1f)
+    }
+
+    /** Audit F41 part 2 (0.1.44): at 2.0x in a 288 dp window the main button stays inside the row and its label ends in "…", not cut. */
+    @Test
+    fun peekLabelEndsInAnEllipsisNotACut() {
+        show(fs = 2.0f) { Box(Modifier.size(288.dp, 800.dp)) { PlaceSheetContent(hoursUi(), {}, Modifier.align(Alignment.BottomCenter)) } }
+        val sheet = bounds(compose.onNodeWithTag(PLACE_SHEET_TAG))
+        val main = bounds(compose.onNode(hasText(directions) and hasClickAction()))
+        assertTrue("the main button $main, the window $sheet", main.left >= sheet.left + px(16.dp) - 1f && main.right <= sheet.right - px(16.dp) + 1f)
+        val node = compose.onNode(hasText(directions) and hasAnyAncestor(hasTestTag(PLACE_PEEK_ACTIONS_TAG)), useUnmergedTree = true).fetchSemanticsNode()
+        val out = ArrayList<TextLayoutResult>()
+        node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(out)
+        val r = out.single()
+        val words = r.getLineRight(0) - r.getLineLeft(0)
+        assertTrue("${r.lineCount} lines, the words $words px in ${r.size}", r.lineCount == 1 && words <= r.size.width + 0.5f)
+        assertTrue("the label is not ellipsized", r.isLineEllipsized(0))
+    }
+
+    /** Audit F46 (0.1.44): a tap beside Save place or Rename keeps it; beside the Edit menu or a question it closes it. */
+    @Test
+    fun aTapBesideTheSaveDialogKeepsIt() {
+        val events = ArrayList<SavedEvent>()
+        val kinds = listOf(SavedKind.HOME, SavedKind.WORK, SavedKind.OTHER).map { KindChoiceUi(it, Texts.kindLabel(it), it == SavedKind.OTHER) }
+        var dialog by mutableStateOf<SavedDialogUi>(SavedDialogUi.Save("Millcreek Mall", "5800 Peach Street, Erie", kinds, "Quokka Shop", null, null, "Save", true))
+        show { Box(Modifier.size(360.dp, 700.dp).testTag("scrim")) { SavedDialog(dialog, { events.add(it) }) } }
+        fun tapBeside() {
+            compose.onNodeWithTag("scrim").performTouchInput { click(Offset(px(6.dp), px(6.dp))) }
+            compose.waitForIdle()
+        }
+        tapBeside()
+        assertEquals(emptyList<SavedEvent>(), events)
+        compose.runOnUiThread { dialog = SavedDialogUi.Menu("Quokka Shop", listOf(MenuItemUi(EditAction.RENAME, "Rename"), MenuItemUi(EditAction.DELETE, "Remove"))) }
+        compose.waitForIdle()
+        tapBeside()
+        assertEquals(listOf<SavedEvent>(SavedEvent.DialogDismiss), events)
+        // the menu turned into Rename in the same place: the scrim's tap follows the dialog it shows now
+        events.clear()
+        compose.runOnUiThread { dialog = SavedDialogUi.Rename("Quokka Shop", null, true) }
+        compose.waitForIdle()
+        tapBeside()
+        assertEquals(emptyList<SavedEvent>(), events)
+        compose.runOnUiThread { dialog = SavedDialogUi.Confirm("Remove Quokka Shop?", null, "Remove", destructive = true) }
+        compose.waitForIdle()
+        tapBeside()
+        assertEquals(listOf<SavedEvent>(SavedEvent.DialogDismiss), events)
     }
 }

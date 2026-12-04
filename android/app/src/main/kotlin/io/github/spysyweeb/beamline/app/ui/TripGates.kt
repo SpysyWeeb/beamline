@@ -1,6 +1,7 @@
 package io.github.spysyweeb.beamline.app.ui
 
 import io.github.spysyweeb.beamline.api.model.GeoPoint
+import io.github.spysyweeb.beamline.api.model.Place
 import io.github.spysyweeb.beamline.api.nav.Phase
 import io.github.spysyweeb.beamline.app.online.AddPhase
 import io.github.spysyweeb.beamline.app.online.EditPhase
@@ -10,6 +11,7 @@ import io.github.spysyweeb.beamline.app.online.OutboxState
 import io.github.spysyweeb.beamline.app.online.OutboxWriteFailed
 import io.github.spysyweeb.beamline.app.online.SendResult
 import io.github.spysyweeb.beamline.app.online.SpeedPhase
+import io.github.spysyweeb.beamline.location.PuckState
 import io.github.spysyweeb.beamline.search.Geo
 import io.github.spysyweeb.beamline.units.UnitFormatter
 import kotlinx.coroutines.delay
@@ -17,6 +19,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 /**
  * 0.1.43's small rules of the app (plain Kotlin, tested on the JVM): the Directions confirmation (audit F32), "Search
@@ -37,15 +40,86 @@ object TripGates {
 
     const val CANNOT_UNDO = "You cannot undo this."
 
+    /** Audit F19 (0.1.44, rule S7): how Directions plans in [phase]: at once, after "Drop trip", after "End trip", or after Done. */
+    fun planStep(phase: Phase): PlanStep = when (phase) {
+        Phase.IDLE, Phase.PLANNING, Phase.CHOOSING -> PlanStep.AT_ONCE
+        Phase.RESUME_OFFERED -> PlanStep.ASK_DROP
+        Phase.GUIDING, Phase.REROUTING -> PlanStep.ASK_END
+        Phase.ARRIVED -> PlanStep.AFTER_DONE
+    }
+
     /**
      * F9 (S11b): "Search this area" after an answer: [found] rows inside the area (null: no answer), [sameResults]: the
-     * results on the map are still the ones searched from. Null: the chip goes (an answer shown, or other results).
+     * results on the map are still the ones searched from. Null state: the chip goes (an answer shown, or other results).
+     * Audit F51 (0.1.44): the user [moved] the map while it was searched: offered again for where it is now, at once
+     * when [atRest] (a failure stays a failure: its tap searches the new window), else at the next rest.
      */
-    fun areaAfter(found: Int?, sameResults: Boolean): AppFlows.AreaSearch? = when {
-        found == 0 -> AppFlows.AreaSearch.NONE_HERE
-        found == null && sameResults -> AppFlows.AreaSearch.FAILED
-        else -> null
+    fun areaAfter(found: Int?, sameResults: Boolean, moved: Boolean, atRest: Boolean): AreaAfter {
+        val state = when {
+            found == 0 -> AppFlows.AreaSearch.NONE_HERE
+            found == null && sameResults -> AppFlows.AreaSearch.FAILED
+            else -> null
+        }
+        // no answer and other results (or none) meanwhile: nothing of this search to offer again
+        if (!moved || (found == null && !sameResults)) return AreaAfter(state, offerAtNextRest = false)
+        val kept = state.takeIf { it == AppFlows.AreaSearch.FAILED }
+        return if (atRest) AreaAfter(kept ?: AppFlows.AreaSearch.OFFERED, offerAtNextRest = false) else AreaAfter(kept, offerAtNextRest = true)
     }
+
+    /** Audit F96 (0.1.44, rule A3): ARRIVED ended ([prev] to [now]) with the destination's own window open: it closes too. */
+    fun closesWindowAfterArrival(prev: Phase, now: Phase, sheet: Place?, destination: Place?): Boolean =
+        prev == Phase.ARRIVED && now != Phase.ARRIVED && sheet != null && destination != null && AppRules.sameSheetPlace(sheet, destination)
+
+    /**
+     * Audit F63 part 1 (0.1.44, rule K1): the line while my-location follows without a fix, [waitedMs]
+     * after following began: nothing before [LOOKING_AFTER_MS] (a cold start with a last known position never shows
+     * it), [LOOKING] until [LOOKING_LONG_MS], then [LOOKING_LONG]. Following stays armed: no time ends it.
+     */
+    fun lookingText(following: Boolean, hasFix: Boolean, waitedMs: Long): String? = when {
+        !following || hasFix || waitedMs < LOOKING_AFTER_MS -> null
+        waitedMs < LOOKING_LONG_MS -> LOOKING
+        else -> LOOKING_LONG
+    }
+
+    const val LOOKING_AFTER_MS = 2_000L
+    const val LOOKING_LONG_MS = 20_000L
+    const val LOOKING = "Looking for your position"
+    const val LOOKING_LONG = "Still looking for your position. This can take longer indoors."
+
+    /**
+     * Audit F63 part 2 (0.1.44, rule K1a): the line a tap on my-location shows when it would turn the
+     * compass on (following north up with a fix) and the phone gives no heading: why, by whether it has the sensor.
+     */
+    fun compassNote(following: Boolean, compassFollow: Boolean, hasFix: Boolean, hasHeading: Boolean, hasSensor: Boolean): String? =
+        if (!following || compassFollow || !hasFix || hasHeading) null else if (hasSensor) NO_HEADING else NO_COMPASS
+
+    const val NO_HEADING = "No compass direction yet. Move the phone in a figure 8 to calibrate it."
+    const val NO_COMPASS = "This phone has no compass, so the map stays north up."
+    /** Audit F63 part 2: the following label without a heading (no compass to promise). */
+    const val FOLLOWING_PLAIN = "Following your position"
+
+    /** Audit F63 (rule K1): what the map's root reads of the puck: is there a fix, and a heading for the compass. */
+    data class PuckSigns(val hasFix: Boolean, val hasHeading: Boolean) {
+        companion object {
+            fun of(puck: PuckState?) = PuckSigns(puck != null, puck?.coneDeg != null)
+        }
+    }
+
+    /** Only when one of them changes: the puck itself changes with every fix and every degree the cone turns. */
+    fun puckSigns(puck: Flow<PuckState?>): Flow<PuckSigns> = puck.map(PuckSigns::of).distinctUntilChanged()
+
+    /**
+     * Audit F94 (0.1.44, rule K1): the map opens following the position when this activity made a new graph (a cold
+     * start, also when Android restores the activity in a new process), location is allowed and on, and no trip is driven.
+     */
+    fun followsAtStart(newGraph: Boolean, permission: Boolean, locationOn: Boolean, driving: Boolean): Boolean =
+        newGraph && permission && locationOn && !driving
+
+    /** Audit F69 part 5 (0.1.44): the States screen opens only after the driver notice and never under the first-run picker. */
+    fun opensStates(noticeAccepted: Boolean, pickerShown: Boolean): Boolean = noticeAccepted && !pickerShown
+
+    /** Audit F51 (0.1.44): only "Search this area" and "Could not search this area · Try again" are buttons; the others are notes. */
+    fun areaChipActs(a: AppFlows.AreaSearch): Boolean = a == AppFlows.AreaSearch.OFFERED || a == AppFlows.AreaSearch.FAILED
 
     /** F12, F87: whether Start or Resume may go now. */
     enum class DriveGate { GO, LOCATION_OFF, NEED_PRECISE }
@@ -80,16 +154,32 @@ object TripGates {
     /** F18: a downloaded update installs on leaving the app only while "Check for app updates" is on, at a quiet moment. */
     fun installOnLeave(allowed: Boolean, quiet: Boolean): Boolean = allowed && quiet
 
-    /** F72: the words after sending what waits (the form's Send, "Send now"); [current] when there is nothing to say. */
-    fun sendResultText(r: SendResult, current: String?): String? = when {
+    /**
+     * F72: the words after sending what waits (the form's Send, "Send now"); null when there is nothing to say. Audit F24
+     * (0.1.44): the note just written ([own], as the outbox holds it now) answers with its own outcome once it is on OSM
+     * or OSM refused it, whatever else went or waits, and also when another pass sent it first.
+     */
+    fun sendResultText(r: SendResult, own: OutboxItem? = null): String? = when {
         r.review > 0 -> EDIT_REVIEW
+        own?.state == OutboxState.SENT -> NOTE_SENT
+        own?.state == OutboxState.REFUSED -> NOTE_REFUSED
         r.sent > 0 && r.left == 0 -> if (r.sent == 1) NOTE_SENT else "${r.sent} sent to OpenStreetMap"
         r.writeFailed -> OnlineTexts.OUTBOX_NOT_SAVED
         r.signInNeeded -> OnlineTexts.SIGNED_OUT_BY_OSM
         r.offline -> NOTE_WAITING
         r.busy > 0 -> OnlineTexts.NOTE_BUSY
         r.refused > 0 -> NOTE_REFUSED
-        else -> current
+        r.sent > 0 -> if (r.sent == 1) NOTE_SENT else "${r.sent} sent to OpenStreetMap"
+        else -> null
+    }
+
+    /**
+     * Audit F24 part 1 (0.1.44, rule W4): a bar's time. [seq] counts every line said (AppFlows.snackbarSeq), also the
+     * same line again; [clear] runs [ms] after the last count, so a line said again stays its whole time from then.
+     */
+    suspend fun barTimer(seq: Flow<Int>, ms: Long, clear: () -> Unit) = seq.collectLatest {
+        delay(ms)
+        clear()
     }
 }
 
@@ -259,3 +349,9 @@ object StoreWrites {
         false
     }
 }
+
+/** Audit F51: the area chip after an answer ([TripGates.areaAfter]); [offerAtNextRest]: "Search this area" at the next rest of the map. */
+data class AreaAfter(val state: AppFlows.AreaSearch?, val offerAtNextRest: Boolean)
+
+/** Audit F19: [TripGates.planStep]. */
+enum class PlanStep { AT_ONCE, ASK_DROP, ASK_END, AFTER_DONE }

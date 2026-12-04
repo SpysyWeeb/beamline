@@ -1,5 +1,6 @@
 package io.github.spysyweeb.beamline.app.map
 
+import io.github.spysyweeb.beamline.api.map.CameraTarget
 import io.github.spysyweeb.beamline.api.model.GeoPoint
 import java.io.File
 import java.util.Locale
@@ -59,3 +60,16 @@ class LastCameraStore(private val file: File) {
         }
     }
 }
+
+/**
+ * Audit F62 beside part 7a (0.1.44, rule K1b): a map made again (MapView at zoom 0) under a target without a zoom
+ * (a K1b target, F59's reset) keeps the zoom the earlier map had ([againZoom]), and its centre when the target has
+ * none; any other target, or a camera already placed, is itself. It is placed at once, not eased: a later target
+ * without a zoom (the window's insets settling) keeps the zoom the camera has, which in an ease from zoom 0 was ~0.9.
+ */
+internal fun CameraTarget.onNewMap(placed: Boolean, againCenter: GeoPoint?, againZoom: Double): CameraTarget =
+    if (!placed && fit == null && zoom == null && againZoom > 0.0) {
+        copy(zoom = againZoom, center = center ?: againCenter, animateMs = 0, ease = false)
+    } else {
+        this
+    }

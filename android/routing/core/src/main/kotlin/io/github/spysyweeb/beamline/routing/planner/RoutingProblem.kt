@@ -15,14 +15,11 @@ sealed class RoutingProblem(val userText: String, val engineCode: Int?) {
      * or 171 ("No suitable edges near location"). With only Pennsylvania installed, a stop in Ohio
      * gives 170 up to about 50 km past the line and 171 beyond (docs/experiments/01-routing.md).
      * [stopIndices] are the stops whose map tile is not installed (empty when that is not known).
+     * Audit F89: [userText] names no stop (a number means nothing where the screen says From and
+     * To); the app's session writes the sentence with the stops' names from [stopIndices].
      */
     class OutsideInstalledMaps(val stopIndices: List<Int>, code: Int) :
-        RoutingProblem(
-            if (stopIndices.isEmpty()) "A stop is outside the installed maps. Install the map of the state it is in."
-            else "Stop ${stopIndices.joinToString(", ") { (it + 1).toString() }} is outside the installed maps. " +
-                "Install the map of the state it is in.",
-            code,
-        )
+        RoutingProblem("A stop is outside the installed maps. Install the map of the state it is in.", code)
 
     /** All stops are on installed maps, but no road connects them (170 or 442). */
     class NoRoute(code: Int?) : RoutingProblem("No road connects these stops.", code)
@@ -80,13 +77,12 @@ sealed class RouteWarning(val userText: String) {
     /**
      * The engine snapped a stop to a road [gapM] metres from where it was asked (it does this
      * silently up to loki's 35 km search_cutoff: Lake Erie gives 14 km). Threshold: presets.json
-     * checks.warn_if_endpoint_gap_m_over.
+     * checks.warn_if_endpoint_gap_m_over. Audit F89: [userText] has no distance and no stop number;
+     * the app's route sheet writes the driver's sentence from [stopIndex] and [gapM], with the
+     * user's units and the stop's name (RouteChoice.farSnaps).
      */
     class StopSnappedFar(val stopIndex: Int, val gapM: Double) :
-        RouteWarning(
-            "The route ${if (stopIndex == 0) "starts" else "reaches stop ${stopIndex + 1}"} " +
-                String.format(java.util.Locale.US, "%.1f", gapM / 1609.344) + " mi from the point you chose.",
-        )
+        RouteWarning(if (stopIndex == 0) "The route starts away from the point asked for." else "The route reaches a stop away from the point asked for.")
 
     /**
      * No route avoids what the options avoid (a stop or the destination on a toll road or a

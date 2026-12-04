@@ -52,6 +52,42 @@ object TestEnv {
         return addressesDb
     }
 
+    /** 0.1.44: a street with census ranges and no address point, with a number its widest range covers, in its town. */
+    data class RangeOnly(val number: Int, val street: String, val city: String)
+
+    /**
+     * 0.1.44: the first street of a fixed query on the address database (census ranges, no point, a
+     * plain one-word name ending in "St", in a one-word town named by the source, no second street row of that name in the
+     * town) whose number (the widest range's hn_lo + 2 when not past hn_hi, else hn_lo) no address point of a street of the
+     * same core has anywhere in the state, so the engine cannot locate "the house" on a namesake. None: the test fails.
+     */
+    fun rangeOnlyExample(addressesDb: String): RangeOnly {
+        io.github.spysyweeb.beamline.search.db.SqlDb.openReadOnly(addressesDb).use { db ->
+            val rows = db.query(
+                "SELECT s.id, s.street, s.street_core, l.city " +
+                    "FROM streets s JOIN localities l ON l.id = s.locality_id " +
+                    "WHERE s.n_points = 0 AND s.n_ranges >= 6 " +
+                    "AND l.city_src = 'source' AND l.city GLOB '[A-Z][a-z][a-z][a-z]*' AND l.city NOT LIKE '% %' " +
+                    "AND s.street GLOB '[A-Z][a-z][a-z][a-z]* St' AND s.street NOT LIKE '% % %' " +
+                    "AND NOT EXISTS (SELECT 1 FROM streets s2 JOIN localities l2 ON l2.id = s2.locality_id " +
+                    "WHERE s2.street_core = s.street_core AND l2.city_key = l.city_key AND s2.id <> s.id) " +
+                    "ORDER BY s.n_ranges DESC, s.id LIMIT 40",
+            )
+            for (r in rows) {
+                val id = (r[0] as Number).toLong()
+                val w = db.first("SELECT hn_lo, hn_hi FROM ranges WHERE street_id = ? ORDER BY hn_hi - hn_lo DESC, id LIMIT 1", id) ?: continue
+                val lo = (w[0] as Number).toInt()
+                val hi = (w[1] as Number).toInt()
+                val number = if (lo + 2 <= hi) lo + 2 else lo
+                val namesake = db.first("SELECT 1 FROM addresses a JOIN streets s ON s.id = a.street_id WHERE s.street_core = ? AND a.hn_int = ?",
+                    r[2] as String, number)
+                if (namesake == null) return RangeOnly(number, r[1] as String, r[3] as String)
+            }
+        }
+        fail<Unit>("no street with ranges and no points in the address database")
+        throw IllegalStateException("unreachable")
+    }
+
     /** Named bias points of packbuilder/search/tests/points.json. */
     val points: Map<String, LatLon> by lazy {
         val f = File(repoRoot, "packbuilder/search/tests/points.json")

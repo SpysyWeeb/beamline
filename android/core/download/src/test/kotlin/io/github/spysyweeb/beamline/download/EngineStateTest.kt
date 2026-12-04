@@ -295,6 +295,40 @@ class EngineStateTest {
         assertEquals(listOf("job.json"), h2.jobFolder(pa).list()!!.toList())
     }
 
+    /**
+     * F68 part 6: a part's 404 while the list still names this very build is a short server error: the job
+     * waits and tries again with the back-off, and the parts already verified stay (before: FAILED
+     * (NO_LONGER_OFFERED) and a folder holding job.json alone).
+     */
+    @Test
+    fun aGoneFileTheListStillOffersIsTriedAgain() = runTest {
+        val h = harness()
+        h.publish(pa)
+        val map = pa.path("map.pmtiles") // the last of the three parts (the list orders them by transfer size)
+        server.status[map] = 404
+        val asks = java.util.concurrent.atomic.AtomicInteger()
+        val keptAtRetry = java.util.concurrent.atomic.AtomicReference<List<String>?>()
+        server.beforeServe = { r ->
+            if (r.path == map && asks.incrementAndGet() == 2) { // the retry: the file was missing once only
+                server.status.remove(map)
+                keptAtRetry.set(h.jobFolder(pa).list()?.sorted())
+            }
+        }
+        val e = h.engine(backgroundScope)
+        e.recover()
+        e.start(h.entry(pa), JobKind.INSTALL, includeOptional = false, allowMetered = false, firstRun = false)
+        val seen = mutableListOf<DownloadJob?>()
+        val watch = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { e.job.collect { seen += it } }
+        e.run()
+        watch.cancel()
+        val j = e.job.value!!
+        assertEquals(JobPhase.DONE, j.phase, "${j.phase} ${j.fail}")
+        assertTrue(seen.any { it?.phase == JobPhase.WAITING && it.wait == WaitReason.RETRYING }, "waited with the back-off")
+        assertFalse(seen.any { it?.phase == JobPhase.FAILED })
+        assertEquals(2, asks.get())
+        assertTrue(keptAtRetry.get().orEmpty().containsAll(listOf("search.sqlite", "routing.tar")), "${keptAtRetry.get()}")
+    }
+
     @Test
     fun aNewerFormatOrOtherProblemsFailBeforeAnyPart() = runTest {
         for ((i, case) in listOf(
@@ -399,5 +433,33 @@ class EngineStateTest {
         assertEquals(e.job.value!!.progress.totalBytes, e.job.value!!.progress.doneBytes)
         e.dismiss()
         assertNull(e.job.value)
+    }
+
+    /**
+     * Audit F68 part 1: a Cancel that arrives once the hand-off has begun (READY: the installer is being given the
+     * folder) is refused, as one during INSTALLING is; it never deletes the folder under the installer.
+     */
+    @Test
+    fun aCancelAsTheHandOffBeginsIsRefused() = runTest {
+        val h = harness()
+        h.publish(pa)
+        h.installed.folders = true
+        val folders = FolderHandoff(h.installed)
+        lateinit var e: DownloadEngine
+        var phaseAtCancel: JobPhase? = null
+        val racing = object : PackHandoff by folders {
+            override fun start(folder: File, label: String, includeOptional: Boolean): Boolean {
+                phaseAtCancel = e.job.value?.phase
+                e.cancel() // "Stop and delete" confirmed as the last part was checked
+                return folder.isDirectory && folders.start(folder, label, includeOptional)
+            }
+        }
+        e = h.engine(backgroundScope, racing)
+        e.recover()
+        e.start(h.entry(pa), JobKind.INSTALL, includeOptional = false, allowMetered = false, firstRun = true)
+        e.run()
+        assertEquals(JobPhase.READY, phaseAtCancel)
+        assertEquals(JobPhase.DONE, e.job.value?.phase, "installed, not cancelled under the installer")
+        assertEquals(listOf("job.json", "manifest.json", "map.pmtiles", "routing.tar", "search.sqlite"), h.installed.lastFolderFiles)
     }
 }

@@ -58,12 +58,14 @@ internal interface PackSearcher {
     fun detailsOf(set: InstalledSet, packId: String, id: Long, name: String, point: GeoPoint): PoiDetails? = details(set, packId, listOf(id))[id]
     /** Batch O3: the named POIs within [withinM] of [point] (SearchHub.poisNear). */
     fun poisNear(set: InstalledSet, point: GeoPoint, withinM: Double): List<NearbyPoi> = emptyList()
-    /** Batch O3: the categories of the installed packs (SearchHub.categories). */
-    fun categories(set: InstalledSet): List<CategoryInfo> = emptyList()
+    /** Batch O3: the categories of the installed packs, those of the pack at [near] first (SearchHub.categories; audit F57). */
+    fun categories(set: InstalledSet, near: GeoPoint? = null): List<CategoryInfo> = emptyList()
     /** P6 (0.1.40): the town nearest [point] within [withinKm] (SearchHub.placeNear); null when none. */
     fun placeNear(set: InstalledSet, point: GeoPoint, withinKm: Double): String? = null
     /** Audit F54: the installed set is now [set] (a new generation, or the first): let go of what an older one held. */
     fun installedChanged(set: InstalledSet) {}
+    /** Audit F57: the names of the packs of [set] with search data that are refused for this generation; empty when none. */
+    fun unusable(set: InstalledSet): List<String> = emptyList()
 }
 
 /** [SearchHub] made on first use, on the search thread (its fingerprint is computed there, not at app start). */
@@ -83,14 +85,42 @@ internal class HubSearcher(make: () -> SearchHub = { SearchHub() }) : PackSearch
         if (open != set.generation) hub.release()
     }
     override fun prepare(set: InstalledSet) = hub.prepare(set)
+    override fun unusable(set: InstalledSet) = unusableNames(set, hub.problems)
     override fun hasSearchData(set: InstalledSet) = hub.hasSearchData(set)
     override fun search(set: InstalledSet, text: String, near: GeoPoint?, limit: Int) = hub.search(set, text, near, limit)
     override fun details(set: InstalledSet, packId: String, ids: Collection<Long>) = hub.details(set, packId, ids)
-    override fun detailsAt(set: InstalledSet, name: String, point: GeoPoint) = hub.detailsAt(set, name, point)?.second
-    override fun detailsOf(set: InstalledSet, packId: String, id: Long, name: String, point: GeoPoint) = hub.detailsOf(set, packId, id, name, point)
+    override fun detailsAt(set: InstalledSet, name: String, point: GeoPoint) = sure(hub.detailsAt(set, name, point)?.second, set, null, point)
+    override fun detailsOf(set: InstalledSet, packId: String, id: Long, name: String, point: GeoPoint) =
+        sure(hub.detailsOf(set, packId, id, name, point), set, packId, point)
+
+    /**
+     * Audit F45: no details while a pack that could have answered (its bounds hold [point], or it is the place's own
+     * [packId]) cannot be opened or read for now (tried again after 30 s, F9/F54) is a failure, not "none": it throws,
+     * so the controller asks again later. A pack refused elsewhere leaves a true "none".
+     */
+    private fun sure(d: PoiDetails?, set: InstalledSet, packId: String?, point: GeoPoint): PoiDetails? {
+        if (d != null) return d
+        val problems = hub.problems
+        val refused = set.packs.any { p ->
+            problems[p.packId].let { it == SearchHub.CANNOT_OPEN || it == SearchHub.CANNOT_READ } && (p.packId == packId || p.bounds.contains(point))
+        }
+        if (refused) throw IllegalStateException(SearchHub.CANNOT_READ)
+        return null
+    }
     override fun poisNear(set: InstalledSet, point: GeoPoint, withinM: Double) = hub.poisNear(set, point, withinM)
-    override fun categories(set: InstalledSet) = hub.categories(set)
+    override fun categories(set: InstalledSet, near: GeoPoint?) = hub.categories(set, near)
     override fun placeNear(set: InstalledSet, point: GeoPoint, withinKm: Double) = hub.placeNear(set, point, withinKm)
+
+    companion object {
+        /**
+         * Audit F57 part 1: the packs of [set] with search data refused for the generation: a search part marked
+         * unusable, or a [problems] text other than the two tried again after 30 s (CANNOT_OPEN, CANNOT_READ).
+         */
+        internal fun unusableNames(set: InstalledSet, problems: Map<String, String>): List<String> = set.packs.filter { p ->
+            p.searchFile != null && (p.searchProblem != null ||
+                problems[p.packId]?.let { it != SearchHub.CANNOT_OPEN && it != SearchHub.CANNOT_READ } == true)
+        }.map { it.name }
+    }
 }
 
 /**
@@ -127,6 +157,8 @@ internal class SearchController(
     private var noData = false
     /** The set [noData] was learned on had packs: installed, but none searchable (its own line). */
     private var noDataWithPacks = false
+    /** Audit F57 part 1: the packs refused for this generation ([PackSearcher.unusable]), learned in [prepare]; reset on open. */
+    private var unusableNames: List<String> = emptyList()
     private var engineRows: List<Pair<ResultRowUi, Place>> = emptyList()
     /** The text [engineRows] answer (null: none yet), so Enter can show the list's own rows on the map. */
     private var engineRowsText: String? = null
@@ -146,8 +178,13 @@ internal class SearchController(
      * in place of "Near Corry". A row that may be in it (inPlace null: not known, or an address answer) keeps "Near".
      */
     private var answerNoneIn = false
-    /** P45: what "Clear" removed from the recents, until "Undo" puts it back, the bar's time is up, a text is typed or the screen closes. */
-    private var clearedRecents: List<Place>? = null
+    /**
+     * P45: the recents as they were before the bar's first removal ("Clear", or audit F49: the X on a row), until "Undo" puts
+     * them back, the bar's time is up, a text is typed or the screen closes; [removedCount]: the rows removed by an X since
+     * (0 after "Clear").
+     */
+    private var recentsBefore: List<Place>? = null
+    private var removedCount = 0
     /** P47: the text was typed (QueryChanged), not a chip's or a type's: "No places found" then has a spelling hint. */
     private var typedByHand = false
     /** Audit F9: the last search could not read the map data ([Texts.SEARCH_FAILED]; no spelling hint then). */
@@ -254,6 +291,7 @@ internal class SearchController(
         query = ""
         noData = false
         noDataWithPacks = false
+        unusableNames = emptyList()
         engineRows = emptyList()
         rowsText = null
         answered = false
@@ -262,7 +300,7 @@ internal class SearchController(
         allTypes = null
         areaName = null
         answerPlace = null
-        clearedRecents = null
+        recentsBefore = null
         typedByHand = false
         alongWidened = false
         // [along] and [alongAfter] stay until the next open: the saved places list opened from Add stop picks after the
@@ -284,18 +322,24 @@ internal class SearchController(
         }
     }
 
-    /** Opens and warms the packs on the search thread (6.17); learns when none can be searched. */
+    /** Opens and warms the packs on the search thread (6.17); learns when none can be searched, and which are refused (audit F57). */
     private fun prepare() {
         val set = installed.value
         val my = seq
         scope.launch {
-            val has = withContext(searchDispatcher) {
+            val (has, refused) = withContext(searchDispatcher) {
                 try {
                     searcher.prepare(set)
-                    searcher.hasSearchData(set)
+                    val has = searcher.hasSearchData(set)
+                    has to searcher.unusable(set)
                 } catch (_: Exception) {
-                    true   // decided again by the first search; never kept as a message (PV2)
+                    true to emptyList()   // decided again by the first search; never kept as a message (PV2)
                 }
+            }
+            // the refused names hold for the set, however much was typed meanwhile
+            if (isOpen && installed.value == set && refused != unusableNames) {
+                unusableNames = refused
+                refresh()
             }
             if (my == seq && !has && !noData) {
                 noData = true
@@ -331,12 +375,12 @@ internal class SearchController(
         }
         SearchEvent.CloseViewAll -> { allTypes = null; refresh(); null }
         is SearchEvent.RowTapped -> rowTapped(e.key)
-        is SearchEvent.RemoveRecent -> { recentRows[e.key]?.let { recents.remove(it) }; null }
+        is SearchEvent.RemoveRecent -> { recentRows[e.key]?.let(::removeRecent); null }
         SearchEvent.ClearRecents -> { clearRecents(); null }
         SearchEvent.UndoClearRecents -> { undoClearRecents(); null }
         SearchEvent.UndoExpired -> {
-            if (clearedRecents != null) {
-                clearedRecents = null
+            if (recentsBefore != null) {
+                recentsBefore = null
                 refresh()
             }
             null
@@ -362,11 +406,12 @@ internal class SearchController(
         }
     }
 
-    /** Batch O3: the place types of the installed packs, grouped under plain headings in the packs' order. */
+    /** Batch O3: the place types of the installed packs, grouped under plain headings in the packs' order; audit F57: the pack's where the search is ranked. */
     suspend fun placeTypes(): List<PlaceTypeGroupUi> {
         val set = installed.value
+        val near = context.near
         val cats = withContext(searchDispatcher) {
-            try { searcher.categories(set) } catch (_: Exception) { emptyList() }
+            try { searcher.categories(set, near) } catch (_: Exception) { emptyList() }
         }
         return groupTypes(cats)
     }
@@ -452,7 +497,7 @@ internal class SearchController(
      * per point every along_route.sample_km, the rows in order along the route; else around [context] as before.
      */
     private fun typed(text: String, debounce: Boolean, thenToMap: Boolean = false) {
-        if (text.isNotBlank()) clearedRecents = null              // P45: a new search makes a clear final
+        if (text.isNotBlank()) recentsBefore = null               // P45: a new search makes a clear (or an X) final
         query = text
         message = null
         failed = false
@@ -538,12 +583,15 @@ internal class SearchController(
         ) to place
     }
 
-    /** On the search thread: the details of the answer's POIs, by pack, into [details] (S10). Never fails a search. */
+    /**
+     * On the search thread: the details of the answer's POIs, by pack, into [details] (S10). Never fails a search.
+     * Audit F45: a pack whose read failed gets no entries, so its rows stay unasked (a sheet's read asks again).
+     */
     private fun fetchDetails(set: InstalledSet, r: MultiSearchResponse) {
         val byPack = r.results.filter { it.result.id > 0 }.groupBy({ it.packId }, { it.result.id })
         val found = HashMap<String, PoiDetails?>()
         for ((pack, ids) in byPack) {
-            val d = try { searcher.details(set, pack, ids) } catch (_: Exception) { emptyMap() }
+            val d = try { searcher.details(set, pack, ids) } catch (_: Exception) { continue }
             for (id in ids) found["$pack:$id"] = d[id]
         }
         synchronized(details) { details.putAll(found) }
@@ -573,34 +621,68 @@ internal class SearchController(
         place.savedId?.let { id -> if (saved.readOnly) null else saved.byId(id) }?.placeName ?: place.name
 
     private fun hoursOf(place: Place, withWeek: Boolean): HoursUi? =
-        HoursTexts.ui(detailsOf(place)?.openingHours, hoursClock(), withWeek)
+        HoursTexts.ui(shownDetails(place)?.openingHours, hoursClock(), withWeek)
+
+    /** Audit F43: the details a place shows, its window and its rows alike: the user's own change on top of the pack's (item 26). */
+    private fun shownDetails(place: Place): PoiDetails? {
+        val pack = detailsOf(place)
+        return ownFor(place)?.let { ownDetails(it, pack) } ?: pack
+    }
 
     /**
      * The place sheet asked for a place whose details were never read (a recent, a ShowPlace, a POI
      * tapped on the map, a saved place): read them once (S10); a place without a search id by its
-     * name and point ([PackSearcher.detailsAt]: nothing when no match is sure).
+     * name and point ([PackSearcher.detailsAt]: nothing when no match is sure). Audit F45: a read that
+     * failed (the file busy or unreadable for now) is not "none": its mark goes, so the next call asks again.
      */
-    private fun loadDetails(place: Place) {
-        val key = detailsKey(place) ?: return
+    fun loadDetails(place: Place) = readDetails(listOf(place), refreshScreen = false)
+
+    /**
+     * The details of [places] never asked yet, each marked "asked" at once, read in one go on the search thread (by search
+     * id, else by name and point); what was found is kept and counted once ([detailsLoaded]); with [refreshScreen] an
+     * open search screen shows it (audit F50: the recents and saved matches it lists). A read that threw drops its mark
+     * (audit F45), so it is asked again next time; a true "none" keeps it.
+     */
+    private fun readDetails(places: List<Place>, refreshScreen: Boolean) {
+        val todo = LinkedHashMap<String, Place>()
         synchronized(details) {
-            if (details.containsKey(key)) return
-            details[key] = null
+            for (p in places) {
+                val key = detailsKey(p) ?: continue
+                if (details.containsKey(key)) continue
+                details[key] = null
+                todo[key] = p
+            }
         }
+        if (todo.isEmpty()) return
         val set = installed.value
-        val pack = place.packId
-        val id = place.searchId?.takeIf { it > 0 }
         scope.launch {
-            val d = withContext(searchDispatcher) {
-                try {
-                    val name = lookupName(place)
-                    if (pack != null && id != null) searcher.detailsOf(set, pack, id, name, place.point) else searcher.detailsAt(set, name, place.point)
-                } catch (_: Exception) {
-                    null
+            val read = withContext(searchDispatcher) {
+                todo.mapValues { (_, p) ->
+                    try {
+                        val name = lookupName(p)
+                        val pack = p.packId
+                        val id = p.searchId?.takeIf { it > 0 }
+                        Result.success(if (pack != null && id != null) searcher.detailsOf(set, pack, id, name, p.point) else searcher.detailsAt(set, name, p.point))
+                    } catch (e: Exception) {
+                        Result.failure(e)   // the exception and its text are dropped (PV2)
+                    }
                 }
             }
-            if (d != null) {
-                synchronized(details) { details[key] = d }
+            var found = false
+            synchronized(details) {
+                for ((key, r) in read) {
+                    val d = r.getOrNull()
+                    if (r.isFailure) {
+                        if (details[key] == null) details.remove(key)
+                    } else if (d != null) {
+                        details[key] = d
+                        found = true
+                    }
+                }
+            }
+            if (found) {
                 detailsCount.value++
+                if (refreshScreen && isOpen) refresh()
             }
         }
     }
@@ -647,6 +729,7 @@ internal class SearchController(
                 val shown = ResultsUi(text, rows.map { it.first }, rows.map { it.second }, nearText = resultsNear())
                 close()
                 endStopState()
+                ResultsHeightMemory.forget()   // audit F42: a new answer opens at the middle height
                 resultsState.value = shown
                 laterFlow.tryEmit(SearchOutput.ShowResults(shown.places))
             }
@@ -963,12 +1046,25 @@ internal class SearchController(
     /** The rows of the own places matching [text], first in the list (they are what the user just made). */
     private fun ownRows(text: String): List<Pair<ResultRowUi, Place>> = ownMatching(text).map { o ->
         val place = ownPlace(o)
+        adoptPackDetails(o, place)
         ResultRowUi(
             key = "own:${o.key}", iconName = Icons.forCategory(o.categoryCode) ?: Icons.OTHER, title = o.name,
             subtitle = o.categoryLabel, distanceText = distanceText(context, o.point, units.value),
             note = if (o.closed) Texts.CLOSED_PERMANENTLY else null,
-            hours = if (o.closed) null else HoursTexts.ui(ownDetails(o, null).openingHours, hoursClock(), withWeek = false),
+            hours = if (o.closed) null else hoursOf(place, withWeek = false),
         ) to place
+    }
+
+    /**
+     * Audit F43: an own row whose details were never read takes the cached details of the pack row it hides, so
+     * its hours are the user's on top of the pack's, as in its window, now and at each minute's [refreshHours].
+     */
+    private fun adoptPackDetails(o: OwnPlaceUi, place: Place) {
+        val key = detailsKey(place) ?: return
+        if (detailsOf(place) != null) return
+        val hidden = engineRows.firstOrNull { (_, p) -> hidesRow(o, p) }?.second ?: return
+        val pack = detailsOf(hidden) ?: return
+        synchronized(details) { details[key] = pack }
     }
 
     /** The own place a place is (an own row, or the pack's place it changed: its old or new name within [OWN_MATCH_M]), or null. */
@@ -983,13 +1079,14 @@ internal class SearchController(
     }
 
     /** A pack row an own change replaces (its old name, or the same name, within [OWN_MATCH_M]): not shown. */
-    private fun hiddenByOwn(place: Place): Boolean {
-        if (place.packId?.startsWith(OWN_PACK) == true || ownPlaces.isEmpty()) return false
+    private fun hiddenByOwn(place: Place): Boolean = ownPlaces.any { o -> hidesRow(o, place) }
+
+    /** Whether the own change [o] replaces the pack row [place] (its old name, or the same name, within [OWN_MATCH_M]). */
+    private fun hidesRow(o: OwnPlaceUi, place: Place): Boolean {
+        if (place.packId?.startsWith(OWN_PACK) == true) return false
         val n = foldText(place.name)
-        return ownPlaces.any { o ->
-            (foldText(o.oldName) == n || foldText(o.name) == n) &&
-                Geo.haversineKm(o.point.lat, o.point.lon, place.point.lat, place.point.lon) * 1000.0 <= OWN_MATCH_M
-        }
+        return (foldText(o.oldName) == n || foldText(o.name) == n) &&
+            Geo.haversineKm(o.point.lat, o.point.lon, place.point.lat, place.point.lon) * 1000.0 <= OWN_MATCH_M
     }
 
     /** The place's values with the user's own on top: hours, phone and website set by the user, the type in words, the name and type (0.1.41). */
@@ -1016,9 +1113,9 @@ internal class SearchController(
         resultsState.value?.let { cur ->
             resultsState.value = cur.copy(rows = cur.rows.mapIndexed { i, row -> row.copy(hours = hoursOf(cur.places[i], withWeek = false)) })
         }
-        if (isOpen && engineRows.isNotEmpty()) {
+        if (isOpen) {
             engineRows = engineRows.map { (row, place) -> row.copy(hours = hoursOf(place, withWeek = false)) to place }
-            refresh()
+            refresh()   // audit F50: the recents' and saved matches' hours too
         }
     }
 
@@ -1049,6 +1146,7 @@ internal class SearchController(
         val shown = ResultsUi(text, rows.map { it.first }, rows.map { it.second }, selected = i, nearText = resultsNear())
         close()
         endStopState()
+        ResultsHeightMemory.forget()   // audit F42
         resultsState.value = shown
         return SearchOutput.ShowPlace(rows[i].second)
     }
@@ -1176,14 +1274,27 @@ internal class SearchController(
         val was = recents.places.value
         if (was.isEmpty()) return
         recents.clear()
-        clearedRecents = was
+        recentsBefore = recentsBefore ?: was
+        removedCount = 0
         refresh()
     }
 
-    /** P45: "Undo": the recents as they were (each add puts its place first, so the oldest goes in first). */
+    /** Audit F49 (0.1.44): the X on a recent's row removes it and offers "Undo" as "Clear" does. */
+    private fun removeRecent(place: Place) {
+        val was = recents.places.value
+        recents.remove(place)
+        if (recentsBefore == null) {
+            recentsBefore = was
+            removedCount = 0
+        }
+        removedCount++
+        refresh()
+    }
+
+    /** P45: "Undo": the recents as they were (each add puts its place first, so the oldest goes in first; one still there moves back to its place). */
     private fun undoClearRecents() {
-        val back = clearedRecents ?: return
-        clearedRecents = null
+        val back = recentsBefore ?: return
+        recentsBefore = null
         for (p in back.asReversed()) recents.add(p)
         refresh()
     }
@@ -1212,12 +1323,11 @@ internal class SearchController(
             actions.add(PlaceAction.DIRECTIONS)
         }
         if (!driving && !saved.readOnly) actions.add(if (sp != null) PlaceAction.EDIT else PlaceAction.SAVE)
-        // S10: hours, Call and Website from the pack (read once on the search thread; detailsLoaded says when)
-        val packD = detailsOf(place)
-        if (packD == null) loadDetails(place)
-        // Batch O3 (item 26): the user's own change of this place, as if the map had it
+        // S10: hours, Call and Website from the pack (read once on the search thread by [loadDetails], which the app
+        // starts from an effect, audit F45; detailsLoaded says when), with the user's own change of this place on
+        // top, as if the map had it (batch O3, item 26; audit F43: as its rows show it)
         val own = ownFor(place)
-        val d = if (own != null) ownDetails(own, packD) else packD
+        val d = shownDetails(place)
         val phone = HoursTexts.phone(d?.phone)
         val website = HoursTexts.website(d?.website)
         // Not while guiding; again once the trip has arrived (the owner after batch B).
@@ -1278,7 +1388,8 @@ internal class SearchController(
         val recentUi = recentList.mapIndexed { i, p ->
             val key = "recent:$i"
             recentMap[key] = p
-            ResultRowUi(key, Icons.forPlace(p, null), p.name, p.subtitle, distanceText(context, p.point, u), null)
+            // audit F50: whether it is open, as any other row
+            ResultRowUi(key, Icons.forPlace(p, null), p.name, p.subtitle, distanceText(context, p.point, u), null, hours = hoursOf(p, withWeek = false))
         }
         recentRows = recentMap
 
@@ -1286,7 +1397,8 @@ internal class SearchController(
         val matches = if (!start && !save && !readOnly) saved.matching(query) else emptyList()
         val savedResults = matches.map { sp ->
             val r = savedRow(sp, set, u)
-            ResultRowUi(SAVED_KEY + sp.id, r.iconName, r.title, r.subtitle, r.distanceText, r.note)
+            // audit F50: looked up by the place's own name (SavedPlace.placeName, lookupName)
+            ResultRowUi(SAVED_KEY + sp.id, r.iconName, r.title, r.subtitle, r.distanceText, r.note, hours = hoursOf(sp.toPlace(), withWeek = false))
         }
         val matchedIds = matches.map { it.id }.toSet()
 
@@ -1312,12 +1424,14 @@ internal class SearchController(
             results.isEmpty() && savedResults.isEmpty() -> SearchPhase.NO_RESULTS
             else -> SearchPhase.RESULTS
         }
+        // audit F57 part 1: the packs refused for the generation, when nothing else claims the line
+        val skips = unusableNames.takeIf { it.isNotEmpty() }?.let(Texts::searchSkips)
         val msg = message ?: when (phase) {
             // nothing installed: add a state; installed but none searchable: telling the driver to
             // add the state they already have would send them in a circle (review finding)
             SearchPhase.NO_SEARCH_DATA -> if (noDataWithPacks) Texts.SEARCH_UNUSABLE else Texts.NO_SEARCH_DATA
-            SearchPhase.NO_RESULTS -> Texts.NO_RESULTS
-            else -> null
+            SearchPhase.NO_RESULTS -> if (skips != null) "${Texts.NO_RESULTS}. $skips" else Texts.NO_RESULTS
+            else -> skips
         }
         val startPick = mode == SearchMode.SET_START
         state.value = SearchUi(
@@ -1329,7 +1443,11 @@ internal class SearchController(
             results = if (phase == SearchPhase.RESULTS || phase == SearchPhase.SEARCHING) results else emptyList(),
             nearText = nearLine(start),
             message = msg,
-            undoText = if (clearedRecents != null) Texts.RECENTS_CLEARED else null,
+            undoText = when {
+                recentsBefore == null -> null
+                removedCount == 0 -> Texts.RECENTS_CLEARED
+                else -> Texts.recentsRemoved(removedCount)
+            },
             noResultsHint = if (phase == SearchPhase.NO_RESULTS && typedByHand && !failed) Texts.NO_RESULTS_HINT else null,
             title = if (save) titleFor(target) else if (startPick) Texts.CHOOSE_START else null,
             slots = slots,
@@ -1340,11 +1458,17 @@ internal class SearchController(
             // P22: "Your position" with a fresh fix (the context is GPS only then); without one it would lead back to
             // the NO_POSITION problem whose "Choose start" opened this picker
             useMyPosition = start && ((save && positionUsable()) || (startPick && context.source == NearSource.GPS && context.near != null)),
+            // audit F50 (SP23): saving without a fresh, precise fix: the row greyed with the reason (Choose start unchanged, P22)
+            useMyPositionNote = if (start && save && !positionUsable()) {
+                if (context.source == NearSource.GPS && context.near != null) Texts.POSITION_NOT_PRECISE else Texts.POSITION_NONE
+            } else null,
             focusField = true,   // P26 (0.1.40, decisions.md): in every mode, ADD_STOP while driving too
             allTypes = allTypes,
             // review F4 (P30): a GO_TO search during a trip (a link's words while guiding) offers no States
             statesOffered = !(mode == SearchMode.GO_TO && driving),
         )
+        // audit F50: the details of the recents and saved matches listed, read once
+        readDetails((if (start) recentList else emptyList()) + matches.map { it.toPlace() }, refreshScreen = true)
     }
 
     /**

@@ -3,6 +3,8 @@ package io.github.spysyweeb.beamline.feature.drive
 import android.graphics.Bitmap
 import android.view.View
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,6 +23,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
@@ -51,6 +54,8 @@ internal const val SHOT_TAG = "shot"
  * the app's theme. The system bars' insets are taken outside it, so the overlay lays out as on a
  * phone below the status bar. [fullWindow]: the whole window instead, the overlay drawing under the
  * real status and navigation bars as in the app (edge to edge); [onView] gets the hosting view.
+ * [onMapTouch]: the stand-in map takes touches as the app's map view does and calls it for each that reaches it
+ * (audit F64: a tap on a map button's rim).
  */
 @Composable
 internal fun PhoneScreen(
@@ -64,6 +69,7 @@ internal fun PhoneScreen(
     fullWindow: Boolean = false,
     onView: (View) -> Unit = {},
     stopWindowDp: Float? = null,
+    onMapTouch: (() -> Unit)? = null,
 ) {
     val density = LocalDensity.current
     val view = LocalView.current
@@ -72,13 +78,13 @@ internal fun PhoneScreen(
         BeamlineTheme(night = night) {
             if (fullWindow) {
                 Box(Modifier.fillMaxSize().clipToBounds().testTag(SHOT_TAG)) {
-                    StandInMap(night)
+                    StandInMap(night, onMapTouch)
                     DriveOverlay(ui, onEvent, onInsets, stopWindowDp = stopWindowDp)
                 }
             } else {
                 Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
                     Box(Modifier.size(widthDp.dp, heightDp.dp).clipToBounds().testTag(SHOT_TAG)) {
-                        StandInMap(night)
+                        StandInMap(night, onMapTouch)
                         DriveOverlay(ui, onEvent, onInsets, stopWindowDp = stopWindowDp)
                     }
                 }
@@ -88,13 +94,20 @@ internal fun PhoneScreen(
 }
 
 @Composable
-private fun StandInMap(night: Boolean) {
+private fun StandInMap(night: Boolean, onTouch: (() -> Unit)? = null) {
     val land = if (night) Color(0xFF1C242C) else Color(0xFFE7E5DF)
     val edge = if (night) Color(0xFF10161C) else Color(0xFFD2CFC7)
     val road = if (night) Color(0xFF34404C) else Color(0xFFFFFFFF)
     val casing = if (night) Color(0xFF1C3F86) else Color(0xFF1F5BC4)
     val fill = if (night) Color(0xFF3A80F0) else Color(0xFF4A8CF7)
-    Canvas(Modifier.fillMaxSize()) {
+    // every touch that reaches the map, consumed or not (the app's map view gets each one the overlay lets through)
+    val touches = if (onTouch == null) Modifier else Modifier.pointerInput(onTouch) {
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false)
+            onTouch()
+        }
+    }
+    Canvas(Modifier.fillMaxSize().then(touches)) {
         drawRect(land)
         val x = size.width / 2
         val y = size.height * 0.42f

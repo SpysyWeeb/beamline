@@ -64,7 +64,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.spysyweeb.beamline.api.map.EdgeInsetsDp
 import io.github.spysyweeb.beamline.api.nav.LaneMark
 
@@ -444,10 +443,10 @@ internal fun DriveOverlayContent(
         }
         // P49, P10: with the stops editor open the buttons sit on its top edge; in a window too short for them under the
         // banner (and the chip or stop card) they are left out until Done. Without the editor: as before. Worked out from
-        // what is shown now (Overview a 40 dp small FAB; Recenter 10 + 10 dp round a bodyLarge line, 24 sp), never from
-        // a stale measurement.
+        // what is shown now (audit F64: Overview 48 dp; Recenter 10 + 10 dp round a bodyLarge line, 24 sp, at least 48 dp),
+        // never from a stale measurement.
         val buttonsRoom = side || ui.stopsEditor == null || guidance == null || with(density) {
-            val need = if (guidance.showRecenter) (40.dp + 12.dp + 20.dp).toPx() + 24.sp.toPx() else 40.dp.toPx()
+            val need = mapButtonsNeedDp(guidance.showRecenter, fontScale).dp.toPx()
             maxHeight.toPx() - bottomPx - 16.dp.toPx() - need >= topStackPx + SPEED_CLUSTER_TOP_CLEARANCE.toPx()
         }
         if (!stopWindow && guidance != null && !arrived && buttonsRoom) {

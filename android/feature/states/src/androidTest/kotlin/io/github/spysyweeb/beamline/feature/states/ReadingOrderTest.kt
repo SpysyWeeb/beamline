@@ -20,6 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.foundation.layout.Row
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -33,6 +34,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -46,6 +48,7 @@ import io.github.spysyweeb.beamline.feature.states.model.Texts
 import io.github.spysyweeb.beamline.ui.theme.BeamlineTheme
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -259,6 +262,25 @@ class ReadingOrderTest {
         compose.onAllNodes(hasClickAction()).assertCountEquals(1)
         compose.onNode(isToggleable()).assert(hasText(Texts.HOUSE_NUMBERS)).assertIsOn().performClick()
         compose.runOnIdle { assertEquals(listOf<StatesEvent>(StatesEvent.HouseNumbers(false)), events) }
+    }
+
+    /**
+     * F71 part 1: the job card speaks when its state changes, not at every progress tick: its title is the
+     * live region, and nothing around the progress line is one (before: the whole card was, so each new
+     * percentage was announced again).
+     */
+    @Test
+    fun onlyTheJobsTitleIsALiveRegion() {
+        val ui = ui(StatesMode.FIRST_RUN, job = downloading)
+        compose.setContent { BeamlineTheme(night = false) { StatesBody(ui, shapes, on = {}, onMapTap = {}) } }
+        compose.waitForIdle()
+        val title = compose.onNodeWithText(Texts.downloading("Pennsylvania"), useUnmergedTree = true).fetchSemanticsNode()
+        assertNotNull("the job's title is not a live region: ${title.config}", title.config.getOrNull(SemanticsProperties.LiveRegion))
+        var n: SemanticsNode? = compose.onNodeWithText("238 MB of 548 MB", substring = true, useUnmergedTree = true).fetchSemanticsNode()
+        while (n != null) {
+            assertNull("a live region holds the progress line: ${n.config}", n.config.getOrNull(SemanticsProperties.LiveRegion))
+            n = n.parent
+        }
     }
 
     /**

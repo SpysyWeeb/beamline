@@ -25,14 +25,23 @@ internal class PreviewBack {
     /** Back was pressed: the window is open again; its results come back when the route has ended. */
     private var returning: Way? = null
 
-    /** A trip planned from IDLE, PLANNING or CHOOSING: [way] from a window's Directions, null another way (a one-tap PlanTrip, a saved place). */
-    fun planned(way: Way?) {
+    /** Audit F19: the one change to IDLE between End, DiscardResume or Done and PlanTo is not the route's end. */
+    private var afterEnd = false
+
+    /**
+     * A trip planned: [way] from a window's Directions, null another way (a one-tap PlanTrip, a saved place).
+     * [afterEnd] (audit F19, 0.1.44): it was sent after End, DiscardResume or Done, so one IDLE may come before
+     * the plan starts; that IDLE keeps the way.
+     */
+    fun planned(way: Way?, afterEnd: Boolean = false) {
         this.way = way
+        this.afterEnd = afterEnd
         returning = null
     }
 
     /** Back at the preview's middle or lowest height: the place whose window opens again (the caller ends the route, no Undo bar); null: close with Undo as before. */
     fun back(): Place? {
+        afterEnd = false
         val w = way ?: return null
         way = null
         returning = w
@@ -42,6 +51,7 @@ internal class PreviewBack {
     /** X: no way back (the route closes with Undo as before). */
     fun forget() {
         way = null
+        afterEnd = false
         returning = null
     }
 
@@ -49,10 +59,21 @@ internal class PreviewBack {
      * The session's phase went from [prev] to [now]: after Back, the way whose results to put back now that
      * the route has ended (IDLE); null otherwise. Only a change of phase counts (an estimate or any other
      * change in IDLE before the plan starts keeps the way); any phase but PLANNING and CHOOSING ends it
-     * (Start, an arrival, a resume offer, the route ended another way).
+     * (Start, an arrival, a resume offer, the route ended another way). After End, DiscardResume or Done
+     * ([planned] afterEnd) the first IDLE is forgiven; PLANNING or CHOOSING, Back or X clear that, whichever
+     * the phone shows first (the IDLE between may never be seen: the state is conflated).
      */
     fun onPhase(prev: Phase, now: Phase): Way? {
-        if (now == prev || now == Phase.PLANNING || now == Phase.CHOOSING) return null
+        if (now == prev) return null
+        if (now == Phase.PLANNING || now == Phase.CHOOSING) {
+            afterEnd = false
+            return null
+        }
+        if (now == Phase.IDLE && afterEnd) {
+            afterEnd = false
+            return null
+        }
+        afterEnd = false
         val r = returning.takeIf { now == Phase.IDLE }
         way = null
         returning = null

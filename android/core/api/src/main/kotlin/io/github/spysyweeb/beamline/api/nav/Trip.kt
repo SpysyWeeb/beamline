@@ -79,11 +79,16 @@ data class RouteChoice(
     /** Index into [geometry] where each leg ends (one per stop). */
     val legEnds: List<Int>,
     val bounds: Bounds,
-    /** Plain-word warnings ("The route reaches stop 2 0.9 mi from the point you chose."). */
+    /** Plain-word warnings that carry no distance ("No route to this place avoids toll roads. This route uses them."); a stop tied to a road far from it is in [farSnaps]. */
     val warnings: List<String>,
     /** Item 47: the route's turns in order, in the banner's words, for the route sheet's steps preview. */
     val steps: List<RouteStep> = emptyList(),
+    /** 0.1.44 (audit F89): the stops the engine tied to a road far from where they were asked for; the route sheet writes the sentence with the user's units and the stop's name. */
+    val farSnaps: List<FarSnap> = emptyList(),
 )
+
+/** 0.1.44 (audit F89): the route starts ([stop] 0) or reaches its [stop]-th stop (1 = the first stop of this route, in the order of [RouteChoice.legEnds]) [gapM] metres from the point asked for. */
+data class FarSnap(val stop: Int, val gapM: Double)
 
 /** One turn of a route (item 47): its arrow and words as the banner says them, the roads after it, how far they go, and where it is. */
 data class RouteStep(val kind: ManeuverKind, val primary: String, val roads: List<String>, val afterM: Double, val point: GeoPoint)
@@ -146,8 +151,11 @@ enum class ProblemKind {
     ENGINE,
 }
 
-/** A problem in plain words (texts from :routing:core RoutingProblem where one exists). */
-data class TripProblem(val kind: ProblemKind, val text: String, val canRetry: Boolean)
+/** A problem in plain words: the session writes the sentence from :routing:core's RoutingProblem, with the stops' names (0.1.44, audit F89). */
+data class TripProblem(val kind: ProblemKind, val text: String, val canRetry: Boolean) {
+    /** PV2: [text] can name a place, so it is not printed. */
+    override fun toString(): String = "TripProblem(kind=$kind, canRetry=$canRetry)"
+}
 
 data class TripState(
     val phase: Phase = Phase.IDLE,

@@ -9,8 +9,8 @@ import java.time.LocalDateTime
 /**
  * The words of rule S10 (batch B; the owner, 2026-11-17, docs/next-round.md item 11): the status
  * ("Open now", "Closing soon", "Closed now"), the next change in US 12-hour time ("until 9 PM",
- * "closes at 9 PM", "opens at 7 AM"; with the weekday when the change is a day or more away:
- * "opens Mon at 7 AM") and the week, Monday first.
+ * "closes at 9 PM", "opens at 7 AM" for an opening later today, with the weekday for any other day:
+ * "opens Mon at 7 AM"; "until" names the weekday only when a day or more away) and the week, Monday first.
  */
 internal object HoursTexts {
     const val OPEN = "Open now"
@@ -51,13 +51,17 @@ internal object HoursTexts {
         val week = if (!withWeek) emptyList() else h.week(now.toLocalDate()).map { d ->
             HoursDayUi(dayName(d.day), dayText(d.spans), d.day == now.dayOfWeek)
         }
-        return HoursUi(s.state, label, next, week, if (withWeek && h.holidaysIgnored) HOLIDAYS else null)
+        // audit F44: the caveat shows with the status wherever it shows, not only with the week
+        return HoursUi(s.state, label, next, week, if (h.holidaysIgnored) HOLIDAYS else null)
     }
 
-    /** "9 PM", or "Tue 9 PM" when [then] is a day or more after [now]; with [at]: "at 9 PM", "Tue at 9 PM". */
+    /**
+     * "9 PM", or "Tue 9 PM" when [then] is a day or more after [now]; with [at] ("opens"): "at 9 PM" later today,
+     * "Tue at 9 PM" on any other day by the calendar (audit F44: "opens at 8 AM" tomorrow looked like today).
+     */
     private fun whenText(now: LocalDateTime, then: LocalDateTime, at: Boolean = false): String {
         val time = clock(then.hour * 60 + then.minute)
-        val far = Duration.between(now, then).toMinutes() >= 24 * 60
+        val far = if (at) then.toLocalDate() != now.toLocalDate() else Duration.between(now, then).toMinutes() >= 24 * 60
         return when {
             far && at -> "${dayName(then.dayOfWeek)} at $time"
             far -> "${dayName(then.dayOfWeek)} $time"
@@ -92,10 +96,17 @@ internal object HoursTexts {
         DayOfWeek.SUNDAY -> "Sun"
     }
 
-    /** The first number of OSM's `phone` ("+1 814 555 0100; +1 ..."): digits, "+", spaces and dashes only; null when none is left. */
+    /**
+     * The first number of OSM's `phone` ("+1 814 555 0100; +1 ..."), as dialled: from its first digit, "+" or "(",
+     * the unbroken run of digits, "+", spaces, dashes, brackets and dots (audit F44: an extension, "ext 45", "x45",
+     * "#45", is shown but not dialled); null under 7 digits.
+     */
     fun phone(raw: String?): String? {
         val first = raw?.split(';')?.firstOrNull()?.trim().orEmpty()
-        val kept = first.filter { it.isDigit() || it == '+' || it == ' ' || it == '-' || it == '(' || it == ')' || it == '.' }.trim()
+        val start = first.indexOfFirst { it.isDigit() || it == '+' || it == '(' }
+        if (start < 0) return null
+        val kept = first.substring(start).takeWhile { it.isDigit() || it == '+' || it == ' ' || it == '-' || it == '(' || it == ')' || it == '.' }
+            .trimEnd(' ', '.', '-')
         return kept.takeIf { s -> s.count { it.isDigit() } >= 7 }
     }
 

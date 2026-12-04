@@ -7,6 +7,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -76,15 +78,22 @@ internal fun RoundButton(
  * following turned by the phone's compass ([compass]): a needle pointing to north on the screen in a
  * blue ring. In the first two a small red mark on the rim always points to north ([bearing]: the
  * map's, frame by frame). At night a lighter panel with a thin outline, so it stands off the dark map.
+ * Audit F63 (0.1.44): following before the first fix ([looking]): the blue crosshair without its dot,
+ * "Looking for your position"; without a heading ([canCompass] false) the label promises no compass.
+ * Audit F58 (rule K1b): [followBack] (`CameraDirector.followBack`): the press gives back the following a
+ * tapped place ended, so the label does not offer north up on the map the compass left turned.
  */
 @Composable
-internal fun LocationButton(following: Boolean, compass: Boolean, bearing: kotlinx.coroutines.flow.StateFlow<Float>, night: Boolean, onClick: () -> Unit) {
+internal fun LocationButton(following: Boolean, compass: Boolean, bearing: kotlinx.coroutines.flow.StateFlow<Float>, night: Boolean,
+                            looking: Boolean = false, canCompass: Boolean = true, followBack: Boolean = false, onClick: () -> Unit) {
     val deg by bearing.collectAsState()
     val label = when {
         compass -> "Following your position, turned by your phone's compass. Tap for north up"
+        following && looking -> TripGates.LOOKING
+        following && !canCompass -> TripGates.FOLLOWING_PLAIN
         following -> "Following your position. Tap to turn the map with your phone's compass"
-        // K1a (0.1.30): a map turned by hand turns north up first, where it is
-        ((deg % 360f) + 360f) % 360f in 0.5f..359.5f -> "Turn the map north up. Tap again for your position"
+        // K1a (0.1.30): a map turned by hand turns north up first, where it is; not after a tapped place (K1b)
+        !followBack && ((deg % 360f) + 360f) % 360f in 0.5f..359.5f -> "Turn the map north up. Tap again for your position"
         else -> "Show my position"
     }
     val blue = if (night) Color(0xFF3A80F0) else Color(0xFF4A8CF7)
@@ -125,7 +134,7 @@ internal fun LocationButton(following: Boolean, compass: Boolean, bearing: kotli
                     drawLine(color, androidx.compose.ui.geometry.Offset(28f * u, a * u), androidx.compose.ui.geometry.Offset(28f * u, b * u), 2.6f * u, androidx.compose.ui.graphics.StrokeCap.Round)
                     drawLine(color, androidx.compose.ui.geometry.Offset(a * u, 28f * u), androidx.compose.ui.geometry.Offset(b * u, 28f * u), 2.6f * u, androidx.compose.ui.graphics.StrokeCap.Round)
                 }
-                if (following) drawCircle(blue, radius = 3.6f * u, center = c)
+                if (following && !looking) drawCircle(blue, radius = 3.6f * u, center = c)
                 rotate(-deg) {
                     drawPath(androidx.compose.ui.graphics.Path().apply { moveTo(28f * u, 2.5f * u); lineTo(32.2f * u, 10f * u); lineTo(23.8f * u, 10f * u); close() }, red)
                 }
@@ -223,15 +232,21 @@ internal fun ProblemNotice(issues: List<PackIssue>, night: Boolean) {
     }
 }
 
-/** A line about location (refused, off) with OK, and "App settings" when Android will not ask again. */
+/**
+ * A line about location (refused, off) with OK, and "App settings" when Android will not ask again. Audit F22 part F
+ * (0.1.44, rule W4): a polite live region, so TalkBack reads it when it comes. Audit F23: a [second] button (the
+ * failed-map card's Try again, States and OK); the buttons wrap at large text.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun MessageCard(text: String, night: Boolean, action: Pair<String, () -> Unit>?, onDismiss: () -> Unit) {
+internal fun MessageCard(text: String, night: Boolean, action: Pair<String, () -> Unit>?, second: Pair<String, () -> Unit>? = null, onDismiss: () -> Unit) {
     Surface(shape = RoundedCornerShape(12.dp), color = panel(night), contentColor = panelText(night), shadowElevation = 4.dp,
-        modifier = Modifier.fillMaxWidth().widthIn(max = 520.dp)) {
+        modifier = Modifier.fillMaxWidth().widthIn(max = 520.dp).semantics { liveRegion = LiveRegionMode.Polite }) {
         Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 4.dp)) {
             Text(text, fontSize = 14.sp)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 action?.let { (label, go) -> TextButton(onClick = go) { Text(label) } }
+                second?.let { (label, go) -> TextButton(onClick = go) { Text(label) } }
                 TextButton(onClick = onDismiss) { Text("OK") }
             }
         }

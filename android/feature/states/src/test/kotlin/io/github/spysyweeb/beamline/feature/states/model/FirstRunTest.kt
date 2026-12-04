@@ -93,6 +93,54 @@ class FirstRunTest {
         assertTrue(FirstRun.afterDismiss(picked, job(JobPhase.DONE), scanned).firstRunPickerDone)
     }
 
+    /**
+     * F93 part 2 (docs/architecture-downloads.md 1.5): "Look at the map while you wait" (or Back) is remembered: later starts open the map while
+     * the download goes on, in any phase; cancelling it or dismissing its failure gives the picker back, and a
+     * new first-run download shows its progress view again.
+     */
+    @Test
+    fun lookingAtTheMapIsRememberedUntilTheDownloadIsCancelledOrDismissed() {
+        val looked = FirstRun.lookedAtMap(FirstRun.picked(fresh))
+        assertTrue(looked.lookedAtMap)
+        val failed = job(JobPhase.FAILED, fail = FailReason.REJECTED)
+        for (j in listOf(job(JobPhase.DOWNLOADING), job(JobPhase.WAITING), job(JobPhase.PAUSED, pause = PauseReason.USER), failed)) {
+            assertFalse(FirstRun.show(scanned, looked, j), "${j.phase}")
+        }
+        val cancelled = FirstRun.afterCancel(looked, job(JobPhase.DOWNLOADING), scanned)
+        assertFalse(cancelled.lookedAtMap)
+        assertTrue(FirstRun.show(scanned, cancelled, null))
+        val dismissed = FirstRun.afterDismiss(looked, failed, scanned)
+        assertFalse(dismissed.lookedAtMap)
+        assertTrue(FirstRun.show(scanned, dismissed, null))
+        assertFalse(FirstRun.picked(looked).lookedAtMap)
+    }
+
+    /**
+     * Audit F93 part 2, docs/architecture-downloads.md 1.5 ("also remembered when a download ... is started"): after
+     * the choice was cleared on the States screen (the first-run download cancelled, or its failure dismissed), a
+     * download started there remembers the choice again, so later starts open the map with the download's chip.
+     * GetPacksCore.download hands every start to FirstRun.started with where it began, so the rule is all here.
+     */
+    @Test
+    fun aDownloadStartedOnTheStatesScreenRemembersTheChoice() {
+        val looked = FirstRun.lookedAtMap(FirstRun.picked(fresh))
+        val cancelled = FirstRun.afterCancel(looked, job(JobPhase.DOWNLOADING), scanned)
+        val dismissed = FirstRun.afterDismiss(looked, job(JobPhase.FAILED, fail = FailReason.REJECTED), scanned)
+        for (cleared in listOf(cancelled, dismissed)) {
+            val after = FirstRun.started(cleared, firstRun = false)
+            assertTrue(after.firstRunPickerDone)
+            for (j in listOf(
+                job(JobPhase.WAITING, firstRun = false), job(JobPhase.DOWNLOADING, firstRun = false),
+                job(JobPhase.PAUSED, firstRun = false, pause = PauseReason.USER),
+            )) {
+                assertFalse(FirstRun.show(scanned, after, j), "${j.phase}")
+            }
+        }
+        // A download started on the first-run screen shows its progress view, as before.
+        assertTrue(FirstRun.show(scanned, FirstRun.started(cancelled, firstRun = true), job(JobPhase.WAITING)))
+        assertTrue(FirstRun.started(cancelled, firstRun = true).firstRunPickerDone)
+    }
+
     @Test
     fun aFileInstallFromTheFirstRunScreenKeepsThePickerWhileItRuns() {
         val picked = FirstRun.picked(fresh)

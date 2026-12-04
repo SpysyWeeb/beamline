@@ -193,8 +193,12 @@ val planner = RoutePlanner(engine, presets, packs.coverage())
 val preset = presets.compose("simpler", setOf("avoid_tolls"))          // a route type with its options
 when (val r = planner.plan(RouteRequest(listOf(Stop(here, headingDeg = 57, radiusM = 60), Stop(there))), preset)) {
     is PlanResult.Ok -> BannerModel.build(r.route)                      // what the banner shows per maneuver
-    is PlanResult.Failed -> r.problem.userText                          // "Stop 2 is outside the installed maps. ..."
+    is PlanResult.Failed -> r.problem.userText                          // "A stop is outside the installed maps. ..."
 }
 ```
+
+The planner's texts name no stop and carry no distance (audit F89): `OutsideInstalledMaps.stopIndices` and a
+`StopSnappedFar`'s `stopIndex` and `gapM` are data, from which the app's session and route sheet write the
+driver's sentence with the stops' names and the user's units.
 
 Licences of what this adds: see the report.

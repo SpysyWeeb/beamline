@@ -246,7 +246,8 @@ class PlannerRulesTest {
             r as PlanResult.Failed
             val p = r.problem as RoutingProblem.OutsideInstalledMaps
             assertEquals(listOf(1), p.stopIndices, "code $code")
-            assertTrue(p.userText.startsWith("Stop 2 is outside the installed maps"))
+            // audit F89: no stop number; the session names the stop (nav Problems)
+            assertEquals("A stop is outside the installed maps. Install the map of the state it is in.", p.userText)
         }
     }
 
@@ -339,7 +340,9 @@ class PlannerRulesTest {
         val w = lake.warnings.single() as RouteWarning.StopSnappedFar
         assertEquals(1, w.stopIndex)
         assertTrue(w.gapM in 14000.0..14200.0, "gap ${w.gapM}")
-        assertEquals("The route reaches stop 2 8.8 mi from the point you chose.", w.userText)
+        // audit F89: no miles and no stop number here; the route sheet writes the driver's sentence (RouteChoice.farSnaps)
+        assertEquals("The route reaches a stop away from the point asked for.", w.userText)
+        assertEquals("The route starts away from the point asked for.", RouteWarning.StopSnappedFar(0, w.gapM).userText)
 
         val jamestown = planner.plan(RouteRequest(stopsOf("jamestown_ny"))) as PlanResult.Ok
         assertEquals(1, jamestown.warnings.size, "5.6 km is over the 1 km threshold of presets.json")

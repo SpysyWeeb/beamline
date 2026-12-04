@@ -26,15 +26,18 @@ class SearchServiceTest {
             assertEquals("Neighborhood", terrace.categoryLabel)
             assertTrue(terrace.subtitle.startsWith("Neighborhood in Erie"), terrace.subtitle)
             // no point in the pack: interpolated from TIGER ranges, put first (typed town matches)
-            val b = s.search("150 Main St Brookville PA", pgh.lat, pgh.lon)
-            println("150 Main St Brookville PA -> ${b.results.take(3).map { "${it.kind} ${it.title} ${it.address?.accuracy} ${it.distanceKm}" }}")
+            // 0.1.44: a street with census ranges and no point, taken from the address database (OSM's points move)
+            val e = TestEnv.rangeOnlyExample(TestEnv.requireAddressesDb())
+            val q = "${e.number} ${e.street} ${e.city} PA"
+            val b = s.search(q, pgh.lat, pgh.lon)
+            println("$q -> ${b.results.take(3).map { "${it.kind} ${it.title} ${it.address?.accuracy} ${it.distanceKm}" }}")
             assertEquals(SearchResult.Kind.ADDRESS, b.results[0].kind)
             assertEquals(AddressInfo.Accuracy.INTERPOLATED, b.results[0].address!!.accuracy)
             assertEquals(true, b.results[0].address!!.localityMatch)
             assertTrue(b.results[0].id < 0)
             // its score is on the engine's scale: just above the best engine row (rule S4 merges by score)
             if (b.results.size > 1) assertEquals(Py.round(b.results.drop(1).maxOf { it.score } + 0.0001, 4), b.results[0].score)
-            assertEquals(b.results[0].id, s.search("150 Main St Brookville PA", pgh.lat, pgh.lon).results[0].id)
+            assertEquals(b.results[0].id, s.search(q, pgh.lat, pgh.lon).results[0].id)
             // another state typed: the lookup's answer is only a guess, last
             val c = s.search("626 State St Erie OH", erie.lat, erie.lon)
             println("626 State St Erie OH -> ${c.results.map { "${it.kind} ${it.title} ${it.address}" }.take(10)}")
@@ -265,6 +268,26 @@ class SearchServiceTest {
                 s.search(long, erie.lat, erie.lon).results.map { it.id })
             assertEquals(s.engine.search(cut, erie.lat, erie.lon).results.map { it.id },
                 s.engine.search(long, erie.lat, erie.lon).results.map { it.id })
+        }
+    }
+
+    /**
+     * Audit F57 part 3 on the PA pack (public roads): "4750 carlisle pike" ranked on Carlisle Pike (case A: the parser
+     * takes "pike" for a town) and "8000 peach st" ranked at Erie's Perry Square (case B: the house is several pieces of
+     * Peach Street south) give the number, not the bare street. A point or an estimate both pass (a later OSM point too).
+     */
+    @Test
+    fun numbersOnPikesAndFarPieces() {
+        SearchService.open(TestEnv.requireSearchDbWithLines(), TestEnv.requireAddressesDb()).use { s ->
+            for ((q, at) in listOf("4750 carlisle pike" to LatLon(40.2375, -76.9644), "8000 peach st" to LatLon(42.1292, -80.0851))) {
+                val r = s.search(q, at.lat, at.lon)
+                println("$q -> ${r.results.take(3).map { "${it.kind} ${it.title} ${it.address?.accuracy}" }}")
+                val a = r.results[0]
+                val number = q.substringBefore(' ')
+                assertTrue(a.title.startsWith("$number "), "$q: ${a.title}")
+                assertTrue(a.address?.accuracy == AddressInfo.Accuracy.POINT || a.address?.accuracy == AddressInfo.Accuracy.INTERPOLATED,
+                    "$q: ${a.address?.accuracy}")
+            }
         }
     }
 }

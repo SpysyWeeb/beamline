@@ -38,6 +38,8 @@ import io.github.spysyweeb.beamline.feature.drive.StopsEditorUi
 import io.github.spysyweeb.beamline.feature.drive.TripBarUi
 import io.github.spysyweeb.beamline.feature.search.ResultRowUi
 import io.github.spysyweeb.beamline.feature.search.ResultsUi
+import io.github.spysyweeb.beamline.feature.search.PlaceAction
+import io.github.spysyweeb.beamline.feature.search.PlaceSheetUi
 import io.github.spysyweeb.beamline.feature.search.StopResultsUi
 import io.github.spysyweeb.beamline.feature.about.FIRST_RUN_NOTICE_VERSION
 import io.github.spysyweeb.beamline.settings.AppState
@@ -579,7 +581,7 @@ class AppRulesTest {
         assertFalse(shown(layerOnTop = true))
         assertFalse(shown(stopShown = true))
         assertFalse(shown(addStopShown = true))
-        // review of 0.1.41: the card raised opens the destination's window, drawn over the card
+        // review of 0.1.41: a place window drawn over the card (audit F96: a window lifted above it is passed as false)
         assertFalse(shown(sheetShown = true))
     }
 
@@ -600,11 +602,11 @@ class AppRulesTest {
     @Test
     fun `54b a bottom bar sits above the Add stop panel and the keyboard`() {
         // review of 0.1.41: without the panel, 88 dp over the drive overlay's blocks as before
-        assertEquals(388f, AppRules.barBottomDp(overlayBottomDp = 300f, addStopReachDp = null, navBarDp = 48f))
+        assertEquals(388f, AppRules.barBottomDp(overlayBottomDp = 300f, reachDp = null, navBarDp = 48f))
         assertEquals(88f, AppRules.barBottomDp(0f, null, 48f))
         // upright, the stops editor's "Stop removed" Undo while the panel (320 dp) and the keyboard (300 dp, the
         // navigation bar's 48 in it) show and the stop overlay reports top-only insets: above the panel, not behind the keyboard
-        assertEquals(660f, AppRules.barBottomDp(overlayBottomDp = 0f, addStopReachDp = 620f, navBarDp = 48f))
+        assertEquals(660f, AppRules.barBottomDp(overlayBottomDp = 0f, reachDp = 620f, navBarDp = 48f))
         // the keyboard down: above the panel's top, not over its lower rows
         assertEquals(360f, AppRules.barBottomDp(0f, 320f, 48f))
         // on its side: above the keyboard beside the panel
@@ -643,5 +645,51 @@ class AppRulesTest {
         val guiding = DriveUi(guidance = GuidanceUi(null, GuidanceStatusUi.OnRoute, bar, showRecenter = false))
         assertTrue(guiding === AppRules.withArrivalQuestion(guiding, q))
         assertTrue(DriveUi().let { it === AppRules.withArrivalQuestion(it, q) })   // planning, browsing
+    }
+    /** Audit F96 (0.1.44): the destination's window raised from the arrival card sits above the card while both fit. */
+    @Test
+    fun theArrivalWindowSitsAboveTheCardWhenBothFit() {
+        val min = AppRules.SHEET_MIN_ROOM_DP
+        assertEquals(200f, AppRules.arrivedSheetLiftDp(arrived = true, windowDp = 891f, chromeDp = 100f, cardDp = 200f, minRoomDp = min))
+        assertEquals(0f, AppRules.arrivedSheetLiftDp(arrived = true, windowDp = 360f, chromeDp = 100f, cardDp = 200f, minRoomDp = min), "no room for both")
+        assertEquals(0f, AppRules.arrivedSheetLiftDp(arrived = false, windowDp = 891f, chromeDp = 100f, cardDp = 200f, minRoomDp = min), "not ARRIVED")
+    }
+
+    /** Audit F96: no Directions to where you stand; another place tapped while ARRIVED keeps them. */
+    @Test
+    fun noDirectionsToTheDestinationOnceArrived() {
+        val dest = Place("Perry Square", GeoPoint(42.1292, -80.0851), PlaceSource.SEARCH)
+        val other = Place("Test Cafe", GeoPoint(42.1301, -80.0832), PlaceSource.MAP_POI)
+        fun window(p: Place) = PlaceSheetUi(p, "park", p.name, null, null, null, listOf(PlaceAction.DIRECTIONS, PlaceAction.SAVE, PlaceAction.CALL))
+        assertEquals(listOf(PlaceAction.SAVE, PlaceAction.CALL), AppRules.withoutDirectionsAtDestination(window(dest), Phase.ARRIVED, dest).actions)
+        assertEquals(window(other), AppRules.withoutDirectionsAtDestination(window(other), Phase.ARRIVED, dest), "another place")
+        assertEquals(window(dest), AppRules.withoutDirectionsAtDestination(window(dest), Phase.GUIDING, dest), "not arrived yet")
+    }
+    /** Audit F97 part 3 (0.1.44, rule SP16): a point saved or moved in this run before its street was known is looked up; one saved earlier is not. */
+    @Test
+    fun aPointSavedNowIsLookedUpAnOlderOneIsNot() {
+        val square = GeoPoint(42.1292, -80.0851)
+        val other = GeoPoint(42.1301, -80.0832)
+        val old = SavedPlace("s0000000000000001", SavedKind.OTHER, "Lunch spot", other, "42.13010, -80.08320")
+        val home = SavedPlace("s0000000000000002", SavedKind.HOME, "Home", square, "42.12920, -80.08510")
+        assertEquals(emptyList<GeoPoint>(), AppRules.pointsToName(before = null, now = listOf(old)), "the first list of this run")
+        assertEquals(listOf(square), AppRules.pointsToName(before = listOf(old), now = listOf(old, home)), "saved now as coordinates")
+        assertEquals(emptyList<GeoPoint>(), AppRules.pointsToName(before = listOf(old, home), now = listOf(old, home)), "nothing new")
+        val named = home.copy(placeName = "Near State Street, Erie")
+        assertEquals(emptyList<GeoPoint>(), AppRules.pointsToName(before = listOf(old), now = listOf(old, named)), "saved with its street")
+        val moved = home.copy(point = GeoPoint(42.1250, -80.0900), placeName = "42.12500, -80.09000")
+        assertEquals(listOf(moved.point), AppRules.pointsToName(before = listOf(old, home), now = listOf(old, moved)), "moved to a new point")
+    }
+    /** Audit F22 parts A, B (0.1.44, rule W4): upright a bottom bar sits above an open window, at its full height at its top. */
+    @Test
+    fun aBarSitsAboveTheUprightWindow() {
+        assertEquals(286f, AppRules.barReachDp(addStopReachDp = null, onSheet = true, sheetBottomDp = 286f))
+        assertNull(AppRules.barReachDp(addStopReachDp = null, onSheet = false, sheetBottomDp = 286f), "on its side: part C")
+        assertEquals(300f, AppRules.barReachDp(addStopReachDp = 300f, onSheet = true, sheetBottomDp = 286f), "the Add stop panel first")
+        // the navigation bar's 24 + 350 clears the window's 286 by the 88 lift
+        assertEquals(350f, AppRules.barBottomDp(0f, 286f, 24f, 700f))
+        assertEquals(88f, AppRules.barBottomDp(0f, null, 0f))
+        assertEquals(640f, AppRules.barBottomDp(0f, 800f, 24f, 640f), "capped under the top row")
+        assertEquals(88f, AppRules.barBottomDp(0f, 800f, 24f, 40f), "never under its plain place")
     }
 }

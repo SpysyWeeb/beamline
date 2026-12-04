@@ -95,6 +95,14 @@ class SheetHeightsTest {
         assertEquals(891 * 0.6f, resultsListMaxDp(SheetHeight.FULL, 891))
     }
 
+    /** Audit F47 (0.1.44): a room under 360 dp (a phone on its side with the keyboard up) makes the save dialog scroll as one. */
+    @Test
+    fun aShortRoomMakesTheSaveDialogScrollWhole() {
+        assertTrue(savedDialogShort(160f))
+        assertTrue(savedDialogShort(211f))
+        assertFalse(savedDialogShort(503f))
+    }
+
     @Test
     fun `the list comes back at the height it was left after a result's sheet, new results at the middle`() {
         val ui = ResultsUi("sheetz", listOf(ResultRowUi("a", "fuel", "Sheetz", null, "1 mi", null)), emptyList())

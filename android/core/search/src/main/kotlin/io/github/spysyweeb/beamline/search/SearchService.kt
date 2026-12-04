@@ -26,8 +26,11 @@ import io.github.spysyweeb.beamline.search.address.ParsedAddress
  *    with no part contradicting it, or of a near spelling proven by its range along the line). The
  *    street: of the street rows with the first one's name match (not any_word), the one nearest to
  *    the place the words name, else to the position, else the first; when the engine located the
- *    house on it, nothing more. Its own answers first, else those of the road's next pieces (rows
- *    of the same name whose line joins its line). The closest name wins, then a point, then the
+ *    house on it, nothing more. Its own answers first (with those of the piece the user stands on
+ *    when the engine's rows lack it and it joins the street), else those of the road's next pieces,
+ *    followed from piece to piece (rows of the same name whose line joins a line reached; up to
+ *    [ALONG_MAX_PIECES] looked along, a stub under [ALONG_STUB_M] only passed on; 0.1.44, audit
+ *    F57); the first pieces with an answer end the walk. The closest name wins, then a point, then the
  *    nearest to the line, then the nearest to where the search is ranked. The answer goes first,
  *    exact or estimated, titled with the number and the street row's name when it is under the
  *    street's own name, else the data's ("12 N Main St", "120 Example Flynn Rd"), its own town and
@@ -46,7 +49,11 @@ import io.github.spysyweeb.beamline.search.address.ParsedAddress
  *    municipality may beat, in place of the guess; localityMatch true when the street's municipality
  *    is one the place serves or the answer is filed under it, then first, else false and after the
  *    engine's rows. With no answer: as before (nothing beside a house the engine located). A typed
- *    town that locates the house: as before, unless the engine located that house;
+ *    town that locates the house: as before, unless the engine located that house. A "town" that is
+ *    the end of the street's own name ("Carlisle Pike", "Lincoln Way West": the parser read "pike" or
+ *    "west" as a place), with no ZIP typed and no place named by the engine, whose lookup located no
+ *    house there: as with no town typed, along the street rows whose name ends with those words
+ *    (0.1.44, audit F57);
  *  - the address result's score is on the engine's scale, so that rule S4's merge by score across
  *    packs keeps exact addresses first (next run, part 1: "247 Main Street, Conneaut", exact in
  *    Ohio, ranked below an estimated "247 Main St, Conneautville" from Pennsylvania because the
@@ -115,6 +122,13 @@ class SearchService(
         if (inTown && shown(hit!!, null)) return r
         // item 55: one of the pack's state where the lookup locates no house: along the street shown in or near that town
         if (!inTown && !otherState) alongFirst(idx, r, user, typed, lim, t0, shape, shown)?.let { return it }
+        // audit F57 part 3, case A: the "town" may be the end of the street's own name ("4750 carlisle pike": "pike" is a
+        // place too); the engine named no place and the town has no house: as with no town typed, along the street rows
+        // whose name ends with those words (a real town after the street never ends a street row's name)
+        if (!inTown && !otherState && parsed.zip == null && r.namedPlace == null) {
+            val words = parsed.city
+            alongFirst(idx, r, user, null, lim, t0, shape, shown) { row -> endsWithWords(row.title, words) }?.let { return it }
+        }
         // no answer of the town there: as before, nothing beside a house the engine located
         if (!inTown && located.isNotEmpty()) return r
         if (hit == null) return r
@@ -156,8 +170,9 @@ class SearchService(
     private fun alongFirst(
         idx: AddressIndex, r: SearchResponse, user: LatLon?, typed: Typed?, lim: Int, t0: Long,
         shape: (SearchResult) -> StreetShape?, shown: (AddressHit, SearchResult?) -> Boolean,
+        only: ((SearchResult) -> Boolean)? = null,
     ): SearchResponse? {
-        val (hit, row, match) = alongStreet(idx, r, user, typed, shape) ?: return null
+        val (hit, row, match) = alongStreet(idx, r, user, typed, shape, only) ?: return null
         if (shown(hit, row)) return null
         val kept = r.results.take(lim - 1)
         val name = if (hit.alongName == AddressIndex.NAME_OWN) row.title else hit.street
@@ -182,8 +197,13 @@ class SearchService(
      * The street rows looked at: those (not an any_word match: a street that only shares a word with the query) with the
      * name match of the first of them. With no town typed, the one nearest to the place the words name (its line's
      * nearest point), else to the position, else the first; when the engine located the house on it, null (its row is
-     * the answer); its own answers first, with none those of the road's next pieces: rows of the same name whose line
-     * starts or ends within [ALONG_JOIN_M] of its line, [ALONG_MAX_STREETS] rows in all. With a town or ZIP typed, the
+     * the answer); its own answers first, with those of the piece the user stands on when the engine's rows lack it
+     * ([SearchEngine.nearStreet]: a row of the same name, another id, its line joining the street's); with none, those of
+     * the road's next pieces, breadth first: rows of the same name within [ALONG_PIECE_KM] whose line starts or ends
+     * within [ALONG_JOIN_M] of a line reached, a depth at a time, the first depth with an answer ending the walk;
+     * [ALONG_MAX_PIECES] looked along in all (the street included), a piece shorter than [ALONG_STUB_M] passed through
+     * without being looked along or counted (audit F57). [only]: the street rows that may be looked along (case A of
+     * [withAddress]). With a town or ZIP typed, the
      * rows in the typed place ([inPlace]), nearest the place named first (none: null, the lookup's answer as before;
      * the nearest located: null), [ALONG_MAX_STREETS] at most, each looked along (a borough's own piece of the road need
      * not join the township's piece its postal town serves): the answer of the nearest row with one, which only a row
@@ -195,11 +215,12 @@ class SearchService(
      */
     private fun alongStreet(
         idx: AddressIndex, r: SearchResponse, user: LatLon?, typed: Typed?, shape: (SearchResult) -> StreetShape?,
+        only: ((SearchResult) -> Boolean)? = null,
     ): Triple<AddressHit, SearchResult, Boolean?>? {
         val hn = r.houseNumber ?: return null
         val streets = r.results.filter { it.kind == SearchResult.Kind.STREET && it.address != null && it.tier != "any_word" }
         val tier = streets.firstOrNull()?.tier
-        val same = streets.filter { it.tier == tier }
+        val same = streets.filter { it.tier == tier && (only == null || only(it)) }
         if (same.isEmpty()) return null
         val named = r.namedPlace?.let { LatLon(it.lat, it.lon) }
         fun lineKm(p: LatLon, row: SearchResult): Double = shape(row)?.let { lineM(it, p.lat, p.lon) / 1000.0 } ?: Double.MAX_VALUE
@@ -231,22 +252,79 @@ class SearchService(
         if (street.address?.accuracy != AddressInfo.Accuracy.STREET) return null
         val s = shape(street) ?: return null
         val order = order(at ?: LatLon(street.lat, street.lon))
-        var best: Pair<AddressHit, SearchResult>? = hitsAlong(idx, street.id, hn, s).minWithOrNull(order)?.let { it to street }
-        if (best == null) {
-            var n = 1
-            for (row in same) {
-                if (n >= ALONG_MAX_STREETS) break
-                if (row === street || row.title != street.title || row.address?.accuracy != AddressInfo.Accuracy.STREET) continue
-                if (Geo.haversineKm(street.lat, street.lon, row.lat, row.lon) > ALONG_PIECE_KM) continue   // before reading its line
-                val piece = shape(row) ?: continue
-                if (!joins(s, piece)) continue
-                n++
+        // audit F57 part 3: the street, with the piece the user stands on when the engine's rows lack it (case B3);
+        // then the road's next pieces a depth at a time (B1, B2)
+        var depth = listOfNotNull(street to s, user?.let { pieceUnder(it, street, s, same, shape) })
+        val reached = depth.mapTo(HashSet()) { it.first.id }
+        var looked = 0
+        while (depth.isNotEmpty()) {
+            var best: Pair<AddressHit, SearchResult>? = null
+            for ((row, piece) in depth) {
+                if (looked >= ALONG_MAX_PIECES) break
+                looked++
                 val h = hitsAlong(idx, row.id, hn, piece).minWithOrNull(order) ?: continue
                 if (best == null || order.compare(h, best.first) < 0) best = h to row
             }
+            best?.let { (h, row) -> return Triple(h, row, null) }
+            if (looked >= ALONG_MAX_PIECES) return null
+            depth = nextPieces(depth.map { it.second }, street, same, reached, shape)
         }
-        val (h, row) = best ?: return null
-        return Triple(h, row, null)
+        return null
+    }
+
+    /**
+     * Audit F57 part 3, case B3: the street at [user] ([SearchEngine.nearStreet]) when it is a piece of [street]'s road the
+     * engine's rows ([same]) lack: the same name, another id, its line joining [s]; as a copy of [street]'s row, or null.
+     */
+    private fun pieceUnder(user: LatLon, street: SearchResult, s: StreetShape, same: List<SearchResult>, shape: (SearchResult) -> StreetShape?):
+        Pair<SearchResult, StreetShape>? {
+        val ns = try {
+            engine.nearStreet(user.lat, user.lon)
+        } catch (_: Exception) {
+            null   // the lookup goes on without it (the exception is dropped, PV2)
+        } ?: return null
+        if (ns.id == street.id || ns.name != street.title || same.any { it.id == ns.id }) return null
+        val row = street.copy(id = ns.id, lat = ns.lat, lon = ns.lon, subtitle = ns.subtitle)
+        val piece = shape(row) ?: return null
+        return if (joins(s, piece)) row to piece else null
+    }
+
+    /**
+     * Audit F57 part 3, cases B1 and B2: the rows of [same] not yet [reached] that are the next depth of [street]'s road
+     * from the pieces [from]: the same name, STREET, within [ALONG_PIECE_KM] of the street, their line joining one of
+     * [from]; a stub (lines under [ALONG_STUB_M] in all) is passed through: its joins are followed in the same depth,
+     * itself not returned. Each row found is added to [reached].
+     */
+    private fun nextPieces(
+        from: List<StreetShape>, street: SearchResult, same: List<SearchResult>, reached: MutableSet<Long>, shape: (SearchResult) -> StreetShape?,
+    ): List<Pair<SearchResult, StreetShape>> {
+        val next = ArrayList<Pair<SearchResult, StreetShape>>()
+        val queue = ArrayDeque(from)
+        while (queue.isNotEmpty()) {
+            val a = queue.removeFirst()
+            for (row in same) {
+                if (row.id in reached || row.title != street.title || row.address?.accuracy != AddressInfo.Accuracy.STREET) continue
+                if (Geo.haversineKm(street.lat, street.lon, row.lat, row.lon) > ALONG_PIECE_KM) continue   // before reading its line
+                val piece = shape(row) ?: continue
+                if (!joins(a, piece)) continue
+                reached.add(row.id)
+                if (lengthM(piece) < ALONG_STUB_M) queue.add(piece) else next.add(row to piece)
+            }
+        }
+        return next
+    }
+
+    /** The length of a street's lines together, in metres. */
+    private fun lengthM(s: StreetShape): Double = s.lines.sumOf { l ->
+        (2 until l.size step 2).sumOf { i -> Geo.haversineKm(l[i - 2] / 1e5, l[i - 1] / 1e5, l[i] / 1e5, l[i + 1] / 1e5) } * 1000.0
+    }
+
+    /** Audit F57 part 3, case A: whether [title]'s folded words end with those of [words] (and are more of them). */
+    private fun endsWithWords(title: String, words: String?): Boolean {
+        val w = foldText(words).split(' ').filter { it.isNotEmpty() }
+        if (w.isEmpty()) return false
+        val t = foldText(title).split(' ').filter { it.isNotEmpty() }
+        return t.size > w.size && t.takeLast(w.size) == w
     }
 
     /** Item 55: how a street's answers rank (see [alongStreet]), the last step by distance from [from]. */
@@ -359,6 +437,12 @@ class SearchService(
          * the line by which answers of the same name are ranked; and how many (street, number) answers are kept.
          */
         const val ALONG_MAX_STREETS = 3
+        /**
+         * Audit F57 part 3: with no town typed, how many pieces of a road (the street included) a house number is
+         * looked along, and how short a piece's lines may be in all to be only passed through (not looked along or counted).
+         */
+        const val ALONG_MAX_PIECES = 6
+        const val ALONG_STUB_M = 100.0
         const val ALONG_JOIN_M = 40.0
         const val ALONG_PIECE_KM = 30.0
         const val ALONG_TOWN_KM = 5.0

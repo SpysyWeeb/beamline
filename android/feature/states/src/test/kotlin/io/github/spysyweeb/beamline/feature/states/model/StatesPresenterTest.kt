@@ -337,7 +337,7 @@ class StatesPresenterTest {
         val ui = StatesPresenter.present(input(job = job(JobPhase.DOWNLOADING)).copy(dialog = Dialog.CancelJob))
         assertEquals("Stop downloading Pennsylvania?", ui.dialog!!.title)
         assertEquals("The 238 MB downloaded so far are deleted.", ui.dialog!!.text)
-        assertEquals(listOf("Delete", "Keep downloading"), listOf(ui.dialog!!.confirm.label, ui.dialog!!.dismiss!!.label))
+        assertEquals(listOf("Stop and delete", "Keep downloading"), listOf(ui.dialog!!.confirm.label, ui.dialog!!.dismiss!!.label))
         assertEquals(listOf("Use a file instead", "Look at the map while you wait"), ui.bottomBar.map { it.label })
         assertEquals(StateStatus.IN_PROGRESS, ui.mapStatus["PA"])
     }
@@ -379,7 +379,8 @@ class StatesPresenterTest {
         assertEquals(listOf("Remove"), row.actions.map { it.label })
         assertEquals("Add a state", ui.addTitle)
         assertFalse(ui.available.any { it.code == "PA" })
-        assertEquals("List checked Nov 16, 2026.", ui.checkedLine)
+        assertEquals("List checked today, 7:00 AM.", ui.checkedLine) // F70: the time when it was today
+
         assertEquals("Check again", ui.checkAgain!!.label)
         assertEquals(listOf("Use a file instead"), ui.bottomBar.map { it.label })
 
@@ -402,9 +403,14 @@ class StatesPresenterTest {
         }
         val running = StatesPresenter.present(input(mode = StatesMode.MANAGE, installed = older, job = oh(JobPhase.DOWNLOADING))).onPhone.single()
         assertFalse(running.actions.single { it.label == "Update" }.enabled)
-        val addLater = { j: DownloadJob? -> StatesPresenter.present(input(mode = StatesMode.MANAGE, installed = InstalledSet(scanned = true, packs = listOf(installedPa(addresses = false))), job = j)).onPhone.single().houseNumbersAction!! }
-        assertTrue(addLater(oh(JobPhase.DONE)).enabled)
-        assertFalse(addLater(oh(JobPhase.DOWNLOADING)).enabled)
+        // F71 part 4: a greyed Update or "Add house numbers" says why, in the words the sheets use
+        assertTrue(running.note.orEmpty().contains("One state at a time. Ohio is downloading."), "${running.note}")
+        val addLater = { j: DownloadJob? -> StatesPresenter.present(input(mode = StatesMode.MANAGE, installed = InstalledSet(scanned = true, packs = listOf(installedPa(addresses = false))), job = j)).onPhone.single() }
+        assertTrue(addLater(oh(JobPhase.DONE)).houseNumbersAction!!.enabled)
+        assertNull(addLater(oh(JobPhase.DONE)).note, "nothing greyed, nothing said")
+        val busy = addLater(oh(JobPhase.DOWNLOADING))
+        assertFalse(busy.houseNumbersAction!!.enabled)
+        assertTrue(busy.note.orEmpty().contains("One state at a time. Ohio is downloading."), "${busy.note}")
         val oldVersion = StatesPresenter.present(input(mode = StatesMode.MANAGE, catalog = CatalogState.Failed(CatalogProblem.NO_NETWORK, null),
             installed = InstalledSet(scanned = true, packs = listOf(installedPa(addresses = false))))).onPhone.single()
         assertEquals("To add house numbers, remove Pennsylvania and download it again.", oldVersion.note)
@@ -511,6 +517,8 @@ class StatesPresenterTest {
         assertTrue(done.opensMap)
         val trip = StatesPresenter.notification(job(JobPhase.WAITING, wait = WaitReason.TRIP_IN_PROGRESS))
         assertEquals("It will be installed when your trip ends.", trip.text)
+        // F71 part 6: a failed download has nothing to continue
+        for (f in FailReason.entries) assertEquals("Open Beamline to see what happened.", StatesPresenter.notification(job(JobPhase.FAILED, fail = f)).text, "$f")
     }
 
     @Test
@@ -564,7 +572,7 @@ class StatesPresenterTest {
         val unreadable = StatesPresenter.present(input().copy(fileProblem = "notes.tar" to Texts.FILE_NOT_A_PACK))
         assertEquals("notes.tar can't be installed", unreadable.readyBanner!!.text)
         assertEquals("Nothing was changed on this phone.", unreadable.readyBanner!!.detail)
-        assertEquals(StatesEvent.Details, unreadable.readyBanner!!.action!!.event)
+        assertEquals(StatesEvent.Details(DetailsOf.FILE), unreadable.readyBanner!!.action!!.event)
         assertEquals("This file is not a Beamline state pack.", StatesPresenter.present(input().copy(dialog = Dialog.Details(Texts.FILE_NOT_A_PACK))).dialog!!.text)
     }
 
@@ -665,5 +673,161 @@ class StatesPresenterTest {
     fun aSelectionKnowsWhereItWasMade() {
         assertTrue(StatesPresenter.present(input(selected = "PA", selectedOnMap = true)).selectedOnMap)
         assertFalse(StatesPresenter.present(input(selected = "PA")).selectedOnMap)
+    }
+
+    /** F66 part 6: the map marks an installed state that has an update with "↻", apart from one that is up to date. */
+    @Test
+    fun theMapMarksAnUpdateApartFromInstalled() {
+        assertEquals(" ✓", StatesPresenter.mapMark(StateStatus.INSTALLED))
+        assertEquals(" ↻", StatesPresenter.mapMark(StateStatus.UPDATE_AVAILABLE))
+        assertEquals(" ↓", StatesPresenter.mapMark(StateStatus.IN_PROGRESS))
+        for (s in listOf(StateStatus.AVAILABLE, StateStatus.NOT_AVAILABLE, StateStatus.NEEDS_NEWER_APP, StateStatus.LOADING, StateStatus.UNKNOWN, null)) {
+            assertEquals("", StatesPresenter.mapMark(s), "$s")
+        }
+    }
+
+    /** F67: "Free up space" asks Android for what is missing (need less free), never for nothing or for the whole need. */
+    @Test
+    fun freeUpSpaceCarriesWhatIsMissing() {
+        // the sheet: needs about 1.9 GB (1,948,270,524 bytes), 0.8 GB free
+        val short = StatesPresenter.present(input(selected = "PA", sheet = true, free = 800_000_000)).sheet!!
+        assertEquals(StatesEvent.FreeUpSpace(1_148_270_524), short.primary!!.event)
+        // the paused card: the job's own figures (1.9 GB needed, 0.8 GB free)
+        val paused = StatesPresenter.jobUi(job(JobPhase.PAUSED, pause = PauseReason.NO_SPACE), input())
+        assertEquals(StatesEvent.FreeUpSpace(1_100_000_000), paused.actions.first { it.label == "Free up space" }.event)
+        // more free than needed by now: nothing is asked for
+        val freed = StatesPresenter.jobUi(job(JobPhase.PAUSED, pause = PauseReason.NO_SPACE).copy(freeBytes = 2_000_000_000), input())
+        assertEquals(StatesEvent.FreeUpSpace(0), freed.actions.first { it.label == "Free up space" }.event)
+    }
+
+    /** F70 part 1: after a failed update the row is an installed row again; the failed card stays until OK. */
+    @Test
+    fun aFailedUpdateLeavesTheRowAsInstalled() {
+        val older = InstalledSet(scanned = true, packs = listOf(installedPa(version = 1, addresses = false)))
+        val failed = job(JobPhase.FAILED, fail = FailReason.REJECTED, kind = JobKind.UPDATE, detail = "the bounds are not valid")
+        val ui = StatesPresenter.present(input(mode = StatesMode.MANAGE, installed = older, job = failed))
+        val row = ui.onPhone.single()
+        assertEquals("Update available · data from Nov 14, 2026 · 548 MB download", row.line)
+        assertEquals(listOf("Update", "Remove"), row.actions.map { it.label })
+        assertTrue(row.actions.all { it.enabled }, "${row.actions}")
+        assertFalse(row.note.orEmpty().contains("being updated"), "${row.note}")
+        assertEquals(StateStatus.UPDATE_AVAILABLE, row.status)
+        assertEquals(StateStatus.UPDATE_AVAILABLE, ui.mapStatus["PA"])
+        assertEquals("Pennsylvania can't be installed", ui.job!!.title)
+    }
+
+    /** F70 part 2: a paused update's row says it is paused; Remove stays off (the card has Cancel). */
+    @Test
+    fun aPausedUpdateSaysPaused() {
+        val older = InstalledSet(scanned = true, packs = listOf(installedPa(version = 1, addresses = false)))
+        val row = StatesPresenter.present(input(mode = StatesMode.MANAGE, installed = older, job = job(JobPhase.PAUSED, pause = PauseReason.USER, kind = JobKind.UPDATE))).onPhone.single()
+        assertEquals("The update of Pennsylvania is paused. Cancel the update to remove it.", row.note)
+        assertEquals("Paused · 41 %", row.line)
+        assertFalse(row.actions.single { it.label == "Remove" }.enabled)
+    }
+
+    /** F70 parts 3, 4: the Update sheet opens with house numbers as the state has them, its size is the row's, and its box is its own. */
+    @Test
+    fun theUpdateSheetStartsAsTheStateIsInstalled() {
+        val newer = catalog(pa(version = 202612011200, snapshot = "2026-12-01"))
+        fun present(pack: PackInfo, include: Boolean, sheetAddresses: Boolean? = null) = StatesPresenter.present(
+            input(mode = StatesMode.MANAGE, catalog = newer, installed = InstalledSet(scanned = true, packs = listOf(pack)), selected = "PA", sheet = true,
+                kind = SheetKind.UPDATE, include = include).copy(sheetAddresses = sheetAddresses),
+        )
+        // installed without house numbers, the setting for new states on
+        val without = present(installedPa(addresses = false), include = true)
+        assertEquals("Download: 548 MB", without.sheet!!.lines[1])
+        assertFalse(without.sheet!!.houseNumbers!!.checked)
+        assertEquals("Update available · data from Dec 1, 2026 · 548 MB download", without.onPhone.single().line, "the row's size")
+        // installed with them, the setting off
+        val with = present(installedPa(addresses = true), include = false)
+        assertEquals("Download: 579 MB", with.sheet!!.lines[1])
+        assertTrue(with.sheet!!.houseNumbers!!.checked)
+        // the box changed on this sheet: this update's choice
+        val changed = present(installedPa(addresses = false), include = false, sheetAddresses = true)
+        assertEquals("Download: 579 MB", changed.sheet!!.lines[1])
+        assertTrue(changed.sheet!!.houseNumbers!!.checked)
+    }
+
+    /** F70 parts 5, 6: Check again says that it is checking (the button off), then when the list was checked. */
+    @Test
+    fun checkAgainSaysItIsCheckingAndThenWhen() {
+        val installed = InstalledSet(scanned = true, packs = listOf(installedPa()))
+        val cached = catalog(pa(), checked = 1_794_312_000_000).view
+        val checking = StatesPresenter.present(input(mode = StatesMode.MANAGE, catalog = CatalogState.Loading(cached), installed = installed))
+        assertEquals("Checking the list…", checking.checkedLine)
+        assertFalse(checking.checkAgain!!.enabled)
+        val today = StatesPresenter.present(input(mode = StatesMode.MANAGE, catalog = catalog(pa(), checked = now - 3_600_000), installed = installed))
+        assertEquals("List checked today, 6:00 AM.", today.checkedLine)
+        assertTrue(today.checkAgain!!.enabled)
+        val before = StatesPresenter.present(input(mode = StatesMode.MANAGE, catalog = catalog(pa(), checked = 1_794_312_000_000), installed = installed))
+        assertEquals("List checked Nov 10, 2026.", before.checkedLine)
+        // a failed check keeps its line
+        assertEquals("List from Nov 10, 2026. Couldn't check for changes.",
+            StatesPresenter.present(input(mode = StatesMode.MANAGE, catalog = CatalogState.Failed(CatalogProblem.UNREACHABLE, cached), installed = installed)).checkedLine)
+    }
+
+    /** F70 part 7: cancelling an update says that the state stays as it is. */
+    @Test
+    fun cancellingAnUpdateSaysTheStateStays() {
+        val installed = InstalledSet(scanned = true, packs = listOf(installedPa(version = 1)))
+        fun dialog(kind: JobKind) = StatesPresenter.present(input(mode = StatesMode.MANAGE, installed = installed, job = job(JobPhase.DOWNLOADING, kind = kind)).copy(dialog = Dialog.CancelJob)).dialog!!
+        val d = dialog(JobKind.UPDATE)
+        assertEquals("Stop updating Pennsylvania?", d.title)
+        assertEquals("The 238 MB downloaded so far are deleted. Pennsylvania stays on this phone as it is.", d.text)
+        assertEquals(listOf("Stop and delete", "Keep downloading"), listOf(d.confirm.label, d.dismiss!!.label))
+        assertTrue(d.confirm.destructive)
+        assertEquals(d, dialog(JobKind.ADD_OPTIONAL), "house numbers being added: the same question")
+    }
+
+    /** F68 part 1: the Cancel question goes when the job can no longer be cancelled (it is being installed, or it ended). */
+    @Test
+    fun theCancelQuestionGoesWhenTheJobCanNoLongerBeCancelled() {
+        for (phase in listOf(JobPhase.INSTALLING, JobPhase.READY, JobPhase.DONE, JobPhase.FAILED)) {
+            val j = job(phase, fail = if (phase == JobPhase.FAILED) FailReason.REJECTED else null)
+            assertNull(StatesPresenter.present(input(job = j).copy(dialog = Dialog.CancelJob)).dialog, "$phase")
+        }
+        assertEquals("Stop downloading Pennsylvania?", StatesPresenter.present(input(job = job(JobPhase.DOWNLOADING)).copy(dialog = Dialog.CancelJob)).dialog!!.title)
+        // the phases with the question are those whose card offers Cancel
+        for (phase in JobPhase.entries) {
+            val j = job(phase, wait = if (phase == JobPhase.WAITING) WaitReason.NO_NETWORK else null, pause = if (phase == JobPhase.PAUSED) PauseReason.USER else null,
+                fail = if (phase == JobPhase.FAILED) FailReason.REJECTED else null)
+            assertEquals(StatesPresenter.jobUi(j, input()).actions.any { it.event == StatesEvent.Cancel }, StatesPresenter.cancellable(phase), "$phase")
+        }
+    }
+
+    /** F68 parts 2, 3: each banner's Details shows its own words, and its OK closes it alone. */
+    @Test
+    fun eachBannersDetailsAndOkAreItsOwn() {
+        val installed = InstalledSet(scanned = true, packs = listOf(installedPa(), installedPa().copy(packId = "us-oh", name = "Ohio", state = "OH")))
+        val base = input(mode = StatesMode.MANAGE, installed = installed)
+        val ready = StatesPresenter.present(base.copy(readyPackId = "us-oh", removeProblem = "us-pa" to "files are in use")).readyBanner!!
+        assertEquals("Ohio is ready.", ready.text)
+        assertEquals(StatesEvent.CloseBanner(ready = true), ready.secondary!!.event)
+        val removal = StatesPresenter.present(base.copy(removeProblem = "us-pa" to "files are in use")).readyBanner!!
+        assertEquals("Couldn't remove Pennsylvania. Nothing was changed.", removal.text)
+        assertEquals(StatesEvent.Details(DetailsOf.REMOVAL), removal.action!!.event)
+        assertEquals(StatesEvent.CloseBanner(ready = false), removal.secondary!!.event)
+        assertEquals(StatesEvent.Details(DetailsOf.FILE), StatesPresenter.present(base.copy(fileProblem = "notes.tar" to "w")).readyBanner!!.action!!.event)
+        val rejected = StatesPresenter.jobUi(job(JobPhase.FAILED, fail = FailReason.REJECTED, detail = "the bounds are not valid"), base)
+        assertEquals(StatesEvent.Details(DetailsOf.JOB), rejected.actions.first { it.label == "Details" }.event)
+    }
+
+    /** F93 part 1 (docs/architecture-downloads.md 1.1): Back on "Choose your state" is the bar's second button: Not now, or the way to the map during a download. */
+    @Test
+    fun backOnTheFirstRunScreenIsItsSecondButton() {
+        assertEquals(StatesEvent.NotNow, StatesPresenter.firstRunBack(null))
+        for (j in listOf(job(JobPhase.DOWNLOADING), job(JobPhase.PAUSED, pause = PauseReason.USER), job(JobPhase.FAILED, fail = FailReason.REJECTED))) {
+            assertEquals(StatesEvent.OpenMap, StatesPresenter.firstRunBack(j), "${j.phase}")
+        }
+    }
+
+    /** F93 part 3: under "Pennsylvania wasn't installed" the bar's second button reads "Look at the map". */
+    @Test
+    fun theFirstRunBarAfterAFailedDownloadSaysLookAtTheMap() {
+        fun second(j: DownloadJob?) = StatesPresenter.present(input(job = j)).bottomBar[1]
+        assertEquals(Action("Look at the map", StatesEvent.OpenMap), second(job(JobPhase.FAILED, fail = FailReason.REJECTED)))
+        assertEquals(Action("Look at the map while you wait", StatesEvent.OpenMap), second(job(JobPhase.DOWNLOADING)))
+        assertEquals(Action("Not now", StatesEvent.NotNow), second(null))
     }
 }

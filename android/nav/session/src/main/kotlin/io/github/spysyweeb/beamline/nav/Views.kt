@@ -5,6 +5,7 @@ import io.github.spysyweeb.beamline.api.model.GeoPoint
 import io.github.spysyweeb.beamline.api.model.Place
 import io.github.spysyweeb.beamline.api.model.PlaceSource
 import io.github.spysyweeb.beamline.api.nav.BannerView
+import io.github.spysyweeb.beamline.api.nav.FarSnap
 import io.github.spysyweeb.beamline.api.nav.FollowingView
 import io.github.spysyweeb.beamline.api.nav.LaneArrow
 import io.github.spysyweeb.beamline.api.nav.LaneMark
@@ -17,6 +18,7 @@ import io.github.spysyweeb.beamline.routing.banner.BannerRules
 import io.github.spysyweeb.beamline.routing.model.LaneBits
 import io.github.spysyweeb.beamline.routing.model.RoadFlag
 import io.github.spysyweeb.beamline.routing.model.Route
+import io.github.spysyweeb.beamline.routing.planner.RouteWarning
 
 /** :routing:banner's model as :core:api's views (the names are the same: ManeuverKind = ManeuverIcon, LaneMark = LaneMark). */
 object Views {
@@ -158,8 +160,10 @@ object Views {
     /**
      * A route as a choice card / the guided route of TripState (docs/architecture.md 2.3). Its steps are
      * in the banner's words ([steps]: [legPlaces], [lotLegs] and [lights] as the guided banners have them).
+     * Audit F89: a stop the engine tied to a road far from it is data ([RouteChoice.farSnaps]; the route
+     * sheet writes its sentence with the user's units and the stop's name), the other [warnings] their texts.
      */
-    fun choice(id: Long, typeIds: List<String>, route: Route, warnings: List<String>, rules: BannerRules,
+    fun choice(id: Long, typeIds: List<String>, route: Route, warnings: List<RouteWarning>, rules: BannerRules,
                legPlaces: List<Place> = emptyList(), lotLegs: Set<Int> = emptySet(), lights: RouteLights = RouteLights.NONE): RouteChoice {
         val geometry = route.shape.map { GeoPoint(it.lat, it.lon) }
         var end = -1
@@ -176,8 +180,9 @@ object Views {
             geometry = geometry,
             legEnds = legEnds,
             bounds = Bounds.around(geometry) ?: Bounds(0.0, 0.0, 0.0, 0.0),
-            warnings = warnings,
+            warnings = warnings.filter { it !is RouteWarning.StopSnappedFar }.map { it.userText },
             steps = steps(route, rules, geometry, legPlaces, lotLegs, lights),
+            farSnaps = warnings.filterIsInstance<RouteWarning.StopSnappedFar>().map { FarSnap(it.stopIndex, it.gapM) },
         )
     }
 

@@ -245,11 +245,16 @@ class SearchHub(
             .sortedBy { it.distanceM }
     }
 
-    /** Batch O3 ("View all"): the categories of the first installed pack with search data ([SearchEngine.categories]). */
+    /**
+     * Batch O3 ("View all"): the categories of an installed pack with search data ([SearchEngine.categories]): audit F57
+     * part 4 (0.1.44), the packs whose bounds hold [near] (where the search is ranked) first, then the rest in order.
+     */
     @Synchronized
-    fun categories(set: InstalledSet): List<CategoryInfo> {
+    fun categories(set: InstalledSet, near: GeoPoint? = null): List<CategoryInfo> {
         switchTo(set)
-        for (p in candidates(set)) {
+        val all = candidates(set)
+        val here = if (near == null) emptyList() else all.filter { it.bounds.contains(near) }
+        for (p in here + (all - here.toSet())) {
             val s = service(p) ?: continue
             return s.categories()
         }

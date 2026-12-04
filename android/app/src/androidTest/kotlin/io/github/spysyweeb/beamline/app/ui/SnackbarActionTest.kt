@@ -7,7 +7,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -79,6 +83,16 @@ class SnackbarActionTest {
     fun undoStaysWholeWithLargerText() {
         bar(411.dp, 1.3f)
         assertUndoWhole(411.dp, oneLineDp = 38.dp, wordDp = 36.dp)
+    }
+
+    /** Audit F22 part F (0.1.44, rule W4): a message card ("Location is off ...", the failed-map card) is read when it comes. */
+    @Test
+    fun aMessageCardIsALiveRegion() {
+        compose.setContent {
+            BeamlineTheme(night = false) { MessageCard("x", night = false, action = null, onDismiss = {}) }
+        }
+        val live = SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
+        compose.onNode(hasText("x") and (live or hasAnyAncestor(live)), useUnmergedTree = true).assertExists()
     }
 
     @Test

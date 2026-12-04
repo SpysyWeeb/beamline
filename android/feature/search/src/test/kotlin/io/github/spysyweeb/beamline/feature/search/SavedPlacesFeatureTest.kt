@@ -147,6 +147,11 @@ class SavedPlacesFeatureTest {
         assertEquals(Texts.NEWER_NOTICE, n.ui.value.list!!.notice)
         assertEquals(emptyList<SavedRowUi>(), n.ui.value.list!!.rows)
         assertFalse(n.ui.value.list!!.canAdd)
+        assertNull(n.ui.value.list!!.hint)
+        // audit F97 part 4 (0.1.44): OK takes the card away; its sentence stays as the list's line
+        n.onEvent(SavedEvent.NoticeDismissed)
+        assertNull(n.ui.value.list!!.notice)
+        assertEquals(Texts.NEWER_NOTICE, n.ui.value.list!!.hint)
         // a failed write
         File(dir, "w").mkdirs()
         val wf = SavedPlaces(File(dir, "w/saved-places.json"), SavedRules.bundled(), Executor { it.run() })
@@ -172,8 +177,11 @@ class SavedPlacesFeatureTest {
         assertEquals(SavedOutput.Picked(h.toPlace(), SearchMode.ADD_STOP), f.onEvent(SavedEvent.RowTapped(h.id)))
         f.openList(SearchMode.SET_START, gps)
         assertEquals(SavedOutput.Picked(h.toPlace(), SearchMode.SET_START), f.onEvent(SavedEvent.RowTapped(h.id)))
-        f.openList(null, gps)                                       // from Settings: the sheet
-        assertEquals(SavedOutput.ShowPlace(h.toPlace()), f.onEvent(SavedEvent.RowTapped(h.id)))
+        f.openList(null, gps)                                       // from Settings: the row's Edit menu over the list (audit F97)
+        assertNull(f.onEvent(SavedEvent.RowTapped(h.id)))
+        assertEquals("Home", (ui.dialog as SavedDialogUi.Menu).title)
+        assertTrue(ui.list != null)
+        f.onEvent(SavedEvent.DialogDismiss)
         f.openList(null, gps)
         assertEquals(SavedOutput.SearchToSave(SaveTarget.Work), f.onEvent(SavedEvent.SlotTapped(SavedKind.WORK)))
         assertEquals(SavedOutput.SearchToSave(SaveTarget.NewPlace), f.onEvent(SavedEvent.AddTapped))
@@ -540,13 +548,108 @@ class SavedPlacesFeatureTest {
         assertEquals("42.08418, -80.17321", (ui.dialog as SavedDialogUi.Save).placeSubtitle)
     }
 
-    /** Plan 6.2 (0.1.40): a point saved before, still named by its coordinates, is not rewritten by a street found there. */
+    /**
+     * Plan 6.2 (0.1.40), as audit F97 (0.1.44) leaves it (rule SP16): a point saved in an earlier run of the app keeps its
+     * coordinates when a street is found at it (a pin or a link opened at that same point); only a point saved or moved in
+     * this run takes the line (aConfirmBeforeTheStreetAnswerStillGetsTheStreet). A street for another point changes nothing.
+     */
     @Test
     fun aSavedPointKeepsItsCoordinatesWhenAStreetIsFound() {
         val w = done(store.save(pin(AIRPORT), SavedKind.WORK))
         assertEquals("42.08418, -80.17321", w.placeName)
-        f.streetFound(w.point, "Near West 12th Street, Erie")
-        assertEquals(w, store.work())
+        // the next run of the app: the same file, a new store and feature
+        val again = SavedPlaces(File(dir, "saved-places.json"), SavedRules.bundled(), Executor { it.run() })
+        val next = SavedPlacesFeature(again, recents, installed, MutableStateFlow(units), scope)
+        assertEquals(w, again.work())
+        next.streetFound(AIRPORT, "Near West 12th Street, Erie")
+        assertEquals(w, again.work())
+        next.streetFound(ZOO, "Near West 38th Street, Erie")
+        assertEquals(w, again.work())
+    }
+
+    /**
+     * Audit F97 part 3: a point picked or found at full precision ("Use my position", a map tap) is saved at its point
+     * rounded to 6 decimals but named by the text of the unrounded point; the street found for the saved point still
+     * names it, whichever way the fifth decimal rounds.
+     */
+    @Test
+    fun aConfirmWithAFullPrecisionPointStillGetsTheStreet() {
+        val p = GeoPoint(42.1293449, -80.0851)
+        f.startMapPick(SaveTarget.Home)
+        f.onMapTap(p, null, 17.0)
+        f.onEvent(SavedEvent.PickConfirm)
+        val h = store.home()!!
+        assertEquals("42.12934, -80.08510", h.placeName)
+        assertEquals(GeoPoint(42.129345, -80.0851), h.point)
+        f.streetFound(h.point, "Near State Street, Erie")
+        assertEquals("Near State Street, Erie", store.home()!!.placeName)
+        assertEquals(h.id, store.home()!!.id)
+    }
+
+    /** Audit F97 part 3 (0.1.44): "Set home" tapped before the street answer came: Home takes the street when it comes. */
+    @Test
+    fun aConfirmBeforeTheStreetAnswerStillGetsTheStreet() {
+        f.startMapPick(SaveTarget.Home)
+        f.onMapTap(ZOO, null, 17.0)
+        val ended = f.onEvent(SavedEvent.PickConfirm) as SavedOutput.PickEnded
+        assertEquals("42.09710, -80.07578", ended.place!!.placeName)
+        f.streetFound(ZOO, "Near West 38th Street, Erie")
+        val h = store.home()!!
+        assertEquals("Near West 38th Street, Erie", h.placeName)
+        assertEquals(ended.place!!.id, h.id)
+        assertEquals(SavedKind.HOME, h.kind)
+        assertEquals(ZOO, h.point)
+        // a place named by the user keeps its name; a named place is never rewritten
+        val q = other("Quokka Shop", pin(AIRPORT))
+        f.streetFound(AIRPORT, "Near West 12th Street, Erie")
+        assertEquals("Quokka Shop", store.byId(q.id)!!.name)
+        assertEquals("Near West 12th Street, Erie", store.byId(q.id)!!.placeName)
+        val m = other("Mall", mallPlace)
+        f.streetFound(MALL, "Near Peach Street, Erie")
+        assertEquals(m, store.byId(m.id))
+    }
+
+    /** Audit F97 part 1 (0.1.44): zooming in after the tap turns the confirm on; zooming out again never turns it off. */
+    @Test
+    fun zoomingInAfterTheTapTurnsTheButtonOn() {
+        f.startMapPick(SaveTarget.Home)
+        f.onMapZoom(17.0)                                            // no point yet: nothing
+        assertFalse(ui.mapPick!!.canConfirm)
+        f.onMapTap(ZOO, null, 14.0)
+        assertEquals("Zoom in to choose the exact spot.", ui.mapPick!!.problem)
+        assertFalse(ui.mapPick!!.canConfirm)
+        f.onMapZoom(17.0)
+        assertNull(ui.mapPick!!.problem)
+        assertTrue(ui.mapPick!!.canConfirm)
+        f.onMapZoom(12.0)
+        assertTrue(ui.mapPick!!.canConfirm)
+    }
+
+    /** Audit F97 part 2 (0.1.44): a point outside every state says only "Add this state ..."; one off the routing tiles the note. */
+    @Test
+    fun aPointOutsideEveryStateShowsOneLine() {
+        f.startMapPick(SaveTarget.Home)
+        f.onMapTap(GeoPoint(41.4993, -81.6944), null, 17.0)
+        assertEquals("Add this state to choose a point here.", ui.mapPick!!.problem)
+        assertNull(ui.mapPick!!.note)
+        f.onMapTap(PITTSBURGH, null, 17.0)
+        assertNull(ui.mapPick!!.problem)
+        assertEquals("Outside the installed maps", ui.mapPick!!.note)
+    }
+
+    /** Audit F46 (0.1.44): a tap outside closes the Edit menu and a question, never Save place or Rename. */
+    @Test
+    fun onlyTheMenuAndAQuestionCloseOnATapOutside() {
+        val q = other("Quokka Shop", mallPlace)
+        f.openEdit(q.id)
+        assertTrue(scrimDismisses(ui.dialog as SavedDialogUi.Menu))
+        f.onEvent(SavedEvent.MenuChosen(EditAction.RENAME))
+        assertFalse(scrimDismisses(ui.dialog as SavedDialogUi.Rename))
+        f.openEdit(q.id)
+        f.onEvent(SavedEvent.MenuChosen(EditAction.DELETE))
+        assertTrue(scrimDismisses(ui.dialog as SavedDialogUi.Confirm))
+        f.openSave(museumPlace)
+        assertFalse(scrimDismisses(ui.dialog as SavedDialogUi.Save))
     }
 
     @Test

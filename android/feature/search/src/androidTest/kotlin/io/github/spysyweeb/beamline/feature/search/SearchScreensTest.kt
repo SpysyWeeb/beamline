@@ -24,6 +24,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.platform.SoftwareKeyboardController
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -717,8 +721,8 @@ class SearchScreensTest {
         compose.runOnUiThread { content = { SearchScreen(f1.ui.value, {}) }; night = false; fontScale = 1.3f }
         compose.waitForIdle()
         compose.onNodeWithTag(SHORTCUTS_FADE_TAG).assertExists()
-        compose.onNodeWithTag(VIEW_ALL_TAG).performScrollTo().assertIsDisplayed()
-        // performScrollTo stops when View all shows, 12 dp short of the row's end: scroll to the real end
+        // audit F50 (0.1.44): "View all" stays in sight at the row's end; the chips scroll to their real end beside it
+        compose.onNodeWithTag(VIEW_ALL_TAG).assertIsDisplayed()
         compose.onNodeWithTag(SHORTCUTS_ROW_TAG).performSemanticsAction(SemanticsActions.ScrollBy) { it(100_000f, 0f) }
         compose.waitForIdle()
         compose.onNodeWithTag(VIEW_ALL_TAG).assertIsDisplayed()
@@ -762,6 +766,122 @@ class SearchScreensTest {
         compose.waitForIdle()
         val fade = compose.onNodeWithTag(SHORTCUTS_FADE_TAG).getUnclippedBoundsInRoot()
         assertTrue("fade right ${fade.right}", fade.right <= box.left + 592.dp)
+    }
+
+    // ---------------------------------------------------------------- 0.1.44: audit F49, F50, F98
+
+    /** Audit F49 (0.1.44): the X on a recent removes it and shows "Removed from recent places" with Undo; Undo puts it back. */
+    @Test
+    fun aRemovedRecentShowsUndo() {
+        val recents = RecentPlaces(File(work, "recents9.json"))
+        recents.add(Place("Erie Zoo", zoo, PlaceSource.SEARCH, "423 West 38th Street, Erie", "zoo", 4, "us-pa"))
+        recents.add(art.copy(searchId = 3, packId = "us-pa"))
+        awaitStoreWrites()
+        val f = SearchFeature(installed(), recents, store("remove"), units, scope, Dispatchers.Unconfined, Quiet)
+        f.open(SearchMode.GO_TO, gps)
+        show { SearchScreen(f.ui.collectAsState().value, { f.onEvent(it) }) }
+        compose.onNodeWithContentDescription("Remove Erie Art Museum from recent places").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag(UNDO_BAR_TAG).assertIsDisplayed()
+        compose.onNodeWithText("Removed from recent places").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Remove Erie Art Museum from recent places").assertDoesNotExist()
+        compose.onNodeWithText("Undo").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Remove Erie Art Museum from recent places").assertExists()
+        assertEquals(listOf("Erie Art Museum", "Erie Zoo"), recents.places.value.map { it.name })
+        compose.onNodeWithTag(UNDO_BAR_TAG).assertDoesNotExist()
+    }
+
+    /** Audit F50 part 1b (0.1.44): where Enter puts nothing on the map (Choose start), the Search key closes the keyboard. */
+    @Test
+    fun theSearchKeyClosesTheKeyboardWhereEnterDoesNothing() {
+        val events = ArrayList<SearchEvent>()
+        var hides = 0
+        val keyboard = object : SoftwareKeyboardController {
+            override fun show() {}
+            override fun hide() { hides++ }
+        }
+        val ui = SearchUi(mode = SearchMode.SET_START, query = "coffee", phase = SearchPhase.RESULTS, title = "Choose start", focusField = true)
+        show { CompositionLocalProvider(LocalSoftwareKeyboardController provides keyboard) { SearchScreen(ui, { events.add(it) }) } }
+        compose.onNode(hasSetTextAction()).performImeAction()
+        compose.waitForIdle()
+        assertEquals(1, hides)
+        assertEquals(listOf<SearchEvent>(SearchEvent.Submit), events)
+    }
+
+    /** Audit F50 part 4 (0.1.44): "View all" is in sight without scrolling, at font 1.0 and 1.3, with the first chip. */
+    @Test
+    fun viewAllShowsWithoutScrolling() {
+        val f = SearchFeature(installed(), RecentPlaces(File(work, "recents10.json")), store("viewall"), units, scope, Dispatchers.Unconfined, Quiet)
+        f.open(SearchMode.GO_TO, gps)
+        val first = f.ui.value.shortcuts.first().label
+        for (fs in listOf(1.0f, 1.3f)) {
+            compose.runOnUiThread { content = { SearchScreen(f.ui.value, {}) }; night = false; fontScale = fs }
+            compose.waitForIdle()
+            compose.onNodeWithTag(VIEW_ALL_TAG).assertIsDisplayed()
+            compose.onNodeWithContentDescription(first).assertIsDisplayed()
+        }
+    }
+
+    /** Audit F50 part 5 (0.1.44): saving with a weak fix shows "Use my position" greyed and off, with the reason. */
+    @Test
+    fun aWeakFixShowsTheGreyedPositionRow() {
+        val events = ArrayList<SearchEvent>()
+        val f = SearchFeature(installed(), RecentPlaces(File(work, "recents11.json")), store("weak"), units, scope, Dispatchers.Unconfined, Quiet)
+        f.openToSave(SaveTarget.Work, gps.copy(accuracyM = 100.0))
+        assertEquals("Your position is not precise enough yet", f.ui.value.useMyPositionNote)
+        show { SearchScreen(f.ui.value, { events.add(it) }) }
+        compose.onNodeWithText(Texts.USE_MY_POSITION).assertIsDisplayed().assertIsNotEnabled()
+        compose.onNodeWithText("Your position is not precise enough yet", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText(Texts.USE_MY_POSITION).performClick()
+        assertTrue(events.toString(), events.none { it == SearchEvent.UseMyPosition })
+        bothThemes("search-save-weak-fix") { SearchScreen(f.ui.value, {}) }
+    }
+
+    /** Audit F50 part 6 (0.1.44): a recent shop says whether it is open, as any other row (screenshot). */
+    @Test
+    fun aRecentShowsItsHours() {
+        val recents = RecentPlaces(File(work, "recents12.json"))
+        recents.add(art.copy(searchId = 3, packId = "us-pa"))
+        awaitStoreWrites()
+        val open = object : PackSearcher by Quiet {
+            override fun detailsOf(set: InstalledSet, packId: String, id: Long, name: String, point: GeoPoint) =
+                io.github.spysyweeb.beamline.search.PoiDetails("Mo-Su 00:00-24:00", null, null)
+        }
+        val f = SearchFeature(installed(), recents, store("hours"), units, scope, Dispatchers.Unconfined, open)
+        f.open(SearchMode.GO_TO, gps)
+        waitFor(f) { it.recents.firstOrNull()?.hours != null }
+        assertNotNull(f.ui.value.recents[0].hours)
+        bothThemes("search-start-recent-hours") { SearchScreen(f.ui.value, {}) }
+    }
+
+    /** Audit F98 (0.1.44): on its side the saved list keeps clear of a camera hole and a side bar, its rows no wider than 600 dp. */
+    @Test
+    fun theSavedListKeepsClearOfTheSidesAndCapsItsRows() {
+        val s = store("sides")
+        s.save(mall, SavedKind.OTHER, "Quokka Shop")
+        val f = SavedPlacesFeature(s, RecentPlaces(File(work, "recents13.json")), installed(), units, scope)
+        f.openList(null, gps)
+        val land = "land"
+        compose.runOnUiThread {
+            content = {
+                Box(Modifier.requiredSize(891.dp, 411.dp).testTag(land)) {
+                    SavedPlacesContent(f.ui.value.list!!, {}, Modifier, sideInsets = WindowInsets(left = 32.dp, right = 48.dp))
+                }
+            }
+            night = false; fontScale = null
+        }
+        compose.waitForIdle()
+        val box = compose.onNodeWithTag(land).getUnclippedBoundsInRoot()
+        val back = compose.onNodeWithContentDescription(Texts.BACK).getUnclippedBoundsInRoot()
+        assertTrue("Back at ${back.left - box.left}", back.left - box.left >= 32.dp - 0.5.dp)
+        val edit = compose.onNodeWithContentDescription("Edit Quokka Shop").getUnclippedBoundsInRoot()
+        assertTrue("Edit ends at ${edit.right - box.left}", edit.right <= box.right - 48.dp + 0.5.dp)
+        // the switch's row spans the list: no wider than 600 dp, at its start
+        val row = compose.onNodeWithContentDescription("Show on the map").getUnclippedBoundsInRoot()
+        assertTrue("the row is ${row.right - row.left} wide", row.right - row.left <= 600.dp + 0.5.dp)
+        assertTrue("the row starts at ${row.left - box.left}", row.left - box.left >= 32.dp - 0.5.dp)
+        assertTrue("Edit ${edit.right} within 600 dp of the list's start", edit.right - (box.left + 32.dp) <= 600.dp + 0.5.dp)
     }
 
     // ---------------------------------------------------------------- PV8: the keyboard does not learn

@@ -45,6 +45,10 @@ class AlongStreetTest {
         val flynnRange: Boolean = true, val flynnPoint: Boolean = false, val otherNameRange: Boolean = false,
         val nextRange: Boolean = true, val northRange: Boolean = true, val southRange: Boolean = false, val routeCrossing: Boolean = false,
         val crossPoint: Boolean = false,
+        /** Audit F57 part 3: a place "Pike" (the parser then takes "pike" for a town), and a house 120 of "Example Pike" by row 109. */
+        val pikeTown: Boolean = false, val pikePoint: Boolean = false,
+        /** Audit F57 part 3: the "Example Long Road" piece (120-127) along whose line a census range covers 100-198. */
+        val longRange: Long? = null,
     )
 
     private var made = 0
@@ -176,9 +180,29 @@ class AlongStreetTest {
             "INSERT INTO street VALUES (111, 1, 1700, 11, 'example church rd')",
             "INSERT INTO street_line VALUES (111, X'${hex(lineBlob(listOf(41.75 to -77.45, 41.75 to -77.43)))}')",
             "INSERT INTO entry_rtree VALUES (111, 41.75, 41.75, -77.45, -77.43)",
+            *longRoad.flatMap { (id, p) ->
+                val (la, w, e) = p
+                listOf(
+                    "INSERT INTO entry VALUES ($id, 2, 'Example Long Road', 'example long road', NULL, 'residential', $la, ${(w + e) / 2}, 0.3, NULL, NULL, NULL, 'Example County')",
+                    "INSERT INTO street VALUES ($id, 1, 300, $id, 'example long rd')",
+                    "INSERT INTO street_line VALUES ($id, X'${hex(lineBlob(listOf(la to w, la to e)))}')",
+                    "INSERT INTO entry_rtree VALUES ($id, $la, $la, $w, $e)",
+                )
+            }.toTypedArray(),
         )
         return f
     }
+
+    /**
+     * Audit F57 part 3: "Example Long Road" in pieces end to end along 41.45 N, each about 330 m (120 to 124, then 126),
+     * with a 50 m stub (125) between 124 and 126 (126 starts 50 m past 124's end: joined only through the stub); 127, a
+     * road of the name 3.3 km south, joins none of them. Entry id to (lat, west end, east end).
+     */
+    private val longRoad = linkedMapOf(
+        120L to Triple(41.45, -77.620, -77.616), 121L to Triple(41.45, -77.616, -77.612), 122L to Triple(41.45, -77.612, -77.608),
+        123L to Triple(41.45, -77.608, -77.604), 124L to Triple(41.45, -77.604, -77.600), 125L to Triple(41.45, -77.600, -77.5994),
+        126L to Triple(41.45, -77.5994, -77.5954), 127L to Triple(41.42, -77.620, -77.616),
+    )
 
     /**
      * The address file: localities 1 (the neighbouring town's ZIP 16999, Othertown), 2 (Exampleton's own ZIP 16998) and 3
@@ -324,6 +348,19 @@ class AlongStreetTest {
             sql += "INSERT INTO addresses VALUES (6, 30, '120', 120, NULL, ${e6(41.5004)}, ${e6(-77.6121)}, 'nad')"
             sql += "INSERT INTO edges VALUES (1030, X'${hex(edgeBlob(lat0 to -77.612, lat0 to -77.612))}')"
             sql += "INSERT INTO ranges VALUES (30, 30, 1030, 'L', 100, 198, 100, 198, 'E', 'tiger')"
+        }
+        if (x.pikeTown) sql += "INSERT INTO places VALUES ('pike', 'Pike', 'municipality', NULL, '42999', 5)"
+        if (x.pikePoint) {
+            // "Example Pike" under its own name in Outer Township (Boroughton's mail), its house 120 30 m north of row 109
+            sql += "INSERT INTO streets VALUES (61, 'Example Pike', 'example pike', 'example', 6, 1, 0, ${e6(41.70027)}, ${e6(-77.6)})"
+            sql += "INSERT INTO addresses VALUES (12, 61, '120', 120, NULL, ${e6(41.70027)}, ${e6(-77.6)}, 'nad')"
+        }
+        x.longRange?.let { id ->
+            // the census range of "Example Long Rd" 3 m north of piece [id]'s line, 100-198 even on its right (south) side
+            val (la, w, e) = longRoad.getValue(id)
+            sql += "INSERT INTO streets VALUES (80, 'Example Long Rd', 'example long rd', 'example long', 2, 0, 1, ${e6(la)}, ${e6((w + e) / 2)})"
+            sql += "INSERT INTO edges VALUES (1080, X'${hex(edgeBlob(la + 0.00003 to w, la + 0.00003 to e))}')"
+            sql += "INSERT INTO ranges VALUES (80, 80, 1080, 'R', 100, 198, 100, 198, 'E', 'tiger')"
         }
         if (x.otherNameRange) {
             sql += "INSERT INTO edges VALUES (1005, X'${hex(edgeBlob(41.49998 to west, 41.49998 to east))}')"
@@ -880,6 +917,110 @@ class AlongStreetTest {
             val plain = SearchResponse("example flinn road", emptyList(), listOf(street().copy(address = null)), 1.0, null, false)
             assertSame(plain, s.withAddress(plain, 41.501, -77.615, 10))
             assertNull(s.withAddress(plain, 41.501, -77.615, 10).houseNumber)
+        }
+    }
+
+    /** Audit F57 part 3: a row of "Example Long Road" as the engine gives it (its point the middle of its line). */
+    private fun long(id: Long): SearchResult {
+        val (la, w, e) = longRoad.getValue(id)
+        return street(id = id, name = "Example Long Road", lat = la, lon = (w + e) / 2)
+    }
+
+    /** Where the census range along piece [id] puts 120: 20/98 of the way east, 10 m south of the edge 3 m north of the line. */
+    private fun longEstimate(id: Long): Pair<Double, Double> {
+        val (la, w, e) = longRoad.getValue(id)
+        return (la + 0.00003 - 10 / 111_195.0) to (w + 20.0 / 98.0 * (e - w))
+    }
+
+    /**
+     * Audit F57 part 3, case A: "120 example pike" with a place "Pike" in the state: the parser takes "pike" for the town,
+     * which locates nothing; the engine named no place, and "Example Pike" ends with the words: the number is looked up
+     * along the street shown, as with no town typed (today the bare street, "Street only").
+     */
+    @Test
+    fun aStreetNameEndingInATownsNameIsStillLookedAlong() {
+        service(Extra(pikeTown = true, pikePoint = true)).use { s ->
+            assertEquals("pike", s.addresses!!.parse("120 example pike").city)
+            val engine = response("120 example pike", street(id = 108, name = "Example Pike", lat = 41.7, lon = -77.6175),
+                street(id = 109, name = "Example Pike", lat = 41.7, lon = -77.605))
+            val a = s.withAddress(engine, 41.7003, -77.6, 10).results[0]
+            assertEquals("120 Example Pike", a.title)
+            assertEquals(AddressInfo("120", "Example Pike", AddressInfo.Accuracy.POINT, null, false), a.address)
+            assertTrue(metres(a, 41.70027, -77.6) < 0.5)
+        }
+    }
+
+    /** Audit F57 part 3, case A: a real town typed after the street (Fartown, far away) is never read as the street's end. */
+    @Test
+    fun aRealTownTypedIsNotTakenForTheStreetsEnd() {
+        service(Extra(pikeTown = true, pikePoint = true)).use { s ->
+            assertEquals("fartown", s.addresses!!.parse("120 example pike fartown").city)
+            val engine = response("120 example pike fartown", street(id = 108, name = "Example Pike", lat = 41.7, lon = -77.6175),
+                street(id = 109, name = "Example Pike", lat = 41.7, lon = -77.605))
+            val r = s.withAddress(engine, 41.7003, -77.6, 10)
+            assertEquals(108L, r.results[0].id)
+            assertTrue(r.results.none { it.tier == AddressIndex.MATCH_ALONG })
+        }
+    }
+
+    /** Audit F57 part 3, case B1/B2: the road's pieces are followed from piece to piece: the range on the third counts. */
+    @Test
+    fun theThirdPieceOfTheRoadCounts() {
+        service(Extra(longRange = 122)).use { s ->
+            val engine = response("120 example long road", long(120), long(121), long(122), poi())
+            val a = s.withAddress(engine, 41.4502, -77.618, 10).results[0]
+            assertEquals(SearchResult.Kind.ADDRESS, a.kind)
+            assertEquals("120 Example Long Road", a.title)
+            assertEquals(AddressInfo.Accuracy.INTERPOLATED, a.address?.accuracy)
+            val (la, lo) = longEstimate(122)
+            assertTrue(metres(a, la, lo) < 2.0, "${metres(a, la, lo)} m")
+        }
+    }
+
+    /**
+     * Audit F57 part 3: a stub under 100 m is passed through, not looked along or counted: the range on the sixth piece
+     * of real length (126, past the stub 125) is reached within the six pieces looked along.
+     */
+    @Test
+    fun aStubDoesNotUseUpAPiece() {
+        service(Extra(longRange = 126)).use { s ->
+            val engine = response("120 example long road", long(120), long(121), long(122), long(123), long(124), long(125), long(126))
+            val a = s.withAddress(engine, 41.4502, -77.618, 10).results[0]
+            assertEquals("120 Example Long Road", a.title)
+            assertEquals(AddressInfo.Accuracy.INTERPOLATED, a.address?.accuracy)
+            val (la, lo) = longEstimate(126)
+            assertTrue(metres(a, la, lo) < 2.0, "${metres(a, la, lo)} m")
+        }
+    }
+
+    /**
+     * Audit F57 part 3, case B3: the user stands on piece 121, which the engine's answer lacks (it lists only its neighbour
+     * 120): that piece is looked along with the street, and its range answers.
+     */
+    @Test
+    fun thePieceTheUserStandsOnCountsWhenTheAnswerLacksIt() {
+        service(Extra(longRange = 121)).use { s ->
+            val engine = response("120 example long road", long(120), poi())
+            val a = s.withAddress(engine, 41.4501, -77.614, 10).results[0]
+            assertEquals(SearchResult.Kind.ADDRESS, a.kind)
+            assertEquals("120 Example Long Road", a.title)
+            val (la, lo) = longEstimate(121)
+            assertTrue(metres(a, la, lo) < 2.0, "${metres(a, la, lo)} m")
+            assertEquals(listOf(120L, 5000L), s.withAddress(engine, 41.4501, -77.614, 10).results.drop(1).map { it.id })
+        }
+    }
+
+    /**
+     * Audit F57 part 3: a road of the name 3.3 km south (127), its range covering 120, joins none of the pieces: never looked
+     * along, not when the list shows it, nor when the user stands on it and the answer lacks it.
+     */
+    @Test
+    fun aRoadOfTheNameElsewhereStillNeverAnswers() {
+        service(Extra(longRange = 127)).use { s ->
+            val shown = response("120 example long road", long(120), long(121), long(122), long(127))
+            assertSame(shown.results, s.withAddress(shown, 41.4502, -77.618, 10).results)
+            val lacks = response("120 example long road", long(120), long(121))
+            assertSame(lacks.results, s.withAddress(lacks, 41.4201, -77.618, 10).results)
         }
     }
 }

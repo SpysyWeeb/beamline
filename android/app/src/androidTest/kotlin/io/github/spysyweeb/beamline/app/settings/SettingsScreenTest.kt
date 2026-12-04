@@ -1,8 +1,14 @@
 package io.github.spysyweeb.beamline.app.settings
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
@@ -17,12 +23,15 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.spysyweeb.beamline.app.online.OnlineSettings
@@ -55,18 +64,21 @@ class SettingsScreenTest {
     private var driving by mutableStateOf(false)
     private val changes = mutableListOf<String>()
 
-    private fun show(appUpdateReady: Boolean = false, appUpdateLine: String = "Up to date") = compose.setContent {
+    private fun show(appUpdateReady: Boolean = false, appUpdateLine: String = "Up to date", safe: WindowInsets? = null) = compose.setContent {
         BeamlineTheme(night = false) {
-            SettingsScreen(
-                store = store, write = {}, driving = driving,
-                onSavedPlaces = { changes += "saved places" }, onStates = { changes += "states" },
-                online = online, onOnline = { changes += "online $it" }, onContributeOsm = { changes += "osm $it" },
-                onCheckMapUpdates = { changes += "map updates $it" }, appUpdates = true, onCheckAppUpdates = { changes += "app updates $it" },
-                appUpdateLine = appUpdateLine, onCheckAppNow = { changes += "check now" }, appUpdateReady = appUpdateReady,
-                onInstallApp = { changes += "install" }, reportsText = "None yet", accountName = null, signingIn = false,
-                onSignIn = { changes += "sign in" }, onSignOut = { changes += "sign out" }, onReports = { changes += "reports" },
-                onAbout = { changes += "about" }, onBack = { changes += "back" },
-            )
+            // audit F98: with [safe], a phone on its side (891 x 411 dp) with those insets
+            Box(if (safe == null) Modifier else Modifier.requiredSize(891.dp, 411.dp).testTag("screen")) {
+                SettingsScreen(
+                    store = store, write = {}, driving = driving,
+                    onSavedPlaces = { changes += "saved places" }, onStates = { changes += "states" },
+                    online = online, onOnline = { changes += "online $it" }, onContributeOsm = { changes += "osm $it" },
+                    onCheckMapUpdates = { changes += "map updates $it" }, appUpdates = true, onCheckAppUpdates = { changes += "app updates $it" },
+                    appUpdateLine = appUpdateLine, onCheckAppNow = { changes += "check now" }, appUpdateReady = appUpdateReady,
+                    onInstallApp = { changes += "install" }, reportsText = "None yet", accountName = null, signingIn = false,
+                    onSignIn = { changes += "sign in" }, onSignOut = { changes += "sign out" }, onReports = { changes += "reports" },
+                    onAbout = { changes += "about" }, onBack = { changes += "back" }, safe = safe ?: WindowInsets.safeDrawing,
+                )
+            }
         }
     }
 
@@ -75,6 +87,23 @@ class SettingsScreenTest {
 
     private fun signIn() = compose.onNode(hasText(OnlineTexts.SIGN_IN) and hasClickAction())
     private fun bar() = compose.onNodeWithTag("settings-reason")
+
+    /**
+     * Audit F98 (0.1.44, rule W4): on its side Settings keeps inside the safe drawing area (a camera hole at the left, the
+     * navigation bar at the right) and caps its rows at 600 dp; it started at 16 dp and ran about 859 dp wide.
+     */
+    @Test
+    fun settingsKeepsClearOfTheSidesAndCapsItsRows() {
+        show(safe = WindowInsets(left = 32.dp, top = 24.dp, right = 48.dp))
+        val px = 0.5.dp
+        val screen = compose.onNodeWithTag("screen").getUnclippedBoundsInRoot()
+        val back = compose.onNodeWithContentDescription("Back").getUnclippedBoundsInRoot()
+        assertTrue("Back starts at ${back.left - screen.left}", back.left >= screen.left + 32.dp - px)
+        val row = compose.onNodeWithTag("switch-online").getUnclippedBoundsInRoot()
+        assertTrue("the row starts at ${row.left - screen.left}", row.left >= screen.left + 32.dp - px)
+        assertTrue("the row ends ${screen.right - row.right} before the right edge", row.right <= screen.right - 48.dp + px)
+        assertTrue("the row is ${row.right - row.left} wide", row.right - row.left <= 600.dp + px)
+    }
 
     @Test
     fun rowsThatNeedOnlineFeaturesSayWhyAndATapSaysItAgain() {

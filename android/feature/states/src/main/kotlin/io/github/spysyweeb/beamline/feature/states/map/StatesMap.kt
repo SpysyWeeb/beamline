@@ -22,6 +22,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.PathFillType
@@ -37,6 +38,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.spysyweeb.beamline.feature.states.model.StateStatus
+import io.github.spysyweeb.beamline.feature.states.model.StatesPresenter
 import io.github.spysyweeb.beamline.feature.states.model.Texts
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
@@ -57,6 +59,8 @@ class StatesMapView internal constructor(private val width: Float, private val h
 
     /** P25: the selection the map last showed (zoomed to, or chose not to); it acts once per selection, not again when its list entry comes back into view. */
     internal var shownSelection: String? = null
+    /** F66: the selectedSeq [shownSelection] came with: a new one is a new selection of the same state. */
+    internal var shownSeq: Int = 0
 
     /** Back to the whole country (1x, centred). */
     suspend fun wholeCountry() {
@@ -88,6 +92,8 @@ fun StatesMap(
     description: String = Texts.MAP_DESCRIPTION,
     /** False: the selection was made on the map; it is outlined, not zoomed (P25). */
     zoomToSelection: Boolean = true,
+    /** F66: StatesUi.selectedSeq: a new value is a new selection, the same state again included. */
+    selectedSeq: Int = 0,
 ) {
     val density = LocalDensity.current
     val paths = remember(shapes) {
@@ -134,11 +140,13 @@ fun StatesMap(
         val dpPx = with(density) { 1.dp.toPx() }
 
         // A selection from the list: zoom to the state's box at 60 % of the card.
-        LaunchedEffect(selected) {
+        LaunchedEffect(selected, selectedSeq) {
             val code = selected
-            if (code == view.shownSelection) return@LaunchedEffect // shown already (the list entry came back into view)
+            // shown already (the list entry came back into view); F66: the same state selected again zooms again
+            if (code == view.shownSelection && selectedSeq == view.shownSeq) return@LaunchedEffect
             val before = view.shownSelection
             view.shownSelection = code
+            view.shownSeq = selectedSeq
             if (code == null) { // P12: a search hid the selected state
                 if (before != null) view.wholeCountry()
                 return@LaunchedEffect
@@ -177,15 +185,20 @@ fun StatesMap(
                                 mine = abs(1 - zoomSum) * event.calculateCentroidSize(useCurrent = false) > slop ||
                                     (panSum.getDistance() > slop && (view.zoomedIn || fingers > 1))
                             }
+                            // under the fingers, at the zoom before. Audit F66: the last finger's lift has none (no finger
+                            // is down both before and after it); used, it set the centre to NaN and the map went blank
+                            val centroid = event.calculateCentroid(useCurrent = false)
                             if (mine) {
-                                val before = zoom.value
-                                val after = (before * zoomChange).coerceIn(1f, 8f)
-                                val f = toMap(event.calculateCentroid(useCurrent = false)) // under the fingers, at the zoom before
-                                centerX = clampX(zoomAbout(cx(), f.x, before, after) - panChange.x / (fit * after), after)
-                                centerY = clampY(zoomAbout(cy(), f.y, before, after) - panChange.y / (fit * after), after)
-                                // UNDISPATCHED: the next event reads the new zoom (a launched snapTo could still be pending)
-                                scope.launch(start = CoroutineStart.UNDISPATCHED) { zoom.snapTo(after) }
-                                event.changes.forEach { if (it.positionChanged()) it.consume() }
+                                if (centroid.isSpecified) {
+                                    val before = zoom.value
+                                    val after = (before * zoomChange).coerceIn(1f, 8f)
+                                    val f = toMap(centroid)
+                                    centerX = clampX(zoomAbout(cx(), f.x, before, after) - panChange.x / (fit * after), after)
+                                    centerY = clampY(zoomAbout(cy(), f.y, before, after) - panChange.y / (fit * after), after)
+                                    // UNDISPATCHED: the next event reads the new zoom (a launched snapTo could still be pending)
+                                    scope.launch(start = CoroutineStart.UNDISPATCHED) { zoom.snapTo(after) }
+                                    event.changes.forEach { if (it.positionChanged()) it.consume() }
+                                }
                             } else if (awaitPointerEvent(PointerEventPass.Final).changes.any { it.isConsumed }) {
                                 break // the list took the drag
                             }
@@ -251,11 +264,7 @@ fun StatesMap(
             for (s in shapes.states) {
                 val wideDp = (s.box[2] - s.box[0]) * scale / dpPx
                 if (wideDp < 28f) continue
-                val mark = when (status[s.code]) { // UNKNOWN and LOADING: as AVAILABLE, without a mark
-                    StateStatus.INSTALLED, StateStatus.UPDATE_AVAILABLE -> " ✓"
-                    StateStatus.IN_PROGRESS -> " ↓"
-                    else -> ""
-                }
+                val mark = StatesPresenter.mapMark(status[s.code]) // UNKNOWN and LOADING: as AVAILABLE, without a mark
                 val x = wPx / 2 + (s.labelX - ccx) * scale
                 val y = hPx / 2 + (s.labelY - ccy) * scale + paint.textSize / 3
                 drawContext.canvas.nativeCanvas.drawText(s.code + mark, x, y, paint)

@@ -220,6 +220,53 @@ class RobustnessTest {
         }
     }
 
+    /**
+     * Audit F37 and F89 part 4 (rule C3): a change that fails unexpectedly is undone, and its notice offers Retry only while a
+     * re-route runs, the one phase in which Retry does something.
+     */
+    @Test
+    fun `a change that fails unexpectedly offers Retry only while a re-route runs`() = runTest {
+        var closeFails = false
+        // the guided route's follower fails when it is closed for the changed route: the new route cannot be installed
+        val h = Harness(this, followers = { route, rules ->
+            object : RouteFollower by GeometricFollower(route.route, rules) {
+                override fun close() {
+                    if (closeFails) throw IllegalStateException("follower close failed")
+                }
+            }
+        })
+        try {
+            h.guideExit24()
+            h.drive(1000.0, 1100.0)
+            closeFails = true
+            h.send(NavIntent.AddStop(PEACH_STOP))
+            assertEquals(listOf(IllegalStateException::class.java.name), h.session.core.failures)
+            h.session.core.failures.clear()
+            assertEquals(Phase.GUIDING, h.phase())
+            assertEquals(1, h.state.stops.size, "undone")
+            assertFalse(h.state.replanning)
+            assertEquals(ProblemKind.ENGINE, h.state.problem!!.kind)
+            assertFalse(h.state.problem!!.canRetry, "in GUIDING the button would do nothing")
+            // the same while a re-route runs (Reroute, its answer held back): Retry asks the re-route again
+            h.routingGate.gated = true
+            h.send(NavIntent.Reroute)
+            assertEquals(Phase.REROUTING, h.phase())
+            h.send(NavIntent.AddStop(PEACH_STOP))
+            h.routingGate.release()
+            h.run()
+            closeFails = false
+            assertEquals(listOf(IllegalStateException::class.java.name), h.session.core.failures)
+            h.session.core.failures.clear()
+            assertEquals(Phase.REROUTING, h.phase())
+            assertEquals(1, h.state.stops.size, "undone")
+            assertEquals(ProblemKind.ENGINE, h.state.problem!!.kind)
+            assertTrue(h.state.problem!!.canRetry, "Retry asks the re-route again")
+            h.assertAllRecorded()
+        } finally {
+            h.close()
+        }
+    }
+
     @Test
     fun `a re-route whose answer cannot be guided counts as a failed attempt and is asked again after retry_s`() = runTest {
         var closes = 0

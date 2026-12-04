@@ -206,7 +206,7 @@ data class SearchUi(
      */
     val nearText: String? = null,
     val message: String? = null,
-    /** 0.1.40 (play test P45): "Recent places cleared", shown with "Undo" at the bottom after "Clear" until Undo, typing, Back or UndoExpired; null: no bar. */
+    /** 0.1.40 (play test P45): "Recent places cleared", or (0.1.44, audit F49) "Removed from recent places" / "2 removed from recent places" after a row's X, shown with "Undo" at the bottom until Undo, typing, Back or UndoExpired; null: no bar. */
     val undoText: String? = null,
     /** 0.1.40 (play test P47): NO_RESULTS after typed words, the line under [message] ("Check the spelling, or try fewer words."); null otherwise (a chip's or a type's search). */
     val noResultsHint: String? = null,
@@ -224,6 +224,8 @@ data class SearchUi(
     val savedNotice: String? = null,
     /** START in SAVE mode: the "Use my position" row (a fresh fix within saved.position_max_accuracy_m, SP23); START in SET_START: the "Your position" row, with a fresh fix (the context is GPS, P22). */
     val useMyPosition: Boolean = false,
+    /** 0.1.44 (audit F50): START in SAVE mode without a usable fix: why the "Use my position" row shows greyed ("No position yet", "Your position is not precise enough yet"); null: the row is as [useMyPosition] says. */
+    val useMyPositionNote: String? = null,
     /** Raise the keyboard when the screen opens; in every mode, also ADD_STOP while driving (P26, 0.1.40). */
     val focusField: Boolean = true,
     /** Batch O3 ("View all", item 27): the grid of every place type shows over the start rows; null: not shown. */
@@ -237,9 +239,10 @@ sealed interface SearchEvent {
     data class ShortcutTapped(val id: String) : SearchEvent
     /** A result, a recent or a saved result ("saved:<id>"). */
     data class RowTapped(val key: String) : SearchEvent
+    /** The X on a recent's row; since 0.1.44 (audit F49) followed by the Undo bar of [SearchUi.undoText]. */
     data class RemoveRecent(val key: String) : SearchEvent
     data object ClearRecents : SearchEvent
-    /** 0.1.40 (play test P45): "Undo" on the bar after "Clear": the recents come back as they were. */
+    /** 0.1.40 (play test P45): "Undo" on the bar after "Clear" or (0.1.44, audit F49) after a row's X: the recents come back as they were before the bar came up. */
     data object UndoClearRecents : SearchEvent
     /** 0.1.40 (P45): the bar's time is up (10 s, or the phone's accessibility time; never while TalkBack explores by touch): the clear is final. */
     data object UndoExpired : SearchEvent
@@ -451,13 +454,21 @@ class SearchFeature(
      * P46 (0.1.40): results the app kept while a route preview ran (as [results] gave them) shown again,
      * their hours as of now; false, and nothing changes, while other results show or when a state one of
      * them came from is no longer installed; false for stop results (item 51: never kept). The app calls
-     * it when Back from directions has reopened the destination's window and the route has ended.
+     * it when Back from directions has reopened the destination's window and the route has ended, and
+     * (0.1.44, audit F10) when a search opened over the results closes without an answer or a pick.
      */
     fun restoreResults(results: ResultsUi): Boolean = impl.restoreResults(results)
     /** S11b: "Search this area": the results' words again around [center], only places inside [area]; they replace the results, the camera stays. The number found (0: the results stay as they were); null when they ended or changed meanwhile, or no pack could be read. */
     suspend fun searchArea(center: GeoPoint, area: Bounds): Int? = impl.searchArea(center, area)
     /** Counts up when hours, phone or website of a place arrived from its pack: a place sheet made before is made again (S10). */
     val detailsLoaded: StateFlow<Int> get() = impl.detailsLoaded
+    /**
+     * S10 (0.1.44, audit F45): reads hours, phone and website of [place] from its pack unless they are
+     * known or being read; [detailsLoaded] counts up when they arrive. The app calls it from an effect
+     * for the place whose window shows, again each minute and when the installed set changes;
+     * [placeSheet] starts no read. A read that failed is asked again by the next call.
+     */
+    fun loadDetails(place: Place): Unit = impl.loadDetails(place)
     /** Recomputes the statuses of the results rows at the clock (the app calls it each minute, S10). */
     fun refreshHours(): Unit = impl.refreshHours()
     /**

@@ -53,6 +53,7 @@ import io.github.spysyweeb.beamline.app.ui.BarIconsAfterRotation
 import io.github.spysyweeb.beamline.app.ui.Host
 import io.github.spysyweeb.beamline.app.ui.LocationMessage
 import io.github.spysyweeb.beamline.app.ui.TripGates
+import io.github.spysyweeb.beamline.api.map.CameraMode
 import io.github.spysyweeb.beamline.app.guidance.NotificationAsk
 import android.database.ContentObserver
 import android.os.Handler
@@ -160,8 +161,9 @@ class MainActivity : ComponentActivity(), Host {
         }
         // K1 (docs/next-round.md item 5): a cold start with location allowed opens on the puck in
         // the follow mode, from the last known position, moving when the first fix comes. Without a
-        // position the map shows where it was left (PackMap). Location is never asked for here.
-        if (savedInstanceState == null && cold && graph.positions.hasPermission() && graph.positions.locationEnabled() && !graph.driving()) {
+        // position the map shows where it was left (PackMap). Location is never asked for here. Audit F94:
+        // also an activity Android restores in a new process (`cold` is false for one made again in a living process)
+        if (TripGates.followsAtStart(cold, graph.positions.hasPermission(), graph.positions.locationEnabled(), graph.driving())) {
             graph.puck.start(graph.scope)
             graph.director.onMyLocation()
         }
@@ -424,6 +426,10 @@ class MainActivity : ComponentActivity(), Host {
                 flows.locationMessage = LocationMessage.myLocationOff()
             } else {
                 graph.puck.start(graph.scope)
+                // audit F63 part 2 (K1a): a tap that would turn the compass on without a heading says why; it still goes on
+                val puck = graph.puck.puck.value
+                TripGates.compassNote(graph.director.state.value.mode == CameraMode.BROWSE_FOLLOW, graph.director.compassFollow.value,
+                    puck != null, puck?.coneDeg != null, graph.compassSensor)?.let { flows.snackbar = it }
                 graph.director.onMyLocation()
             }
         }

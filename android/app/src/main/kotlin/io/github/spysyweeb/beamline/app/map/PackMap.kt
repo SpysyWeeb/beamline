@@ -5,6 +5,7 @@ import android.os.Build
 import android.os.Process
 import android.os.SystemClock
 import android.util.Log
+import android.view.MotionEvent
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -35,6 +36,7 @@ import io.github.spysyweeb.beamline.map.scene.withZoomCap
 import io.github.spysyweeb.beamline.packs.ComposedMap
 import io.github.spysyweeb.beamline.app.BuildConfig
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.delay
 import org.maplibre.android.camera.CameraUpdateFactory
@@ -42,6 +44,9 @@ import org.maplibre.android.geometry.LatLngBounds
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import org.maplibre.android.constants.MapLibreConstants
+import org.maplibre.android.gestures.MoveGestureDetector
+import org.maplibre.android.gestures.RotateGestureDetector
+import org.maplibre.android.gestures.StandardScaleGestureDetector
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapLibreMapOptions
 import org.maplibre.android.maps.MapView
@@ -147,6 +152,10 @@ private class MapHost(context: Context, private val g: AppGraph, private val flo
     private val frames = FrameWindow()
     private var surfaceRate = 0f
     private var surfaceCallbackAdded = false
+    /** Audit F62 parts 1, 2: was the touch a drag (one finger alone carrying the map)? */
+    private val watch = GestureWatch()
+    /** Audit F62 part 3: repeats the user's gesture each second while a finger is on the map. */
+    private var holding: Job? = null
 
     init {
         view.getMapAsync { m ->
@@ -163,6 +172,10 @@ private class MapHost(context: Context, private val g: AppGraph, private val flo
                 // K1a: the bearing the camera stopped at (browsing keeps a user's own turn)
                 g.director.onMapBearing(cp.bearing)
                 reportCamera(m)   // K1b (P8): where the camera rests
+                // audit F62 parts 1, 2 (rule K1): the end of a user's touch; a pinch, a turn or a double tap gives
+                // following back. Launched: the touch's CameraMovedByUser reaches the director one turn of the
+                // main loop after MapLibre's callback, and the End must not overtake it
+                watch.rested(cp.zoom)?.let { end -> scope.launch { g.director.onUserGestureEnd(end.dragged, end.zoom) } }
                 // One line per camera stop, for the emulator checks: zoom, pitch and bearing, never where (PV2).
                 Log.i(TAG, "camera idle z=%.2f pitch=%.0f bearing=%.0f".format(cp.zoom, cp.tilt, cp.bearing)) // log-ok: zoom, pitch and bearing (numbers)
             }
@@ -171,12 +184,39 @@ private class MapHost(context: Context, private val g: AppGraph, private val flo
                 // K1a: the compass button's needle turns with the map, frame by frame
                 g.mapBearing.value = m.cameraPosition.bearing.toFloat()
             }
-            // K1a: a two-finger turn by the user ends the compass's lead
-            m.addOnRotateListener(object : org.maplibre.android.maps.MapLibreMap.OnRotateListener {
-                override fun onRotateBegin(detector: org.maplibre.android.gestures.RotateGestureDetector) = g.director.onUserRotate()
-                override fun onRotate(detector: org.maplibre.android.gestures.RotateGestureDetector) = Unit
-                override fun onRotateEnd(detector: org.maplibre.android.gestures.RotateGestureDetector) = Unit
+            // K1a: a two-finger turn by the user ends the compass's lead. Audit F62: the turn had a pair (rule K1), and
+            // the gesture repeats while the fingers are down (part 3)
+            m.addOnRotateListener(object : MapLibreMap.OnRotateListener {
+                override fun onRotateBegin(detector: RotateGestureDetector) {
+                    g.director.onUserRotate()
+                    watch.paired()
+                    holdWhileFingersDown(m)
+                }
+                override fun onRotate(detector: RotateGestureDetector) = Unit
+                override fun onRotateEnd(detector: RotateGestureDetector) = Unit
             })
+            // audit F62 parts 1-3: what MapLibre reports of a touch (MapLibreControllerDeviceTest.whatMapLibreReportsForEachGesture):
+            // the lone finger's moves, the signs of a pair (rule K1), and the camera move a gesture started
+            m.addOnMoveListener(object : MapLibreMap.OnMoveListener {
+                override fun onMoveBegin(detector: MoveGestureDetector) {
+                    if (detector.pointersCount >= 2) watch.paired()
+                    holdWhileFingersDown(m)
+                }
+                override fun onMove(detector: MoveGestureDetector) =
+                    watch.moved(detector.pointersCount, detector.lastDistanceX / density, detector.lastDistanceY / density)
+                override fun onMoveEnd(detector: MoveGestureDetector) = Unit
+            })
+            m.addOnScaleListener(object : MapLibreMap.OnScaleListener {
+                override fun onScaleBegin(detector: StandardScaleGestureDetector) {
+                    watch.paired()
+                    holdWhileFingersDown(m)
+                }
+                override fun onScale(detector: StandardScaleGestureDetector) = Unit
+                override fun onScaleEnd(detector: StandardScaleGestureDetector) = Unit
+            })
+            m.addOnCameraMoveStartedListener { reason ->
+                if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) watch.userMoveStarted()
+            }
             // Builds for testing: the camera MapLibre applies while guiding, once a second (in the
             // middle of the follow eases, where "camera idle" never comes): numbers only (PV2).
             if (BuildConfig.TEST_EXTRAS) {
@@ -210,6 +250,11 @@ private class MapHost(context: Context, private val g: AppGraph, private val flo
             scope.launch { g.director.target.collect { t -> if (t != null) move(t) } }
         }
         view.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> viewport() }
+        // audit F62 parts 1, 2: a new touch begins (MapLibre's own handling goes on: false)
+        view.setOnTouchListener { _, e ->
+            if (e.actionMasked == MotionEvent.ACTION_DOWN) watch.touchDown()
+            false
+        }
         // MapLibre reports both times in seconds (RenderingStats: "Frame CPU ... time (seconds)").
         view.addOnDidFinishRenderingFrameListener { fully, encodingSeconds, renderingSeconds ->
             if (!firstFrameLogged) {
@@ -322,8 +367,11 @@ private class MapHost(context: Context, private val g: AppGraph, private val flo
      * fit zoom (MapLibre's camera for it) at its centre; a box outside every state (a route preview
      * after its state was removed) would otherwise fit closer than anything installed can draw.
      */
-    fun move(target: CameraTarget) {
+    fun move(asked: CameraTarget) {
         val c = controller ?: return
+        // audit F62 beside part 7a (rule K1b): a map made again keeps its zoom under a target without one (MapView starts
+        // at 0), placed at once so that a target without a zoom right after it does not freeze an ease from zoom 0
+        val target = asked.onNewMap(cameraPlaced, againCenter, againZoom)
         val drawn = composed
         val capped = when {
             drawn == null -> target
@@ -399,6 +447,29 @@ private class MapHost(context: Context, private val g: AppGraph, private val flo
         val mid = m.projection.fromScreenLocation(android.graphics.PointF(view.width / 2f, view.height / 2f))
         val cp = m.cameraPosition
         g.director.onCameraAt(GeoPoint(mid.latitude, mid.longitude), cp.zoom, cp.bearing)
+    }
+
+    /**
+     * Audit F62 part 3 (rule K4): while a finger is on the map the user's gesture is repeated each second, so K4's time
+     * counts from the last second a finger was down. The job ends at the first second without one. Only a move MapLibre
+     * announced is repeated ([GestureWatch.userMoving]): fingers that moved nothing never ended following, and no rest
+     * would come to give it back.
+     */
+    private fun holdWhileFingersDown(m: MapLibreMap) {
+        if (holding?.isActive == true) return
+        holding = scope.launch {
+            while (true) {
+                delay(1000)
+                if (!fingersOnMap(m)) break
+                if (watch.userMoving) onGesture(MapGesture.CameraMovedByUser)
+            }
+        }
+    }
+
+    /** MapLibre's own gesture detectors: a move, scale, turn or tilt is going on. */
+    private fun fingersOnMap(m: MapLibreMap): Boolean = m.gesturesManager.let {
+        it.moveGestureDetector.isInProgress || it.standardScaleGestureDetector.isInProgress ||
+            it.rotateGestureDetector.isInProgress || it.shoveGestureDetector.isInProgress
     }
 
     private fun onGesture(gesture: MapGesture) {

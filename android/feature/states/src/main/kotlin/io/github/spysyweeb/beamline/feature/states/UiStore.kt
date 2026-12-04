@@ -23,6 +23,11 @@ data class UiChoices(
      * screen; the map's chip names an update only above it.
      */
     val updatesSeen: Map<String, Long> = emptyMap(),
+    /**
+     * F93 part 2: "Look at the map while you wait" (or Back) during a first-run download: later starts open
+     * the map, not the picker; cleared with the choice (Cancel, OK on the failure, a new first-run download).
+     */
+    val lookedAtMap: Boolean = false,
 )
 
 /**
@@ -69,6 +74,7 @@ internal class UiStore(private val file: File, private val scope: CoroutineScope
         UiChoices(
             firstRunPickerDone = bool("first_run_picker_done"),
             notificationsAsked = bool("notifications_asked"),
+            lookedAtMap = bool("looked_at_map"),
             showOnMap = (o["show_on_map"] as? JsonPrimitive)?.takeIf { it.isString }?.content,
             updatesSeen = (o["updates_seen"] as? JsonObject)?.mapNotNull { (k, v) ->
                 (v as? JsonPrimitive)?.takeIf { !it.isString }?.content?.toLongOrNull()?.let { k to it }
@@ -82,6 +88,7 @@ internal class UiStore(private val file: File, private val scope: CoroutineScope
         val o = buildMap<String, kotlinx.serialization.json.JsonElement> {
             if (c.firstRunPickerDone) put("first_run_picker_done", JsonPrimitive(true))
             if (c.notificationsAsked) put("notifications_asked", JsonPrimitive(true))
+            if (c.lookedAtMap) put("looked_at_map", JsonPrimitive(true))
             c.showOnMap?.let { put("show_on_map", JsonPrimitive(it)) }
             if (c.updatesSeen.isNotEmpty()) put("updates_seen", JsonObject(c.updatesSeen.mapValues { JsonPrimitive(it.value) }))
         }

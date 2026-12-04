@@ -23,7 +23,10 @@ import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
 import io.github.spysyweeb.beamline.feature.drive.Exit24.onRoad
 import io.github.spysyweeb.beamline.ui.theme.BeamlineTheme
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assert
@@ -40,7 +43,13 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.graphics.asAndroidBitmap
+import kotlin.math.roundToInt
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.spysyweeb.beamline.api.map.CameraMode
@@ -475,6 +484,41 @@ class DriveScreensTest {
         assertEquals(EdgeInsetsDp(0f, 0f), insets)
     }
 
+    /**
+     * Audit F64 part 1 (rule K5): Overview and Recenter take a tap anywhere in 48 dp. Before, Overview was drawn 40 dp and
+     * Recenter 44 dp high, each in a 48 dp slot: a tap on the rim between went to the map under it (a direct hit on the
+     * map wins over a button's minimum touch size). The stand-in map counts the touches that reach it.
+     */
+    @Test
+    fun aTapOnTheRimOfOverviewReachesTheButtonNotTheMap() {
+        var mapTouches = 0
+        ui = present(guiding(banner = frame3), camera = CameraState(CameraMode.GUIDE_FREE, showRecenter = true))
+        compose.setContent { PhoneScreen(ui, night, onEvent = { events += it }, onMapTouch = { mapTouches++ }) }
+        compose.waitForIdle()
+        val dp = InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics.density
+        fun middle(tag: String) = compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot.center
+        fun tap(at: androidx.compose.ui.geometry.Offset) {
+            compose.onRoot().performTouchInput { click(at) }
+            compose.waitForIdle()
+        }
+        val overview = middle(DriveTags.OVERVIEW)
+        val recenter = middle(DriveTags.RECENTER)
+        // the stand-in map takes a tap beside the buttons (so a tap it does not get says something)
+        tap(overview.copy(x = overview.x - 60f * dp))
+        assertEquals("a tap 60 dp beside Overview reaches the map", 1, mapTouches)
+        assertEquals(emptyList<DriveEvent>(), events.toList())
+        mapTouches = 0
+        // 22 dp to the start of Overview's middle: inside 48 dp, outside the 40 dp drawn before
+        tap(overview.copy(x = overview.x - 22f * dp))
+        assertEquals("a tap 22 dp beside Overview's middle", listOf<DriveEvent>(DriveEvent.ShowOverview), events.toList())
+        assertEquals("the map got the tap on Overview's rim", 0, mapTouches)
+        events.clear()
+        // 23 dp above Recenter's middle: inside 48 dp, above the 44 dp drawn before
+        tap(recenter.copy(y = recenter.y - 23f * dp))
+        assertEquals("a tap on Recenter's top edge", listOf<DriveEvent>(DriveEvent.Recenter), events.toList())
+        assertEquals("the map got the tap on Recenter's top edge", 0, mapTouches)
+    }
+
     /** The largest common system font size (1.3) on the banner with the longest frame text, the sheet and the trip bar. */
     @Test
     fun largeFontScale() {
@@ -707,6 +751,83 @@ class DriveScreensTest {
                 val other = card("Simpler")
                 assertTrue("chosen card: ${chosen.line()}", chosen.selected || chosen.state.startsWith("checked"))
                 assertTrue("other card: ${other.line()}", !other.selected && !other.state.startsWith("checked"))
+            }
+        }
+    }
+
+    /**
+     * Audit F89: a failed change during guidance, while the turn banner stays, shows its sentence on the chip under it. A
+     * sentence that names a place ("... is outside the installed maps. Install the map of the state it is in.") is read
+     * whole on an upright phone: the longest one the session writes (a name cut at 30 characters) at font 1.0, and a
+     * shorter one at font 1.3. Two lines cut the advice off with no mark.
+     */
+    @Test
+    fun theGuidanceChipShowsAPlacesProblemSentenceWhole() {
+        val cases = listOf(
+            1.3f to "West Side Market is outside the installed maps. Install the map of the state it is in.",
+            1.0f to "Cuyahoga Valley National Park… is outside the installed maps. Install the map of the state it is in.",
+        )
+        fun failed(text: String) = frame2Ui.let { it.copy(guidance = it.guidance!!.copy(status = GuidanceStatusUi.RerouteFailed(text, canRetry = false))) }
+        ui = failed(cases.first().second)
+        fontScale = cases.first().first
+        compose.setContent { PhoneScreen(ui, night, heightDp = 891, widthDp = 411, fontScale = fontScale) }
+        for ((scale, text) in cases) {
+            compose.runOnUiThread {
+                fontScale = scale
+                ui = failed(text)
+            }
+            compose.waitForIdle()
+            val node = compose.onNode(hasText(text) and hasAnyAncestor(hasTestTag(DriveTags.STATUS_CHIP)), useUnmergedTree = true).fetchSemanticsNode()
+            val out = ArrayList<TextLayoutResult>()
+            node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(out)
+            val r = out.single()
+            compose.saveShot("chip-place-problem-${if (scale > 1f) "large" else "normal"}-day")
+            assertTrue("font $scale: the sentence cut (${r.lineCount} lines, overflow ${r.hasVisualOverflow}): $text", !r.hasVisualOverflow)
+        }
+    }
+
+    /**
+     * Audit F89: the chip's rounded ends never cut its text. With three lines a pill's ends reach far into the chip, past the
+     * text's ends (the tops of the first line's last letters, the "…" of a cut sentence). So, at both ends of the first and
+     * the last line, the point just beside the text's box (where no letter is drawn) shows the chip's own colour.
+     */
+    @Test
+    fun theGuidanceChipsShapeDoesNotCutItsText() {
+        val cases = listOf(
+            1.3f to "Your position and Cuyahoga Valley National… are outside the installed maps. Install the maps of the states they are in.",
+            1.0f to "No road on the installed maps is near Cuyahoga Valley… and Rock and Roll Hall…. If they are in another state, install that state's map.",
+        )
+        fun failed(text: String) = frame2Ui.let { it.copy(guidance = it.guidance!!.copy(status = GuidanceStatusUi.RerouteFailed(text, canRetry = false))) }
+        ui = failed(cases.first().second)
+        fontScale = cases.first().first
+        compose.setContent { PhoneScreen(ui, night, heightDp = 891, widthDp = 411, fontScale = fontScale) }
+        val amber = 0xF2A93B
+        for ((scale, text) in cases) {
+            compose.runOnUiThread {
+                fontScale = scale
+                ui = failed(text)
+            }
+            compose.waitForIdle()
+            val node = compose.onNode(hasText(text) and hasAnyAncestor(hasTestTag(DriveTags.STATUS_CHIP)), useUnmergedTree = true).fetchSemanticsNode()
+            val out = ArrayList<TextLayoutResult>()
+            node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(out)
+            val r = out.single()
+            assertTrue("font $scale: ${r.lineCount} lines (three wanted): $text", r.lineCount >= 3)
+            assertEquals("font $scale: the text node is its layout", r.size, node.size)
+            val chipNode = compose.onNodeWithTag(DriveTags.STATUS_CHIP, useUnmergedTree = true)
+            val chip = chipNode.fetchSemanticsNode().boundsInRoot
+            val image = chipNode.captureToImage().asAndroidBitmap()
+            val dp = node.layoutInfo.density.density
+            val left = node.boundsInRoot.left - chip.left - dp
+            val right = node.boundsInRoot.left - chip.left + r.size.width + dp
+            val top = node.boundsInRoot.top - chip.top + r.getLineTop(0) + 1f
+            val bottom = node.boundsInRoot.top - chip.top + r.getLineBottom(r.lineCount - 1) - 1f
+            compose.saveShot("chip-shape-${if (scale > 1f) "large" else "normal"}-day")
+            for ((name, x, y) in listOf(Triple("first line's start", left, top), Triple("first line's end", right, top),
+                Triple("last line's start", left, bottom), Triple("last line's end", right, bottom))) {
+                val px = image.getPixel(x.roundToInt(), y.roundToInt()) and 0xFFFFFF
+                val near = (0..2).all { ((px shr (8 * it)) and 0xFF) - ((amber shr (8 * it)) and 0xFF) in -10..10 }
+                assertTrue("font $scale, $name: #${"%06X".format(px)} there, not the chip's amber: its shape cuts the text", near)
             }
         }
     }

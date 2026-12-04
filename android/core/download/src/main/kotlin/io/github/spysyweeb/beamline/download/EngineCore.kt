@@ -320,7 +320,8 @@ internal class EngineCore(
         val folder: File
         synchronized(lock) {
             val a = current ?: return
-            if (a.phase == JobPhase.INSTALLING) return
+            // READY too: the hand-off has begun (audit F68 part 1), and the folder must not go under the installer
+            if (a.phase == JobPhase.READY || a.phase == JobPhase.INSTALLING) return
             a.generation++
             a.cancelled = true
             folder = a.folder
@@ -607,7 +608,7 @@ internal class EngineCore(
                 is NetworkRuleRefused -> pauseNow(a, gen, PauseReason.BAD_RESPONSE, failure.message)
                 is BadResponse -> pauseNow(a, gen, PauseReason.BAD_RESPONSE, failure.rule)
                 is LocalWriteFailed -> pauseNoSpace(a, gen)
-                is Gone -> gone(a, gen) // switches, fails, or returns when the list could not be fetched again
+                is Gone -> gone(a, gen) // switches, fails, or returns when the list could not be fetched again or still names this build
                 is IOException -> Unit
                 else -> throw failure
             }
@@ -874,11 +875,16 @@ internal class EngineCore(
 
     // ---------------------------------------------------------------- 404 and 410
 
-    /** 404 or 410: fetch the list again; switch to a newer build of the same pack, or fail. Returns only when the list could not be fetched. */
+    /**
+     * 404 or 410: fetch the list again; switch to a newer build of the same pack, or fail. Returns when the list
+     * could not be fetched, and when it still names this very build (0.1.44, audit F68: a file missing for a
+     * moment; the attempt counts as a server error, with its back-off).
+     */
     private suspend fun gone(a: Active, gen: Int) {
         catalogs.refresh(force = true)
         checkpoint(a, gen)
         val catalog = (catalogs.state.value as? CatalogState.Ready)?.takeIf { !it.view.fromCache }?.view?.catalog ?: return
+        if (catalog.packs.any { it.id == a.pack.id && it.packVersion == a.pack.packVersion }) return
         val newer = catalog.packs.firstOrNull { it.id == a.pack.id && it.packVersion > a.pack.packVersion }
         if (newer == null || a.record.kind == JobKind.ADD_OPTIONAL) failNow(a, gen, FailReason.NO_LONGER_OFFERED)
         transition(a, gen) {

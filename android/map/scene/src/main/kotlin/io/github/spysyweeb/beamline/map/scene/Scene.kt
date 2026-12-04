@@ -153,8 +153,17 @@ class CameraDirector(rules: CameraRules, clock: Clock) {
     fun onHeading(deg: Float): Unit = director.onHeading(deg)
     /** K1a: the user began turning the map with two fingers: the compass no longer leads. */
     fun onUserRotate(): Unit = director.onUserRotate()
+    /**
+     * K1 (0.1.44, audit F62): a gesture of the user has ended and the map rests at [zoom]. [dragged]
+     * false (what two fingers did, a double tap): the following that the gesture suspended goes on, at
+     * [zoom]; true (one finger alone carried the map): nothing more (the drag ended following, as
+     * before). A second call for the same gesture does nothing.
+     */
+    fun onUserGestureEnd(dragged: Boolean, zoom: Double): Unit = director.onUserGestureEnd(dragged, zoom)
     /** K1a: true while browsing follows the phone's compass. */
     val compassFollow: StateFlow<Boolean> get() = director.compassFollow
+    /** K1b (audit F58): true while the next [onMyLocation] gives back the following a tapped place ended, as it was (no north-up step first). */
+    val followBack: StateFlow<Boolean> get() = director.followBack
 
     private val director = Director(rules, clock)
 }

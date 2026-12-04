@@ -6,6 +6,7 @@ import android.graphics.PointF
 import android.graphics.RectF
 import android.os.SystemClock
 import android.util.Log
+import android.view.InputDevice
 import android.view.MotionEvent
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -41,14 +42,19 @@ import org.junit.runner.RunWith
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.gestures.MoveGestureDetector
+import org.maplibre.android.gestures.RotateGestureDetector
+import org.maplibre.android.gestures.StandardScaleGestureDetector
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.geojson.Feature
 import org.maplibre.geojson.Point
+import java.util.Locale
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlin.math.hypot
 
 /**
  * MapLibreController on a real MapLibre map (docs/architecture.md 5.1 M; docs/architecture-saved-places.md
@@ -206,6 +212,54 @@ class MapLibreControllerDeviceTest {
             inst.sendPointerSync(MotionEvent.obtain(down, SystemClock.uptimeMillis(), MotionEvent.ACTION_MOVE, x0 + dx * i / 12, y0 + dy * i / 12, 0))
         }
         inst.sendPointerSync(MotionEvent.obtain(down, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, x0 + dx, y0 + dy, 0))
+    }
+
+    /**
+     * Injects two fingers (0.1.44, audit F62): the first goes down (and, with [slip], first moves that
+     * far alone in 2 steps to where [path] starts it), then the second, both move along [path] (view
+     * points of the two fingers at 0..1) in [steps] steps, then the second lifts and the first. The events are
+     * 16 ms apart by their own times, however long the device takes (a slow emulator otherwise stretched the
+     * gesture, and the map read it as a slower one).
+     */
+    private fun twoFingers(steps: Int = 20, slip: PointF? = null, path: (Float) -> Pair<PointF, PointF>) {
+        val loc = IntArray(2).also { a -> onMain { activity.mapView.getLocationOnScreen(a) } }
+        val props = Array(2) { i -> MotionEvent.PointerProperties().apply { id = i; toolType = MotionEvent.TOOL_TYPE_FINGER } }
+        val down = SystemClock.uptimeMillis()
+        var time = down
+        fun send(action: Int, pointers: Int, a: PointF, b: PointF) {
+            val coords = arrayOf(a, b).map { p ->
+                MotionEvent.PointerCoords().apply { x = p.x + loc[0]; y = p.y + loc[1]; pressure = 1f; size = 1f }
+            }.toTypedArray()
+            inst.sendPointerSync(
+                MotionEvent.obtain(down, time, action, pointers, props, coords, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0),
+            )
+        }
+        fun send(action: Int, pointers: Int, t: Float) = path(t).let { (a, b) -> send(action, pointers, a, b) }
+        fun later() {
+            Thread.sleep(16)
+            time += 16
+        }
+        val (a0, b0) = path(0f)
+        if (slip == null) {
+            send(MotionEvent.ACTION_DOWN, 1, 0f)
+        } else {
+            send(MotionEvent.ACTION_DOWN, 1, PointF(a0.x - slip.x, a0.y - slip.y), b0)
+            for (i in 1..2) {
+                later()
+                send(MotionEvent.ACTION_MOVE, 1, PointF(a0.x - slip.x * (2 - i) / 2, a0.y - slip.y * (2 - i) / 2), b0)
+            }
+        }
+        later()
+        val second = 1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT
+        send(MotionEvent.ACTION_POINTER_DOWN or second, 2, 0f)
+        for (i in 1..steps) {
+            later()
+            send(MotionEvent.ACTION_MOVE, 2, i / steps.toFloat())
+        }
+        later()
+        send(MotionEvent.ACTION_POINTER_UP or second, 2, 1f)
+        time += 1
+        send(MotionEvent.ACTION_UP, 1, 1f)
     }
 
     /** Our route line layers in the style now: the driven part ([driven]) or the part ahead. */
@@ -661,6 +715,212 @@ class MapLibreControllerDeviceTest {
         assertTrue("the label is back without the puck", renderedNear(screen(near), TOWN_LAYER).isNotEmpty())
     }
 
+    /**
+     * 0.1.44 (audit F62 part 4): a tap looks 20 dp around the finger. The pin's image is 28 x 38 dp,
+     * anchored at its tip (MarkerImages), so it reaches 14 dp to each side of its point: a tap 30 dp
+     * right of the point at the height of its head, 16 dp beyond the image's edge, still hits the pin;
+     * one 38 dp right, 24 dp beyond it, does not.
+     */
+    @Test
+    fun aTap16DpBesideAPinsImageStillHitsIt() {
+        moveTo(CENTRE, 15.0)
+        show(MapScene(MapTheme.DAY, pins = listOf(MapPin("stop:0", PIN, PinKind.STOP, number = 1))))
+        val head = PointF(screen(PIN).x, screen(PIN).y - dp(19f))
+        assertTrue("the pin is drawn", renderedNear(head, Ids.L_PINS).isNotEmpty())
+        var n = gestures.size
+        touch(PointF(head.x + dp(30f), head.y))
+        assertEquals("stop:0", nextGesture<MapGesture.Tap>(n)?.pinId)
+        n = gestures.size
+        touch(PointF(head.x + dp(38f), head.y))
+        val beyond = nextGesture<MapGesture.Tap>(n)
+        assertTrue("a tap 24 dp beyond the image misses the pin: ${beyond?.pinId}", beyond != null && beyond.pinId == null)
+    }
+
+    /**
+     * 0.1.44 (audit F62 parts 1, 2; rule K1): what MapLibre reports for each gesture, recorded on the
+     * device, since the app's GestureWatch rests on it. Touches at the map's middle, each from rest: (a)
+     * one finger dragged 120 dp; (b) two fingers pinched evenly from 60 to 240 dp apart; (c) two fingers
+     * turned a quarter circle; (d) a double tap; (e) one finger dragged while an eased camera move of 2 s
+     * runs; beside them the two uneven pinches of real fingers, (b2) the pinch with one finger held still
+     * and (b3) the even pinch after its first finger slipped 10 dp alone. The lists are logged (tag
+     * MapGestures: callback names and numbers only) and the three facts GestureWatch relies on are
+     * asserted, all of them read before the one assert: 1. (a) has lone-finger move lines and a
+     * gesture start; 2. each of (b), (b2), (b3) and (c) has a gesture start, at least one sign of a
+     * pair (a moveBegin with two or more fingers, a scaleBegin, a rotateBegin, or a move line with two
+     * or more fingers), and its lone-finger moves sum to 25 dp or less; 3. (d) has a gesture start and
+     * no move line.
+     *
+     * Seen on the device and in MapGestureDetector's class file: MapLibre calls OnMoveListener.onMove
+     * only when the fingers' middle point moved (a zero distance is not passed on), and a pinch whose
+     * span grows slower than maplibre_minimum_scale_speed (0.6 dp a millisecond) begins no scale and
+     * moves nothing; so the pinches here take 10 steps (about 18 dp each).
+     */
+    @Test
+    fun whatMapLibreReportsForEachGesture() {
+        val record = GestureRecord(activity.resources.displayMetrics.density)
+        onMain {
+            map.addOnMoveListener(record)
+            map.addOnScaleListener(record)
+            map.addOnRotateListener(record)
+            map.addOnCameraMoveStartedListener(record)
+            map.addOnCameraIdleListener(record)
+        }
+        try {
+            val w = activity.mapView.width.toFloat()
+            val h = activity.mapView.height.toFloat()
+            val mid = PointF(w / 2, h / 2)
+            fun at(dx: Float, dy: Float) = PointF(mid.x + dx, mid.y + dy)
+            val evenPinch = { t: Float -> val half = dp(30f + 90f * t); at(-half, 0f) to at(half, 0f) }
+            val a = record.of {
+                swipe(mid, 0f, dp(120f))
+            }
+            val b = record.of {
+                twoFingers(steps = 10, path = evenPinch)
+            }
+            val b2 = record.of {
+                twoFingers(steps = 10) { t -> at(dp(-120f), 0f) to at(dp(-60f + 180f * t), 0f) }
+            }
+            val b3 = record.of {
+                twoFingers(steps = 10, slip = PointF(0f, dp(10f)), path = evenPinch)
+            }
+            val c = record.of {
+                twoFingers { t ->
+                    val r = dp(80f)
+                    val angle = Math.PI / 2 * t
+                    val x = (r * Math.cos(angle)).toFloat()
+                    val y = (r * Math.sin(angle)).toFloat()
+                    at(-x, -y) to at(x, y)
+                }
+            }
+            val d = record.of {
+                touch(mid)
+                Thread.sleep(80)
+                touch(mid)
+            }
+            val e = record.of {
+                onMain { map.easeCamera(CameraUpdateFactory.newLatLng(LatLng(CENTRE.lat + 0.003, CENTRE.lon)), 2_000) }
+                Thread.sleep(300)
+                swipe(mid, 0f, dp(120f))
+            }
+            val lists = listOf(
+                "(a) one finger dragged 120 dp" to a,
+                "(b) two fingers pinched evenly from 60 to 240 dp apart" to b,
+                "(b2) the pinch with one finger held still" to b2,
+                "(b3) the even pinch after its first finger slipped 10 dp alone" to b3,
+                "(c) two fingers turned a quarter circle" to c,
+                "(d) a double tap" to d,
+                "(e) one finger dragged while an eased move of 2 s runs" to e,
+            )
+            for ((name, list) in lists) Log.i(GESTURES_TAG, "$name: ${list.joinToString(", ")}")
+
+            fun moves(list: List<String>, pointers: Int) = list.filter { it.startsWith("move p=$pointers ") }
+            fun pointers(line: String) = line.substringAfter("p=").substringBefore(' ').toInt()
+            fun soloDp(list: List<String>) = moves(list, 1).sumOf { it.substringAfter(" d=").substringBefore(' ').toDouble() }
+            fun started(list: List<String>) = GESTURE_STARTED in list
+            // what the app's GestureWatch reads "the touch had a pair" from (rule K1)
+            fun paired(list: List<String>) = list.any {
+                it == "scaleBegin" || it == "rotateBegin" || ((it.startsWith("moveBegin p=") || it.startsWith("move p=")) && pointers(it) >= 2)
+            }
+            fun restsAfter(list: List<String>) = started(list) && list.lastIndexOf("idle") > list.indexOf(GESTURE_STARTED)
+            fun word(holds: Boolean) = if (holds) "holds" else "DOES NOT HOLD"
+            fun parts(list: List<String>) = String.format(Locale.ROOT, "a sign of a pair %s, a gesture start %s, lone-finger moves %.1f dp", paired(list), started(list), soloDp(list))
+            val fact1 = moves(a, 1).isNotEmpty() && started(a)
+            val fact2 = listOf(b, b2, b3, c).all { started(it) && paired(it) && soloDp(it) <= 25.0 }
+            val fact3 = started(d) && d.none { it.startsWith("move") }
+            val rests = listOf(a, b, c, d).all(::restsAfter)
+            Log.i(GESTURES_TAG, "fact 1 (a has move p=1 lines and a gesture start): ${word(fact1)}")
+            Log.i(GESTURES_TAG, "fact 2 (b, b2, b3 and c have a gesture start, a sign of a pair, lone-finger moves at most 25 dp): ${word(fact2)}; (b) ${parts(b)}; (b2) ${parts(b2)}; (b3) ${parts(b3)}; (c) ${parts(c)}")
+            Log.i(GESTURES_TAG, "fact 3 (d has a gesture start and no move line): ${word(fact3)}")
+            Log.i(GESTURES_TAG, "an idle after the gesture start of each of (a) to (d): ${if (rests) "yes" else "NO"}")
+            val failed = listOfNotNull(
+                "fact 1: $a".takeUnless { fact1 },
+                "fact 2: (b) $b / (b2) $b2 / (b3) $b3 / (c) $c".takeUnless { fact2 },
+                "fact 3: $d".takeUnless { fact3 },
+                "an idle after each gesture: $a / $b / $c / $d".takeUnless { rests },
+            )
+            assertTrue(failed.joinToString("\n"), failed.isEmpty())
+        } finally {
+            onMain {
+                map.removeOnMoveListener(record)
+                map.removeOnScaleListener(record)
+                map.removeOnRotateListener(record)
+                map.removeOnCameraMoveStartedListener(record)
+                map.removeOnCameraIdleListener(record)
+            }
+        }
+    }
+
+    /** One line per MapLibre callback (names and numbers only: rule PV2), on the main thread. */
+    private inner class GestureRecord(private val density: Float) :
+        MapLibreMap.OnMoveListener,
+        MapLibreMap.OnScaleListener,
+        MapLibreMap.OnRotateListener,
+        MapLibreMap.OnCameraMoveStartedListener,
+        MapLibreMap.OnCameraIdleListener {
+        private val lines = CopyOnWriteArrayList<String>()
+
+        override fun onMoveBegin(detector: MoveGestureDetector) {
+            lines += "moveBegin p=${detector.pointersCount}"
+        }
+
+        override fun onMove(detector: MoveGestureDetector) {
+            val dx = detector.lastDistanceX / density
+            val dy = detector.lastDistanceY / density
+            lines += String.format(Locale.ROOT, "move p=%d d=%.1f dx=%.1f dy=%.1f", detector.pointersCount, hypot(dx, dy), dx, dy)
+        }
+
+        override fun onMoveEnd(detector: MoveGestureDetector) = Unit
+        override fun onScaleBegin(detector: StandardScaleGestureDetector) {
+            lines += "scaleBegin"
+        }
+
+        override fun onScale(detector: StandardScaleGestureDetector) = Unit
+        override fun onScaleEnd(detector: StandardScaleGestureDetector) = Unit
+        override fun onRotateBegin(detector: RotateGestureDetector) {
+            lines += "rotateBegin"
+        }
+
+        override fun onRotate(detector: RotateGestureDetector) = Unit
+        override fun onRotateEnd(detector: RotateGestureDetector) = Unit
+        override fun onCameraMoveStarted(reason: Int) {
+            lines += "started reason=$reason"
+        }
+
+        override fun onCameraIdle() {
+            lines += "idle"
+        }
+
+        /**
+         * The lines of one [touch], made from rest at [CENTRE], z15, north up: waits until nothing has
+         * come for 500 ms, then up to 2 s after the touch for the map to rest (an idle last, nothing new
+         * for 300 ms).
+         */
+        fun of(touch: () -> Unit): List<String> {
+            moveTo(CENTRE, 15.0)
+            quiet(500, 5_000)
+            lines.clear()
+            touch()
+            quiet(300, 2_000) { lines.lastOrNull() == "idle" }
+            return lines.toList()
+        }
+
+        private fun quiet(forMs: Long, atMostMs: Long, done: () -> Boolean = { true }) {
+            val end = SystemClock.uptimeMillis() + atMostMs
+            var size = -1
+            var since = SystemClock.uptimeMillis()
+            while (SystemClock.uptimeMillis() < end) {
+                val now = SystemClock.uptimeMillis()
+                if (lines.size != size) {
+                    size = lines.size
+                    since = now
+                } else if (now - since >= forMs && done()) {
+                    return
+                }
+                Thread.sleep(50)
+            }
+        }
+    }
+
     // ---- the scene ---------------------------------------------------------------------------
 
     private fun savedMarkers() = listOf(
@@ -702,6 +962,9 @@ class MapLibreControllerDeviceTest {
         val NAME = GeoPoint(42.1272, -80.0828)
         val SHIELD_COLOUR = Color.parseColor("#6A1B9A")
         val NAME_COLOUR = Color.parseColor("#00897B")
+        /** The gesture record's log tag and its line for a camera move a gesture started (REASON_API_GESTURE). */
+        const val GESTURES_TAG = "MapGestures"
+        val GESTURE_STARTED = "started reason=${MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE}"
         const val HOME_ID = "s0000000000000b01"
         const val STAR_ID = "s0000000000000b03"
 

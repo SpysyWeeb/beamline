@@ -40,6 +40,9 @@ internal object Texts {
     const val STREET_ONLY = "Street only"
     /** S's words (the contract names "Exact address" and "Street only" only). */
     const val ESTIMATED_ADDRESS = "Estimated address"
+    /** Audit F57 part 2: the lookup's guess (S4) lies outside the town or the state typed. */
+    const val OTHER_TOWN = "Not in the town you typed"
+    const val OTHER_STATE = "Not in the state you typed"
     /** S's words for NO_RESULTS and NO_SEARCH_DATA (the contract gives the phases, not the lines). */
     const val NO_RESULTS = "No places found"
     /** Audit F9: a search that could not read a pack (NO_RESULTS without rows); typing again or Enter searches again. */
@@ -52,6 +55,9 @@ internal object Texts {
      * where a state is updated or added. S's words.
      */
     const val SEARCH_UNUSABLE = "Search can't use the installed maps. Update them, or add a state, on the States screen."
+    /** Audit F57 part 1 (S3): the packs refused for the generation while others answer. */
+    fun searchSkips(names: List<String>) = if (names.size == 1) "Search can't use the ${names[0]} map. Update it on the States screen."
+        else "Search can't use ${names.size} installed maps. Update them on the States screen."
     const val BROKEN_NOTICE = "Your saved places could not be read, so the list starts empty. The old file is kept on this phone."
     const val NEWER_NOTICE = "These saved places were made by a newer Beamline. Update the app to see and change them."
     const val WRITE_FAILED = "Could not save. The phone may be out of space."
@@ -76,6 +82,9 @@ internal object Texts {
     const val ZOOM_IN = "Zoom in to choose the exact spot."
     const val ADD_THIS_STATE = "Add this state to choose a point here."
     const val USE_MY_POSITION = "Use my position"
+    /** Audit F50 (SP23): why "Use my position" is greyed: a fresh fix coarser than saved.position_max_accuracy_m, or none. */
+    const val POSITION_NOT_PRECISE = "Your position is not precise enough yet"
+    const val POSITION_NONE = "No position yet"
     const val CHOOSE_ON_MAP = "Choose on the map"
     const val ADD_STATE_BUTTON = "Add a state"
     const val SEARCH_HINT = "Search places or addresses"
@@ -147,6 +156,8 @@ internal object Texts {
 
     // 0.1.40, play test P45: clearing the recents can be undone; the buttons name what they act on (audit F49)
     const val RECENTS_CLEARED = "Recent places cleared"
+    /** Audit F49: the bar after the X on one or more recents' rows. */
+    fun recentsRemoved(n: Int) = if (n == 1) "Removed from recent places" else "$n removed from recent places"
     const val UNDO = "Undo"
     const val CLEAR_RECENTS = "Clear recent places"
     fun removeRecent(name: String) = "Remove $name from recent places"
@@ -314,9 +325,14 @@ internal fun distanceText(c: SearchContext, p: GeoPoint, units: UnitFormatter): 
 }
 
 /** The engine's note of an address row: how precise the typed house number is. */
-internal fun addressNote(a: AddressInfo?): String? = when (a?.accuracy) {
-    AddressInfo.Accuracy.POINT -> Texts.EXACT_ADDRESS
-    AddressInfo.Accuracy.INTERPOLATED -> Texts.ESTIMATED_ADDRESS
-    AddressInfo.Accuracy.STREET -> Texts.STREET_ONLY
-    null -> null
+internal fun addressNote(a: AddressInfo?): String? = when {
+    a == null -> null
+    // audit F57 part 2: the lookup's guess placed outside what was typed says so, not "Exact address"
+    a.stateMismatch -> Texts.OTHER_STATE
+    a.localityMatch == false -> Texts.OTHER_TOWN
+    else -> when (a.accuracy) {
+        AddressInfo.Accuracy.POINT -> Texts.EXACT_ADDRESS
+        AddressInfo.Accuracy.INTERPOLATED -> Texts.ESTIMATED_ADDRESS
+        AddressInfo.Accuracy.STREET -> Texts.STREET_ONLY
+    }
 }

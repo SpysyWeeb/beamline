@@ -3,6 +3,7 @@ package io.github.spysyweeb.beamline.feature.drive
 import io.github.spysyweeb.beamline.api.map.CameraMode
 import io.github.spysyweeb.beamline.api.map.CameraState
 import io.github.spysyweeb.beamline.api.model.PlaceSource
+import io.github.spysyweeb.beamline.api.nav.FarSnap
 import io.github.spysyweeb.beamline.api.nav.GpsState
 import io.github.spysyweeb.beamline.api.nav.Guidance
 import io.github.spysyweeb.beamline.api.nav.LaneWarningView
@@ -128,7 +129,11 @@ internal object Presentation {
             busy = busy(trip),
             problem = trip.problem?.text,
             canRetry = trip.problem?.canRetry == true,
-            warnings = selected?.warnings.orEmpty(),
+            // audit F89 part 1: while the trip plans again (PLANNING) the sheet still shows the route planned for the
+            // stops before the change, whose far snaps would be paired with the new stops' names: none written then
+            warnings = selected?.let { c ->
+                c.farSnaps.takeIf { trip.phase != Phase.PLANNING }.orEmpty().map { farSnapText(it, trip, units) } + c.warnings
+            }.orEmpty(),
             canStart = selected != null && trip.phase == Phase.CHOOSING && !trip.replanning && locationAllowed,
             startBlockedText = if (selected != null && !locationAllowed) DriveTexts.START_BLOCKED_NO_PRECISE_LOCATION else null,
             canChooseStart = trip.problem?.kind == io.github.spysyweeb.beamline.api.nav.ProblemKind.NO_POSITION,
@@ -140,6 +145,18 @@ internal object Presentation {
             ).joinToString(DriveTexts.LABEL_SEPARATOR).ifEmpty { null },
             steps = selected?.steps.orEmpty().map { stepUi(it, units) },
         )
+    }
+
+    /**
+     * Audit F89 part 1: the sentence for a stop the engine tied to a road far from it, with the user's units and the
+     * stop's name: stop 0 is the start (its name when chosen, else the phone's position); stop n the n-th leg's end, and a
+     * route's legs are the stops not yet reached, in order (the last of them is where the route ends).
+     */
+    fun farSnapText(s: FarSnap, trip: TripState, units: UnitFormatter): String {
+        val d = units.distance(s.gapM)
+        if (s.stop == 0) return DriveTexts.farFromStart(d, (trip.origin as? Origin.FromPlace)?.place?.name)
+        val left = trip.stops.filter { !it.reached }
+        return DriveTexts.farFromStop(d, left.getOrNull(s.stop - 1)?.place?.name, last = s.stop >= left.size)
     }
 
     /** Item 47: one step of the preview, in the banner's words, with how far the road goes after it (none under 1 m); audit F35: the trip bar's steps too. */

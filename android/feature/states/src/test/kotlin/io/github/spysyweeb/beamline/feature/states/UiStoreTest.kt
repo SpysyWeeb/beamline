@@ -56,6 +56,23 @@ class UiStoreTest {
         assertEquals(mapOf("us-pa" to 202611230932L), again.state.value.updatesSeen)
     }
 
+    /** F93 part 2: "looked_at_map" survives a new process; a choice without it writes no such key. */
+    @Test
+    fun lookedAtMapIsKeptAcrossALoad() = runTest {
+        val f = File(dir, "getpacks/ui.json")
+        val writer = StandardTestDispatcher(testScheduler)
+        val store = UiStore(f, backgroundScope, writer)
+        store.update { it.copy(firstRunPickerDone = true, lookedAtMap = true) }
+        runCurrent()
+        assertTrue(""""looked_at_map":true""" in f.readText(), f.readText())
+        val again = UiStore(f, backgroundScope, writer)
+        runCurrent()
+        assertTrue(again.state.value.lookedAtMap)
+        store.update { it.copy(lookedAtMap = false) }
+        runCurrent()
+        assertFalse("looked_at_map" in f.readText(), f.readText())
+    }
+
     @Test
     fun aMissingOrUnreadableFileIsAFreshInstall() = runTest {
         val writer = StandardTestDispatcher(testScheduler)

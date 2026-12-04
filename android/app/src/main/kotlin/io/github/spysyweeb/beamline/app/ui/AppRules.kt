@@ -17,6 +17,8 @@ import io.github.spysyweeb.beamline.feature.drive.DriveUi
 import io.github.spysyweeb.beamline.feature.drive.GuidanceStatusUi
 import io.github.spysyweeb.beamline.feature.drive.GuidanceUi
 import io.github.spysyweeb.beamline.feature.search.NearSource
+import io.github.spysyweeb.beamline.feature.search.PlaceAction
+import io.github.spysyweeb.beamline.feature.search.PlaceSheetUi
 import io.github.spysyweeb.beamline.feature.search.ResultsUi
 import io.github.spysyweeb.beamline.feature.search.SearchContext
 import io.github.spysyweeb.beamline.feature.search.SearchMode
@@ -87,6 +89,17 @@ object AppRules {
     /** P17/P18 (0.1.40): a point (MAP_PIN) whose line is still its coordinates, or that has none: its street is looked up. */
     fun lacksStreet(p: Place): Boolean =
         p.source == PlaceSource.MAP_PIN && (p.subtitle.isNullOrBlank() || COORDINATES.matches(p.subtitle!!.trim()))
+
+    /**
+     * Audit F97 part 3 (0.1.44, rule SP16): the points to look a street up for: places in [now] still
+     * named by their coordinates that [before] did not hold with the same id and point (saved or moved in this run
+     * before the street answer came). [before] null, the first list of this run: none (one saved earlier keeps its
+     * coordinates).
+     */
+    fun pointsToName(before: List<SavedPlace>?, now: List<SavedPlace>): List<GeoPoint> {
+        if (before == null) return emptyList()
+        return now.filter { p -> COORDINATES.matches(p.placeName.trim()) && before.none { it.id == p.id && it.point == p.point } }.map { it.point }
+    }
 
     /** P58 (0.1.40): the Undo bar's words after a saved place's Remove: "Home removed", "Mom's removed". */
     fun removedText(name: String) = "$name removed"
@@ -190,12 +203,24 @@ object AppRules {
 
     /**
      * W4: how high a bottom bar (R4's "Trip ended", P28's Back hint, the Undo offer, a plain message) sits over the
-     * navigation bar: [BAR_LIFT_DP] above the drive overlay's blocks ([overlayBottomDp]). 0.1.41 (item 54b): while the
-     * Add stop panel shows, above what it covers at the bottom ([addStopReachDp], from the window's bottom: upright the
-     * panel and the keyboard, on its side the keyboard; null: no panel), which holds the navigation bar ([navBarDp]).
+     * navigation bar: [BAR_LIFT_DP] above the drive overlay's blocks ([overlayBottomDp]). 0.1.41 (item 54b) and audit
+     * F22 (0.1.44): above what covers the bottom ([reachDp], from the window's bottom, [barReachDp]; null: nothing),
+     * which holds the navigation bar ([navBarDp]); never above [capDp] (an open window at its full height: the bar lies
+     * at its top, under the top row) unless that is below the bar's plain place.
      */
-    fun barBottomDp(overlayBottomDp: Float, addStopReachDp: Float?, navBarDp: Float): Float =
-        (if (addStopReachDp == null) overlayBottomDp else max(overlayBottomDp, addStopReachDp - navBarDp)) + BAR_LIFT_DP
+    fun barBottomDp(overlayBottomDp: Float, reachDp: Float?, navBarDp: Float, capDp: Float? = null): Float {
+        val want = (if (reachDp == null) overlayBottomDp else max(overlayBottomDp, reachDp - navBarDp)) + BAR_LIFT_DP
+        return if (capDp == null || want <= capDp) want else max(capDp, overlayBottomDp + BAR_LIFT_DP)
+    }
+
+    /**
+     * W4: what a bottom bar keeps above: the Add stop panel's reach (item 54b), else upright ([onSheet]) the open place
+     * window, results list or stop results ([sheetBottomDp], BottomChrome.bottomDp) (audit F22, 0.1.44); null: nothing.
+     */
+    fun barReachDp(addStopReachDp: Float?, onSheet: Boolean, sheetBottomDp: Float): Float? = addStopReachDp ?: sheetBottomDp.takeIf { onSheet }
+
+    /** Audit F22: the room a bar keeps under the top row (or the drive overlay's top) when an open window reaches high. */
+    const val BAR_ROOM_DP = 56f
 
     /** W4: a bottom bar's room over what is at the bottom (the credit row and the map buttons or the speed pair). */
     const val BAR_LIFT_DP = 88f
@@ -441,11 +466,25 @@ object AppRules {
     /**
      * 0.1.41 (4.8, plan AP-1): the arrival card is on screen: the app [resumed], no map pick ([picking]), no screen
      * over the map ([layerOnTop]), no stop results ([stopShown]) or Add stop panel ([addStopShown]) in its place, no
-     * place window over it ([sheetShown]: the card raised opens the destination's window, drawn over the card). Only
-     * then does the arrival question count as seen (ArrivalAsker, AskedStore.noteShown).
+     * place window drawn over the card ([sheetShown]; audit F96, 0.1.44: a window lifted above the card leaves it in
+     * sight, so AppRoot passes false then). Only then does the arrival question count as seen (ArrivalAsker,
+     * AskedStore.noteShown).
      */
     fun arrivalDisplayed(resumed: Boolean, picking: Boolean, layerOnTop: Boolean, stopShown: Boolean, addStopShown: Boolean, sheetShown: Boolean): Boolean =
         resumed && !picking && !layerOnTop && !stopShown && !addStopShown && !sheetShown
+
+    /**
+     * Audit F96 (0.1.44, rule A3): the destination's window raised from the arrival card sits above the card ([cardDp],
+     * the drive overlay's bottom) so Done stays in reach, while the window keeps [minRoomDp] under the top chrome
+     * ([chromeDp]) in a [windowDp] window; without room for both (a phone on its side) 0: the window covers the card.
+     */
+    fun arrivedSheetLiftDp(arrived: Boolean, windowDp: Float, chromeDp: Float, cardDp: Float, minRoomDp: Float): Float =
+        if (arrived && windowDp - chromeDp - cardDp - SHEET_GAP_DP >= minRoomDp) cardDp else 0f
+
+    /** Audit F96 (0.1.44, rule S7): in ARRIVED the destination's own window has no DIRECTIONS (another place's keeps it). */
+    fun withoutDirectionsAtDestination(ui: PlaceSheetUi, phase: Phase, destination: Place?): PlaceSheetUi =
+        if (phase == Phase.ARRIVED && destination != null && sameSheetPlace(ui.place, destination)) ui.copy(actions = ui.actions - PlaceAction.DIRECTIONS)
+        else ui
 
     /**
      * Play test P28: what the first Back says while a trip is driven, arrived or offered; the second within

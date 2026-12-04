@@ -158,4 +158,16 @@ class LayoutRulesTest {
         assertEquals(banner, bannerShown(banner, side = true, stopWindow = false))
         assertEquals(banner, bannerShown(banner, side = false, stopWindow = false))
     }
+
+    /**
+     * Audit F64 part 1 (rule K5): Overview is drawn 48 dp and Recenter at least 48 dp high (10 + 10 dp round a 24 sp line, or
+     * 48 dp, whichever is more), 12 dp apart; the room the overlay keeps for them under the banner counts that size.
+     */
+    @Test
+    fun theMapButtonsNeedTheirWholeTouchSize() {
+        assertEquals(48f, mapButtonsNeedDp(showRecenter = false, fontScale = 1f), 0.001f)
+        assertEquals(48f, mapButtonsNeedDp(showRecenter = false, fontScale = 1.3f), 0.001f)
+        assertEquals(108f, mapButtonsNeedDp(showRecenter = true, fontScale = 1f), 0.001f)
+        assertEquals(111.2f, mapButtonsNeedDp(showRecenter = true, fontScale = 1.3f), 0.001f)
+    }
 }

@@ -79,7 +79,7 @@ class DownloadEngine(
     /** "Use mobile data" for this job (WAITING NOT_UNMETERED goes on at once). */
     fun allowMetered(): Unit = core.allowMetered()
 
-    /** Stops and deletes the job folder; [job] becomes null. The UI confirms first. Not possible while INSTALLING. */
+    /** Stops and deletes the job folder; [job] becomes null. The UI confirms first. Not possible while READY or INSTALLING (the hand-off has begun; 0.1.44, audit F68). */
     fun cancel(): Unit = core.cancel()
 
     /** Forgets a DONE or FAILED job ([job] becomes null); a FAILED job's folder (job.json only) is deleted. */

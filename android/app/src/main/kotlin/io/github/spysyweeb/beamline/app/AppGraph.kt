@@ -124,7 +124,8 @@ data class StyleVersion(val sha256: String, val gitCommit: String?)
 sealed interface MapStyleState {
     data object Loading : MapStyleState
     data class Ready(val map: ComposedMap, val theme: MapTheme, val generation: Long) : MapStyleState
-    data class Failed(val message: String) : MapStyleState
+    /** The style could not be made; [attempt] counts the failures, so each one is a new state (audit F23: the card shows again). */
+    data class Failed(val attempt: Int) : MapStyleState
 }
 
 /**
@@ -233,6 +234,8 @@ class AppGraph(context: Context, val dataDir: File, val locationLog: Boolean) {
      * map says how to calibrate it while it turns with the compass.
      */
     val compassLowAccuracy = MutableStateFlow(false)
+    /** Audit F63 part 2 (0.1.44): the phone has a compass (the rotation-vector sensor); a tap without a heading says which is missing. */
+    val compassSensor: Boolean = io.github.spysyweeb.beamline.app.location.RotationVectorHeadingSource.hasSensor(app)
 
     val puck = PuckTracker(
         positions = sharedPositions,
@@ -592,6 +595,37 @@ class AppGraph(context: Context, val dataDir: File, val locationLog: Boolean) {
     private val _mapStyle = MutableStateFlow<MapStyleState>(MapStyleState.Loading)
     val mapStyle: StateFlow<MapStyleState> = _mapStyle
 
+    /** The style for an installed set and theme, off the main thread; audit F23: kept for Try again ([retryMapStyle]). */
+    private val styleMaker = io.github.spysyweeb.beamline.app.map.StyleMaker { set, n ->
+        val theme = if (n) MapTheme.NIGHT else MapTheme.DAY
+        try {
+            val c = withContext(Dispatchers.Default) {
+                StyleComposer.compose(style, if (n) Theme.NIGHT else Theme.DAY, overview?.map, set.packs)
+            }
+            MapStyleState.Ready(c, theme, set.generation)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: StyleException) {
+            Log.w(TAG, "style not composed: ${e.javaClass.simpleName}") // log-ok: an exception's class name
+            null
+        } catch (e: Exception) {
+            // Whatever is on the device, a bad pack must not crash the app on every start.
+            Log.w(TAG, "style not composed: ${e.javaClass.simpleName}") // log-ok: an exception's class name
+            null
+        }
+    }
+
+    /**
+     * Audit F23 part 4 (0.1.44): the failed-map card's Try again: the installed states rescanned (cheap
+     * checks), then the same style made once more and shown; true when it could be made.
+     */
+    suspend fun retryMapStyle(): Boolean {
+        installed.refresh()
+        val made = styleMaker.again() ?: return false
+        _mapStyle.value = made
+        return made is MapStyleState.Ready
+    }
+
     /** What the map draws on top of the style (2.5): trip, puck, theme, the picked place, saved places, the search results (S11). */
     val scene: StateFlow<MapScene>
 
@@ -677,38 +711,21 @@ class AppGraph(context: Context, val dataDir: File, val locationLog: Boolean) {
         scope.launch {
             combine(installed.installed.filter { it.scanned }, night) { set, n -> set to n }
                 .distinctUntilChanged { a, b -> a.first.generation == b.first.generation && a.first.packs == b.first.packs && a.second == b.second }
-                .collect { (set, n) ->
-                    val theme = if (n) MapTheme.NIGHT else MapTheme.DAY
-                    _mapStyle.value = try {
-                        val c = withContext(Dispatchers.Default) {
-                            StyleComposer.compose(style, if (n) Theme.NIGHT else Theme.DAY, overview?.map, set.packs)
-                        }
-                        MapStyleState.Ready(c, theme, set.generation)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: StyleException) {
-                        Log.w(TAG, "style not composed: ${e.javaClass.simpleName}") // log-ok: an exception's class name
-                        MapStyleState.Failed(e.message ?: "The map style could not be made.")
-                    } catch (e: Exception) {
-                        // Whatever is on the device, a bad pack must not crash the app on every start.
-                        Log.w(TAG, "style not composed: ${e.javaClass.simpleName}") // log-ok: an exception's class name
-                        MapStyleState.Failed("The map could not be shown (${e.javaClass.simpleName}).")
-                    }
-                }
+                .collect { (set, n) -> _mapStyle.value = styleMaker.make(set, n) }
         }
 
         // The camera director follows the trip and the puck, and ticks once a second (M's wiring).
         scope.launch { session.state.collect { director.onTrip(it) } }
         scope.launch { puck.puck.collect { director.onPuck(it) } }
         // K1a: while the map turns with the compass, the sensor at 125 readings a second (every 8 ms,
-        // faster than the screen redraws: 0.1.30) to the camera, which calms it (CompassFilter)
+        // faster than the screen redraws: 0.1.30) to the camera, which calms it (CompassFilter). Audit F58: only while
+        // an activity of the app is started too ([visible]); the stopped map gets no reading
         scope.launch {
             val fast = io.github.spysyweeb.beamline.app.location.RotationVectorHeadingSource(
                 app, COMPASS_SAMPLING_US, lastKnown = { positions.lastKnownPoint() }, onAccuracy = { low -> compassLowAccuracy.value = low }) { positions.lastLocation }
-            director.compassFollow.collectLatest { on ->
-                if (on) fast.headings().collect { director.onHeading(it.degrees) } else compassLowAccuracy.value = false
-            }
+            io.github.spysyweeb.beamline.app.location.compassReadings(director.compassFollow, visible, fast::headings).collect { director.onHeading(it.degrees) }
         }
+        scope.launch { director.compassFollow.collect { if (!it) compassLowAccuracy.value = false } }
         scope.launch {
             while (isActive) {
                 delay(1000)

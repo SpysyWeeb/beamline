@@ -100,8 +100,12 @@ class RotationVectorHeadingSource(
         awaitClose { sm.unregisterListener(listener) }
     }
 
-    private companion object {
-        const val TAG = "BeamlineLocation"
+    companion object {
+        private const val TAG = "BeamlineLocation"
+
+        /** Audit F63 part 2 (0.1.44): the phone has the rotation-vector sensor the compass-turned map needs. */
+        fun hasSensor(context: Context): Boolean =
+            context.getSystemService(SensorManager::class.java)?.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR) != null
     }
 
     // The application context has no display of its own (Context.getDisplay throws there), so ask

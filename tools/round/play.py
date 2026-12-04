@@ -2,7 +2,7 @@
 
     python tools/round/play.py <key> <command> [args]
 
-<key> is the emulator lane (a, g or i). Every command goes through tools/round/adb.sh <key>, which
+<key> is the emulator lane (a, d, g or i). Every command goes through tools/round/adb.sh <key>, which
 pins that emulator's serial: never another device. Commands:
 
   shot [label]            screenshot + the on-screen elements; prints the PNG path (open it with Read)
@@ -80,8 +80,8 @@ def main():
         print(__doc__)
         sys.exit(2)
     key, cmd, args = sys.argv[1], sys.argv[2], sys.argv[3:]
-    if key not in ("a", "g", "i"):
-        sys.exit("lane must be a, g or i")
+    if key not in ("a", "d", "g", "i"):
+        sys.exit("lane must be a, d, g or i")
     os.makedirs(os.path.join(OUT, key), exist_ok=True)
     if cmd == "shot":
         label = re.sub(r"[^A-Za-z0-9_-]+", "-", args[0] if args else "shot")[:40]

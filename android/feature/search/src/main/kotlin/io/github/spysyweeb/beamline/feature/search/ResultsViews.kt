@@ -62,18 +62,25 @@ internal fun hoursColor(state: OpenState, night: Boolean): Color = when (state) 
     OpenState.CLOSED -> if (night) Color(0xFFFF6B60) else Color(0xFFD93025)
 }
 
-/** "Open now, until 9 PM" (the row's and the sheet's spoken words). */
-internal fun hoursWords(h: HoursUi): String = listOfNotNull(h.label, h.next).joinToString(", ")
+/** "Open now, until 9 PM" (the row's and the sheet's spoken words), ", holiday hours may differ" when the hours say so (audit F44). */
+internal fun hoursWords(h: HoursUi): String = listOfNotNull(h.label, h.next, h.holidayNote?.lowercase()).joinToString(", ")
 
-/** The status line: a coloured dot, the status words in bold and the next change. */
+/**
+ * The status line: a coloured dot, the status words in bold and the next change; with [note], the holiday caveat on
+ * a second line under it when the hours leave holidays out (audit F44: at every height, not only with the week).
+ */
 @Composable
-internal fun HoursLine(h: HoursUi, night: Boolean, fontSize: Int = 14, modifier: Modifier = Modifier) {
+internal fun HoursLine(h: HoursUi, night: Boolean, fontSize: Int = 14, modifier: Modifier = Modifier, note: Boolean = true) {
     val p = palette(night)
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = modifier) {
-        Box(Modifier.size(10.dp).background(hoursColor(h.state, night), CircleShape))
-        Spacer(Modifier.width(6.dp))
-        Text(h.label, color = p.panelText, fontSize = fontSize.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
-        if (h.next != null) Text(" · ${h.next}", color = p.subtle, fontSize = fontSize.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    val caveat = h.holidayNote?.takeIf { note }
+    Column(modifier) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(10.dp).background(hoursColor(h.state, night), CircleShape))
+            Spacer(Modifier.width(6.dp))
+            Text(h.label, color = p.panelText, fontSize = fontSize.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+            if (h.next != null) Text(" · ${h.next}", color = p.subtle, fontSize = fontSize.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (caveat != null) Text(caveat, color = p.subtle, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -102,11 +109,17 @@ internal object ResultsHeightMemory {
     private var key: String? = null
     private var height = SheetHeight.MIDDLE
 
-    /** Item 51: stop results keep their height while they are sorted; their card is a height of its own (it opens at the middle). */
+    /**
+     * Item 51: stop results keep their height while they are sorted; their card is a height of its own (it opens at the middle).
+     * Other results are keyed by their words only, so "Search this area" keeps the height (audit F42); a new answer
+     * [forget]s it.
+     */
     fun keyOf(ui: ResultsUi): String = ui.stop?.let { s -> "stop:" + s.requestId + if (cardOf(ui) != null) ":card" else "" }
-        ?: (ui.query + "|" + ui.rows.size + "|" + (ui.rows.firstOrNull()?.key ?: ""))
+        ?: ui.query
     fun heightFor(key: String): SheetHeight = if (key == this.key) height else SheetHeight.MIDDLE
     fun remember(key: String, h: SheetHeight) { this.key = key; height = h }
+    /** Audit F42: a new answer (also for the same words) opens at the middle height. */
+    fun forget() { key = null; height = SheetHeight.MIDDLE }
 }
 
 /** Rule D10: the list's highest heights, about 30 % (at least 150 dp) and 60 % of the screen. */

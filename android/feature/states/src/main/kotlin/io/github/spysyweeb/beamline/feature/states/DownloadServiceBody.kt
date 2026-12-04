@@ -165,16 +165,21 @@ internal class DownloadServiceBody(private val service: LifecycleService) {
 /** The "Downloads" channel and its notifications (1.1 step 7). */
 internal object Notifications {
     const val CHANNEL = "downloads"
+    /** F71 part 5 (1.1 step 7): ready and failed, at the default importance (the phone's normal sound, once); it can be silenced in Android's settings. */
+    const val RESULTS = "download_results"
 
     fun channel(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java)
-        if (nm.getNotificationChannel(CHANNEL) != null) return
-        val ch = NotificationChannel(CHANNEL, Texts.CHANNEL, NotificationManager.IMPORTANCE_LOW).apply {
-            setSound(null, null)
-            enableVibration(false)
-            setShowBadge(false)
+        if (nm.getNotificationChannel(CHANNEL) == null) {
+            nm.createNotificationChannel(NotificationChannel(CHANNEL, Texts.CHANNEL, NotificationManager.IMPORTANCE_LOW).apply {
+                setSound(null, null)
+                enableVibration(false)
+                setShowBadge(false)
+            })
         }
-        nm.createNotificationChannel(ch)
+        if (nm.getNotificationChannel(RESULTS) == null) {
+            nm.createNotificationChannel(NotificationChannel(RESULTS, Texts.CHANNEL_RESULTS, NotificationManager.IMPORTANCE_DEFAULT).apply { setShowBadge(false) })
+        }
     }
 
     private fun activity(context: Context, intent: Intent, code: Int): PendingIntent =
@@ -209,11 +214,13 @@ internal object Notifications {
     fun end(context: Context, config: GetPacksConfig, job: DownloadJob): Notification {
         channel(context)
         val n = StatesPresenter.notification(job)
-        return NotificationCompat.Builder(context, CHANNEL)
+        // F71: the end of the job (ready, failed) is heard; a stop (a pause, a wait) stays silent
+        val result = job.phase == JobPhase.DONE || job.phase == JobPhase.FAILED
+        return NotificationCompat.Builder(context, if (result) RESULTS else CHANNEL)
             .setSmallIcon(R.drawable.beamline_states_download)
             .setContentTitle(n.title)
             .setContentText(n.text)
-            .setSilent(true)
+            .setSilent(!result)
             .setAutoCancel(true)
             .setContentIntent(activity(context, if (n.opensMap) config.openMap() else config.openStates(), 4))
             .build()

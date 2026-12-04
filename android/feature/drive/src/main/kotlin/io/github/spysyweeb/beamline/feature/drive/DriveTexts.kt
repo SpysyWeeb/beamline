@@ -75,6 +75,17 @@ object DriveTexts {
     fun destinationAway(distance: String) = "Route ends $distance from the place"
 
     /**
+     * Audit F89 part 1: the route sheet's warning when the engine tied the start to a road [d] (a distance from
+     * :core:units) from it: the chosen start's [name], or the phone's position when null.
+     */
+    fun farFromStart(d: String, name: String?) =
+        if (name == null) "The route starts $d from your position." else "The route starts $d from $name."
+
+    /** Audit F89 part 1: the same for a stop of the route, by its [name]; [last]: the route's end. */
+    fun farFromStop(d: String, name: String?, last: Boolean) =
+        if (last) "The route ends $d from ${name ?: "the place you chose"}." else "The route passes $d from ${name ?: "a stop"}."
+
+    /**
      * The arrival's own words, as :routing:banner writes them (B7), for the notification's one-line title (play test
      * P34: the banner names the stop now, "Arrive on the left at Erie Zoo"). :feature:drive does not see
      * :routing:banner (rule 1.1), so the three are repeated here.

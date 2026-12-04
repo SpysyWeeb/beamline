@@ -778,8 +778,8 @@ internal class Layers(context: Context, private val map: MapLibreMap) {
     private companion object {
         const val TAG = "BeamlineLayers"
 
-        /** Half the side of the box a tap looks in (a fingertip is about 7 mm, ~40 dp, across). */
-        const val TAP_SLOP_DP = 12f
+        /** Half the side of the box a tap looks in (a fingertip is about 7 mm, ~40 dp, across; 0.1.44, audit F62: 20, was 12). */
+        const val TAP_SLOP_DP = 20f
 
         // Rule G7: the bubble's look (the puck's colour, faint: the map stays readable under it).
         const val BUBBLE_FILL_DAY = 0.16f

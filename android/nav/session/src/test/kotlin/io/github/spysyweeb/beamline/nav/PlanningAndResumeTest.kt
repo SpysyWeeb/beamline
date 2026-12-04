@@ -1,8 +1,10 @@
 package io.github.spysyweeb.beamline.nav
 
+import io.github.spysyweeb.beamline.api.data.InstalledSet
 import io.github.spysyweeb.beamline.api.model.GeoPoint
 import io.github.spysyweeb.beamline.api.model.Place
 import io.github.spysyweeb.beamline.api.model.PlaceSource
+import io.github.spysyweeb.beamline.api.nav.FarSnap
 import io.github.spysyweeb.beamline.api.nav.GpsState
 import io.github.spysyweeb.beamline.api.nav.NavIntent
 import io.github.spysyweeb.beamline.api.nav.Origin
@@ -13,7 +15,10 @@ import io.github.spysyweeb.beamline.api.nav.RouteOptions
 import io.github.spysyweeb.beamline.api.nav.Simulation
 import io.github.spysyweeb.beamline.api.nav.TripEvent
 import io.github.spysyweeb.beamline.api.nav.TripStop
+import io.github.spysyweeb.beamline.routing.banner.BannerRules
 import io.github.spysyweeb.beamline.routing.engine.EngineException
+import io.github.spysyweeb.beamline.routing.model.RoadFlag
+import io.github.spysyweeb.beamline.routing.planner.RouteWarning
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
@@ -241,7 +246,25 @@ class PlanningAndResumeTest {
         assertEquals(Phase.CHOOSING, h.phase())
         assertTrue(h.state.choices.isEmpty())
         assertEquals(ProblemKind.NO_ROAD_NEAR_STOP, h.state.problem!!.kind)
-        assertTrue(h.state.problem!!.canRetry)
+        assertFalse(h.state.problem!!.canRetry, "audit F89: the same stops give the same answer")
+    }
+
+    /** Audit F89 part 4: before guidance Retry shows for an engine failure only; a state added re-plans by itself (C5). */
+    @Test
+    fun aPlanningFailureOffersRetryOnlyWhenAskingAgainCanHelp() = sessionTest { h ->
+        h.engine.failWhen = { EngineException(500, "x") }
+        h.planExit24()
+        assertEquals(Phase.CHOOSING, h.phase())
+        assertEquals(ProblemKind.ENGINE, h.state.problem!!.kind)
+        assertTrue(h.state.problem!!.canRetry, "an engine failure can come out differently")
+        h.send(NavIntent.End)
+        h.engine.failWhen = null
+        h.installed.value = InstalledSet(generation = 2, scanned = true, routing = null)
+        h.run()
+        h.planExit24()
+        assertEquals(Phase.CHOOSING, h.phase())
+        assertEquals("No state with routes is installed. Add a state.", h.state.problem!!.text)
+        assertFalse(h.state.problem!!.canRetry, "no routing set: nothing to ask again")
     }
 
     @Test
@@ -502,5 +525,14 @@ class PlanningAndResumeTest {
         assertTrue(File(dir, "trip.json").readText().contains("\"simulated\":true"))
         File(dir, "trip.json").writeText(File(dir, "trip.json").readText().replace(",\"simulated\":true", ""))
         assertEquals(false, store.load()!!.simulated, "a file without the key (an older one) is not simulated")
+    }
+
+    /** Audit F89 part 1: a stop tied to a road far from it is data (the route sheet writes it with the user's units and the stop's name). */
+    @Test
+    fun aFarSnapIsCarriedAsDataNotAsASentence() {
+        val warnings = listOf(RouteWarning.StopSnappedFar(1, 1_450.0), RouteWarning.OptionFallback(setOf(RoadFlag.TOLL), setOf(RoadFlag.TOLL)))
+        val c = Views.choice(1, listOf("fastest"), Data.exit24, warnings, BannerRules.bundled())
+        assertEquals(listOf(FarSnap(1, 1_450.0)), c.farSnaps)
+        assertEquals(listOf("No route to this place avoids toll roads. This route uses them."), c.warnings, "only the fallback's sentence")
     }
 }

@@ -154,7 +154,7 @@ Top to bottom in START (empty text), by mode:
 | Home | set: icon `saved_home`, "Home", the place's description, distance; empty: icon `saved_home`, "Set home" | only when set | none |
 | Work | set: icon `saved_work`, "Work", description, distance; empty: "Set work" | only when set | none |
 | "Saved places" | always; subtitle "None yet", "1 place", "{n} places" (all saved places, Home and Work counted) | only when at least one other place exists | none |
-| "Use my position" | none | none | first row, with the my-location icon, only with a fresh, precise fix (SP23) |
+| "Use my position" | none | none | first row, with the my-location icon; greyed with its reason without a fresh, precise fix (SP23) |
 | "Choose on the map" | none | none | next row, with the pin icon (P60) |
 | Category shortcuts | as `docs/architecture.md` (S6) | as there | none |
 | Recents | as `docs/architecture.md`, minus saved places (SP30) | same | same |
@@ -240,7 +240,10 @@ place of "Save".
   its coordinates, as its place name and no subtitle (3.1), so its description is "Near East 5th
   Street, Erie" or just "42.13646, -80.08718"; the app looks up the street of each tapped point and
   passes it to `SavedPlacesFeature.streetFound` (0.1.40, P18). A place saved before keeps its name:
-  nothing renames saved places on its own. Prompts:
+  nothing renames saved places on its own, except that a point saved before its street was known ("Use
+  my position", a confirm that outran the lookup) takes the line as soon as the app finds it; the app
+  looks the street up for the points saved or moved in this run that are still named by their
+  coordinates, and the user's own name and the kind stay (0.1.44, audit F97). Prompts:
   **"Tap the map at your home"**, **"Tap the map at your work"**, **"Tap the map at the place"**
   (NewPlace), **"Tap the map at the new location"** (Move). The confirm button reads **"Set
   home"**, **"Set work"**, **"Save"** (NewPlace: it opens the save dialog over the map, and Cancel
@@ -253,14 +256,19 @@ place of "Save".
   MAP_PIN, subtitle = "lat, lon")` for the target exactly as a result tap does: Home, Work and Move
   are written at once, NewPlace returns `SaveNew` (the dialog then shows "Your position" and the
   coordinates, with an empty name, SP17). Without such a fix (none, an old one, approximate location
-  only, or the map centre) the row is not shown. A point outside the installed maps is saved with
+  only, or the map centre) the row shows greyed and does nothing, with the reason under it: "No
+  position yet", or "Your position is not precise enough yet" for a fresh fix coarser than
+  `position_max_accuracy_m` (0.1.44, audit F50; before, the row was not shown). A point outside the installed maps is saved with
   the note "Outside the installed maps": the user may add the state later.
 - **SP24 Pick precision.** A tap on a POI label is exact at any zoom. Any other tap counts only at
-  a camera zoom of at least `saved.pick_min_zoom` (16, about 1 m per dp in Pennsylvania): below it
+  a camera zoom of at least `saved.pick_min_zoom` (16, about 1 m per dp in Pennsylvania), at the tap
+  or at any rest of the camera after it (0.1.44, audit F97: `SavedPlacesFeature.onMapZoom`; zooming in
+  turns the confirm on, zooming out again does not turn it off): below it
   the PICKED pin is still drawn, the confirm button stays off and the bar shows **"Zoom in to choose
   the exact spot."** A point outside every installed state's map box (`PackInfo.bounds`), where the
   map shows only the overview or a plain background, cannot be confirmed: **"Add this state to choose
-  a point here."** ("Use my position" and search still work there.) So a map pick never stores a
+  a point here."** ("Use my position" and search still work there; the note "Outside the installed
+  maps" is not shown beside it: 0.1.44, audit F97.) So a map pick never stores a
   Home that is a kilometre off.
 - **SP25 Where a pick returns.** A pick hides, and does not close, what it was started from: the
   GO_TO search screen (which `SearchFeature` has already put back at START, SP15), the saved places
@@ -295,7 +303,11 @@ it.
   may be out of space."** (SP51). The Rename dialog (2.6) has no chips, so there the reserved names
   read **"Use Make home to make this your home."** and **"Use Make work to make this your
   work."** Since 0.1.40 (F47) the body of every dialog of 2.2-2.6 scrolls and the kind chips wrap;
-  the problem line and the buttons stay at the bottom.
+  the problem line and the buttons stay at the bottom; in a room under 360 dp (a phone on its side with
+  the keyboard up, split screen) the margins shrink and body, problem line and buttons scroll as one, the
+  buttons keeping their height, and the keyboard's Done key saves when Save could (0.1.44, audit F47).
+  A tap outside closes the Edit menu and a question, never Save place or Rename (a typed name is not
+  lost to a stray tap; 0.1.44, audit F46).
 
 ### 2.4 c. Going to a saved place
 
@@ -361,8 +373,8 @@ it.
 ### 2.6 e. Seeing and managing the list
 
 The **saved places screen** opens from search's "Saved places" row (a row tap there picks for the
-search mode, SP27) and from **Settings → "Saved places"** (a new row I adds; a row tap there shows
-the place's sheet on the map; "Not while guiding" while driving, SP4). Opened from GO_TO search or
+search mode, SP27) and from **Settings → "Saved places"** (a new row I adds; a row tap there opens
+the row's Edit menu, 0.1.44, audit F97; "Not while guiding" while driving, SP4). Opened from GO_TO search or
 from Settings it is the full screen below; opened from ADD_STOP or SET_START search it is
 pick-only: the rows of saved places and nothing else (SP4). Top to bottom:
 
@@ -411,7 +423,8 @@ Show on the map                                   [on]
   offered only while the slot is empty). A trip that used the old Home keeps its own copy until it
   ends; recents that are the old Home are removed with it (SP30). Work alike.
 - **SP27 Row taps.** Opened from search in mode m: GO_TO → `PlanTrip` / `ShowPlace` (SP12, SP13);
-  ADD_STOP, SET_START → `Picked(place, m)` (SP14). Opened from Settings → `ShowPlace`. After a pick the
+  ADD_STOP, SET_START → `Picked(place, m)` (SP14). Opened from Settings → the row's Edit menu
+  (0.1.44, audit F97; `ShowPlace` before). After a pick the
   app closes the list and the search screen.
 
 ### 2.7 f. Saved places in search results
@@ -599,8 +612,9 @@ not what is read.
   the app was downgraded): the file is left untouched, the store is empty and read-only (every
   change returns `Refused(READ_ONLY)`), `loadProblem` and `notice` = NEWER; the list shows only
   **"These saved places were made by a newer Beamline. Update the app to see and change them."**,
-  the search START screen shows the same notice in place of the Home and Work rows ("OK" hides it
-  until the next start), and there are no slots, no Save or Edit, no markers (SP11, SP19).
+  the search START screen shows the same notice in place of the Home and Work rows ("OK" takes the
+  card away until the next start; its sentence stays as the list's line while the file cannot be
+  changed: 0.1.44, audit F97), and there are no slots, no Save or Edit, no markers (SP11, SP19).
 - A leftover `saved-places.json.tmp` (a write that never reached its rename) is deleted at start; the
   main file is the truth.
 - Over the limit (a lower `max_other` in a later rules file): all entries are read and kept; new
@@ -1429,6 +1443,8 @@ The new fields at the end of `SearchUi`:
     val savedNotice: String? = null,
     /** START in SAVE mode: the "Use my position" row (a fresh fix within saved.position_max_accuracy_m, SP23); START in SET_START: the "Your position" row, with a fresh fix (the context is GPS, P22). */
     val useMyPosition: Boolean = false,
+    /** 0.1.44 (audit F50): START in SAVE mode without a usable fix: why the "Use my position" row shows greyed ("No position yet", "Your position is not precise enough yet"); null: the row is as [useMyPosition] says. */
+    val useMyPositionNote: String? = null,
     /** Raise the keyboard when the screen opens; in every mode, also ADD_STOP while driving (P26, 0.1.40). */
     val focusField: Boolean = true,
     /** Batch O3 ("View all", item 27): the grid of every place type shows over the start rows; null: not shown. */
@@ -1664,7 +1680,7 @@ data class SearchUi(
      */
     val nearText: String? = null,
     val message: String? = null,
-    /** 0.1.40 (play test P45): "Recent places cleared", shown with "Undo" at the bottom after "Clear" until Undo, typing, Back or UndoExpired; null: no bar. */
+    /** 0.1.40 (play test P45): "Recent places cleared", or (0.1.44, audit F49) "Removed from recent places" / "2 removed from recent places" after a row's X, shown with "Undo" at the bottom until Undo, typing, Back or UndoExpired; null: no bar. */
     val undoText: String? = null,
     /** 0.1.40 (play test P47): NO_RESULTS after typed words, the line under [message] ("Check the spelling, or try fewer words."); null otherwise (a chip's or a type's search). */
     val noResultsHint: String? = null,
@@ -1682,6 +1698,8 @@ data class SearchUi(
     val savedNotice: String? = null,
     /** START in SAVE mode: the "Use my position" row (a fresh fix within saved.position_max_accuracy_m, SP23); START in SET_START: the "Your position" row, with a fresh fix (the context is GPS, P22). */
     val useMyPosition: Boolean = false,
+    /** 0.1.44 (audit F50): START in SAVE mode without a usable fix: why the "Use my position" row shows greyed ("No position yet", "Your position is not precise enough yet"); null: the row is as [useMyPosition] says. */
+    val useMyPositionNote: String? = null,
     /** Raise the keyboard when the screen opens; in every mode, also ADD_STOP while driving (P26, 0.1.40). */
     val focusField: Boolean = true,
     /** Batch O3 ("View all", item 27): the grid of every place type shows over the start rows; null: not shown. */
@@ -1695,9 +1713,10 @@ sealed interface SearchEvent {
     data class ShortcutTapped(val id: String) : SearchEvent
     /** A result, a recent or a saved result ("saved:<id>"). */
     data class RowTapped(val key: String) : SearchEvent
+    /** The X on a recent's row; since 0.1.44 (audit F49) followed by the Undo bar of [SearchUi.undoText]. */
     data class RemoveRecent(val key: String) : SearchEvent
     data object ClearRecents : SearchEvent
-    /** 0.1.40 (play test P45): "Undo" on the bar after "Clear": the recents come back as they were. */
+    /** 0.1.40 (play test P45): "Undo" on the bar after "Clear" or (0.1.44, audit F49) after a row's X: the recents come back as they were before the bar came up. */
     data object UndoClearRecents : SearchEvent
     /** 0.1.40 (P45): the bar's time is up (10 s, or the phone's accessibility time; never while TalkBack explores by touch): the clear is final. */
     data object UndoExpired : SearchEvent
@@ -1887,11 +1906,19 @@ class SearchFeature(
      * P46 (0.1.40): results the app kept while a route preview ran (as [results] gave them) shown again,
      * their hours as of now; false, and nothing changes, while other results show or when a state one of
      * them came from is no longer installed; false for stop results (item 51: never kept). The app calls
-     * it when Back from directions has reopened the destination's window and the route has ended.
+     * it when Back from directions has reopened the destination's window and the route has ended, and
+     * (0.1.44, audit F10) when a search opened over the results closes without an answer or a pick.
      */
     fun restoreResults(results: ResultsUi): Boolean = TODO("track S")
     /** Counts up when hours, phone or website of a place arrived from its pack: a place sheet made before is made again (S10). */
     val detailsLoaded: StateFlow<Int> get() = TODO("track S")
+    /**
+     * S10 (0.1.44, audit F45): reads hours, phone and website of [place] from its pack unless they are
+     * known or being read; [detailsLoaded] counts up when they arrive. The app calls it from an effect
+     * for the place whose window shows, again each minute and when the installed set changes;
+     * [placeSheet] starts no read. A read that failed is asked again by the next call.
+     */
+    fun loadDetails(place: Place): Unit = TODO("track S")
     /** Recomputes the statuses of the results rows at the clock (the app calls it each minute, S10). */
     fun refreshHours(): Unit = TODO("track S")
     /** The phone's local date and time the hours are evaluated at (S10); the test extras may set another. */
@@ -1927,7 +1954,7 @@ data class SavedListUi(
     val showOnMap: Boolean,
     /** The "Add a place" row (false at the limit, when read-only and when pick-only). */
     val canAdd: Boolean,
-    /** "Places you save from search or the map show here." or the limit line; null otherwise. */
+    /** "Places you save from search or the map show here.", the limit line, or (0.1.44, audit F97) the sentence of SP53's notice after its "OK", while the file cannot be changed; null otherwise. */
     val hint: String?,
     /** The notice of SP52 or SP53 (with "OK"), or the write failure of SP51; null otherwise. */
     val notice: String?,
@@ -2014,7 +2041,7 @@ sealed interface SavedEvent {
     data class NameChanged(val text: String) : SavedEvent
     /** The dialog's confirm button. */
     data object DialogConfirm : SavedEvent
-    /** The dialog's "Cancel", a tap outside it, or Back while it is open. */
+    /** The dialog's "Cancel" or Back while it is open; a tap outside it only for the Edit menu and a question (0.1.44, audit F46: never for Save place or Rename). */
     data object DialogDismiss : SavedEvent
     data object PickConfirm : SavedEvent
     /** "Cancel" on the pick bar, or Back while picking. */
@@ -2030,7 +2057,7 @@ sealed interface SavedEvent {
 sealed interface SavedOutput {
     /** List opened from GO_TO search: plan the trip now (inside the installed maps). */
     data class PlanTrip(val place: Place) : SavedOutput
-    /** Show the place's sheet on the map (outside the installed maps, or the list was opened from Settings). */
+    /** Show the place's sheet on the map (outside the installed maps). Since 0.1.44 (audit F97) not for the list opened from Settings: a row tap there opens the row's Edit menu. */
     data class ShowPlace(val place: Place) : SavedOutput
     /** List opened from ADD_STOP or SET_START search: [place] picked for [mode]; also the start chosen on the map (SaveTarget.Start, mode SET_START, P22). */
     data class Picked(val place: Place, val mode: SearchMode) : SavedOutput
@@ -2061,8 +2088,8 @@ class SavedPlacesFeature(
     val ui: StateFlow<SavedUi> get() = TODO("track S")
     /**
      * Opens the list. [pickFor]: the search mode a row tap picks for (opened from search; ADD_STOP
-     * and SET_START make it pick-only, SP4); null: opened from Settings, a row tap shows the place.
-     * [destination]: in SET_START, the trip's last stop (SP14).
+     * and SET_START make it pick-only, SP4); null: opened from Settings, a row tap opens the row's
+     * Edit menu (0.1.44, audit F97). [destination]: in SET_START, the trip's last stop (SP14).
      */
     fun openList(pickFor: SearchMode?, context: SearchContext, destination: Place? = null): Unit = TODO("track S")
     /** The save dialog for [place] (place sheet "Save", SearchOutput.SaveNew). */
@@ -2073,10 +2100,14 @@ class SavedPlacesFeature(
     fun startMapPick(target: SaveTarget): Unit = TODO("track S")
     /** A tap or long press on the map while picking; [poi]: the POI label under it; [zoom]: the camera zoom at the tap (SP24). */
     fun onMapTap(point: GeoPoint, poi: MapPoi?, zoom: Double): Unit = TODO("track S")
+    /** SP24 (0.1.44, audit F97): the camera rested at [zoom] while a point is being picked: a point tapped at a lower zoom counts from then on. */
+    fun onMapZoom(zoom: Double): Unit = TODO("track S")
     /**
      * P18 (0.1.40): the street line the app found at [point] ("Near East 5th Street, Erie"): the map
      * pick's point or a save dialog's point there (MAP_PIN) shows it and is saved with it as its place
-     * name. Anything else is left as it is: a place saved before, still named by its coordinates, keeps them.
+     * name. 0.1.44 (audit F97): a place saved or moved at [point] in this run of the app that is still
+     * named by its coordinates takes the line as its place name (the user's own name and its kind stay);
+     * one saved in an earlier run keeps them. Anything else is left as it is.
      */
     fun streetFound(point: GeoPoint, line: String): Unit = TODO("track S")
     fun onEvent(event: SavedEvent): SavedOutput? = TODO("track S")

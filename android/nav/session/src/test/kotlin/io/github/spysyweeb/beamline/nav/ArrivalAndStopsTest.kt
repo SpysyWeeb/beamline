@@ -353,6 +353,61 @@ class ArrivalAndStopsTest {
         assertNull(h.state.problem, "gone after planning.problem_hold_s")
     }
 
+    /** Audit F89 part 4: Retry acts only while a re-route runs, so a failed change offers it only then. */
+    @Test
+    fun aFailedChangeOffersRetryOnlyWhileReRouting() = sessionTest { h ->
+        h.guideExit24()
+        h.drive(1000.0, 1100.0)
+        h.engine.failWhen = { req -> if ("format" !in req) EngineException(442, "No path could be found for input") else null }
+        h.send(NavIntent.AddStop(PEACH_STOP))
+        assertEquals(Phase.GUIDING, h.phase())
+        assertEquals(ProblemKind.NO_ROUTE, h.state.problem!!.kind)
+        assertFalse(h.state.problem!!.canRetry, "in GUIDING the button would do nothing")
+        // REROUTING (here off the route and outside the installed maps, O8): the same failed change keeps Retry
+        val all = Harness.paOh()
+        val here = RoutingSet.level2TileId(GeoPoint(EXIT24.pointAt(1300.0).lat, EXIT24.pointAt(1300.0).lon))
+        h.installed.value = InstalledSet(generation = 1, scanned = true, routing = all.copy(level2Tiles = all.level2Tiles - here))
+        for (i in 0 until 5) h.at(1200.0 + 25.0 * i, sideM = 80.0)
+        assertEquals(Phase.REROUTING, h.phase())
+        h.send(NavIntent.AddStop(PEACH_STOP))
+        assertEquals(Phase.REROUTING, h.phase())
+        assertEquals(ProblemKind.NO_ROUTE, h.state.problem!!.kind)
+        assertTrue(h.state.problem!!.canRetry, "Retry asks the re-route again")
+    }
+
+    /**
+     * Audit F89 part 4 (rule C3): a failed change's notice shown in GUIDING without Retry gets it when a re-route starts within
+     * planning.problem_hold_s (Retry acts there), so it is never read as rule O8's "No route from here" while a re-route runs.
+     */
+    @Test
+    fun aFailedChangeHeldIntoAReRouteOffersRetry() = sessionTest { h ->
+        h.guideExit24()
+        h.drive(1000.0, 1100.0)
+        // a stop in Ohio (Cleveland's West Side Market) with Ohio's tile not installed
+        val market = Place("West Side Market", GeoPoint(41.4847, -81.7030), PlaceSource.MAP_PIN)
+        val all = Harness.paOh()
+        h.installed.value = InstalledSet(generation = 1, scanned = true,
+            routing = all.copy(level2Tiles = all.level2Tiles - RoutingSet.level2TileId(market.point)))
+        h.engine.failWhen = { req -> if ("format" !in req) EngineException(171, "No suitable edges near location") else null }
+        h.send(NavIntent.AddStop(market))
+        assertEquals(Phase.GUIDING, h.phase())
+        val notice = h.state.problem!!
+        assertEquals(ProblemKind.OUTSIDE_INSTALLED_MAPS, notice.kind)
+        assertFalse(notice.canRetry, "in GUIDING the button would do nothing")
+        // off the route on covered roads within problem_hold_s; the re-route waits for its answer
+        h.routingGate.gated = true
+        for (i in 0 until 5) h.at(1125.0 + 25.0 * i, sideM = 80.0)
+        assertEquals(Phase.REROUTING, h.phase())
+        assertTrue(h.state.replanning, "the re-route runs")
+        val shown = h.state.problem!!
+        assertEquals(notice.text, shown.text, "the change's notice still shows")
+        assertTrue(shown.canRetry, "Retry asks the re-route again; without it the screens read rule O8's \"No route from here\"")
+        // the notice still goes after problem_hold_s, back to "Finding a new route..."
+        h.advance(4_000)
+        assertEquals(Phase.REROUTING, h.phase())
+        assertNull(h.state.problem)
+    }
+
     /** A stop on Downs Dr, 150 m after the right turn (on the route). */
     private val downsStop: Place by lazy {
         val p = EXIT24.pointAt(m(3) + 150.0)

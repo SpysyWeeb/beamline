@@ -17,6 +17,7 @@ import io.github.spysyweeb.beamline.search.saved.savedNameKey
 import io.github.spysyweeb.beamline.units.UnitFormatter
 import java.text.BreakIterator
 import java.util.Locale
+import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -62,6 +63,9 @@ internal class SavedController(
 
     /** P58: the place the last Remove took away, for its Undo (only that one; cleared by the Undo). */
     private var lastRemoved: SavedPlace? = null
+
+    /** Rule SP16 (audit F97 part 3): the saved places as this run of the app found them; those keep their coordinates. */
+    private val savedAtStart: List<SavedPlace> = store.places.value
 
     init {
         scope.launch { store.places.collect { refresh() } }
@@ -110,8 +114,20 @@ internal class SavedController(
     }
 
     /**
+     * Audit F97 part 1 (0.1.44): the camera came to rest at [zoom] after the pick's tap; the highest zoom since the
+     * tap counts (SP24), so zooming in turns the confirm on and zooming out again never turns it off.
+     */
+    fun onMapZoom(zoom: Double) {
+        val p = pick ?: return
+        if (p.place == null || zoom <= p.zoom) return
+        pick = p.copy(zoom = zoom)
+        refresh()
+    }
+
+    /**
      * P18 (0.1.40): the street line the app found at [point]: the map pick's point there and a save dialog's
-     * point there (MAP_PIN) show it, and are saved with it. A place saved before is never rewritten (plan 6.2).
+     * point there (MAP_PIN) show it, and are saved with it. A place saved before is never rewritten (plan 6.2),
+     * except one saved or moved in this run that is still named by its coordinates (audit F97 part 3).
      */
     fun streetFound(point: GeoPoint, line: String) {
         val text = line.trim()
@@ -122,7 +138,22 @@ internal class SavedController(
         (dialog as? Dialog.Save)?.let { d ->
             if (d.place.source == PlaceSource.MAP_PIN && d.place.point == point) dialog = d.copy(place = d.place.copy(subtitle = text))
         }
+        // audit F97 part 3 (0.1.44): a point saved or moved in this run before its street was known (a confirm that outran
+        // the lookup, "Use my position") takes the line now; its name and kind stay (SavedStore.move). A named place, and a
+        // point saved in an earlier run (SP16), are never rewritten.
+        store.places.value.firstOrNull { s ->
+            s.point == point && namedByItsPoint(s) && savedAtStart.none { it.id == s.id && it.point == s.point }
+        }?.let { store.move(it.id, Place(Texts.POINT_ON_MAP, it.point, PlaceSource.MAP_PIN, subtitle = text)) }
         refresh()
+    }
+
+    /**
+     * Audit F97 part 3: [s] is still named by its coordinates. The name is the text of the point as it was picked; the
+     * stored point is that point rounded to 6 decimals, so the name's fifth decimal may be one off: compared as numbers.
+     */
+    private fun namedByItsPoint(s: SavedPlace): Boolean {
+        val m = COORDINATES.matchEntire(s.placeName.trim()) ?: return false
+        return abs(m.groupValues[1].toDouble() - s.point.lat) < 1e-5 && abs(m.groupValues[2].toDouble() - s.point.lon) < 1e-5
     }
 
     // ---------------------------------------------------------------- events
@@ -174,10 +205,14 @@ internal class SavedController(
     private fun rowTapped(id: String): SavedOutput? {
         val sp = store.byId(id) ?: return null
         val mode = pickFor
+        if (mode == null) {   // audit F97 part 5 (0.1.44): from Settings, the row's Edit menu over the list
+            openEdit(id)
+            return null
+        }
         if (mode == SearchMode.SET_START && isDestination(sp)) return null
         val inside = covered(installed.value, sp.point)
         val out = when {
-            mode == null || !inside -> SavedOutput.ShowPlace(sp.toPlace())
+            !inside -> SavedOutput.ShowPlace(sp.toPlace())
             mode == SearchMode.GO_TO -> SavedOutput.PlanTrip(sp.toPlace())
             else -> SavedOutput.Picked(sp.toPlace(), mode)
         }
@@ -379,13 +414,15 @@ internal class SavedController(
             for (sp in places.filter { it.kind == SavedKind.OTHER }) rows.add(row(sp, set, u, pickOnly))
         }
         val others = places.count { it.kind == SavedKind.OTHER }
+        val notice = Texts.notice(store.notice.value) ?: store.writeProblem.value?.let { Texts.WRITE_FAILED }
         val hint = when {
-            pickOnly || store.readOnly -> null
+            pickOnly -> null
+            // audit F97 part 4 (0.1.44): after OK the card's sentence stays as the list's line while the file cannot be changed
+            store.readOnly -> if (notice == null) Texts.notice(store.loadProblem) else null
             others == 0 -> Texts.LIST_EMPTY_HINT
             others >= rules.maxOther -> Texts.listLimit(rules.maxOther)
             else -> null
         }
-        val notice = Texts.notice(store.notice.value) ?: store.writeProblem.value?.let { Texts.WRITE_FAILED }
         return SavedListUi(
             rows = rows, showOnMap = store.showOnMap.value, canAdd = canAdd(), hint = hint, notice = notice, pickOnly = pickOnly,
         )
@@ -474,7 +511,8 @@ internal class SavedController(
             subtitle = place?.let { pl ->
                 if (pl.source == PlaceSource.MAP_PIN) pl.subtitle?.takeIf { it.isNotBlank() } ?: pointText(pl.point) else pointText(pl.point)
             },
-            note = if (place != null && !covered(installed.value, place.point)) Texts.OUTSIDE else null,
+            // audit F97 part 2: a point outside every state has "Add this state ..." alone
+            note = if (place != null && problem != Texts.ADD_THIS_STATE && !covered(installed.value, place.point)) Texts.OUTSIDE else null,
             confirmText = when (p.target) {
                 SaveTarget.Home -> Texts.SET_HOME
                 SaveTarget.Work -> Texts.SET_WORK
@@ -502,5 +540,8 @@ internal class SavedController(
             }
             return text.substring(0, end).trim()
         }
+
+        /** "42.13646, -80.08718": a point's name while its street is unknown (pointText). */
+        private val COORDINATES = Regex("""(-?\d{1,3}\.\d+), (-?\d{1,3}\.\d+)""")
     }
 }

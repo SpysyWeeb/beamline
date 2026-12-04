@@ -86,6 +86,13 @@ internal fun cardWithRoom(card: Span?, roomBelow: Int, top: Int, viewport: Int):
 internal fun newTripShown(before: List<Int>, now: List<Int>, hasRoutes: Boolean): Boolean =
     before.isNotEmpty() && now.isNotEmpty() && !hasRoutes && now.none { it in before }
 
+/**
+ * Audit F64 part 1 (rule K5): the map buttons' height in dp as they are laid out: Overview 48 dp, and with Recenter 12 dp under it
+ * and Recenter itself, 10 + 10 dp round a 24 sp line ([fontScale] the system's) or 48 dp, whichever is more.
+ */
+internal fun mapButtonsNeedDp(showRecenter: Boolean, fontScale: Float): Float =
+    if (showRecenter) 48f + 12f + maxOf(48f, 20f + 24f * fontScale) else 48f
+
 /** Item 45: a lane row becomes the strip when a lane is wrong for the route and another is right (a choice to make). */
 internal fun laneChoice(lanes: List<LaneUi>): Boolean =
     lanes.any { it.mark == LaneMark.NOT_FOR_ROUTE } && lanes.any { it.mark != LaneMark.NOT_FOR_ROUTE }

@@ -136,6 +136,40 @@ class StatesMapTapTest {
         assertEquals("a tap on Ohio's label at $oh after the drag", TapResult.One("OH"), taps.lastOrNull())
     }
 
+    /**
+     * Audit F66 (P15): zoomed in, a one-finger drag pans the map, and the map stays when the finger lifts (before:
+     * the lift set the centre to "not a number": a blank map that a tap or a pan could not bring back, only
+     * "Whole country").
+     */
+    @Test
+    fun aDragWhileZoomedInLeavesTheMapShownWhenTheFingerLifts() {
+        val view = StatesMapView(shapes.width, shapes.height)
+        val taps = ArrayList<TapResult>()
+        tapsMap(view, taps)
+        val pa = shapes.byCode("PA")!!
+        compose.runOnUiThread {
+            view.centerX = (pa.box[0] + pa.box[2]) / 2
+            view.centerY = (pa.box[1] + pa.box[3]) / 2
+        }
+        runBlocking { view.zoom.snapTo(4f) }
+        compose.waitForIdle()
+        val before = view.centerX
+        compose.onNodeWithTag(MAP).performTouchInput {
+            down(center)
+            moveBy(Offset(40.dp.toPx(), 0f))
+            moveBy(Offset(40.dp.toPx(), 0f))
+            up()
+        }
+        compose.mainClock.advanceTimeBy(600)
+        compose.waitForIdle()
+        assertTrue("the centre after the drag is ${view.centerX}, ${view.centerY}", view.centerX.isFinite() && view.centerY.isFinite())
+        assertTrue("the drag to the east showed more to the west (centre $before, then ${view.centerX})", view.centerX < before)
+        compose.onNodeWithTag(MAP).performTouchInput { click(center) }
+        compose.mainClock.advanceTimeBy(600)
+        compose.waitForIdle()
+        assertTrue("a tap at the middle after the drag found ${taps.lastOrNull()}", taps.lastOrNull() is TapResult.One)
+    }
+
     /** P15: a double tap zooms about the finger: the tapped state stays under it (before: it moved to the centre). */
     @Test
     fun aDoubleTapKeepsTheTappedStateUnderTheFinger() {
@@ -209,6 +243,37 @@ class StatesMapTapTest {
         compose.mainClock.advanceTimeBy(1_500)
         compose.waitForIdle()
         assertFalse("the map stayed zoomed on California", view.zoomedIn)
+    }
+
+    /**
+     * F66 part 2: a row tap zooms to the state every time: after "Whole country", the same state picked again
+     * zooms again (before: the map had shown that selection already and stayed at the whole country).
+     */
+    @Test
+    fun aRowTapZoomsAgainAfterWholeCountry() {
+        val view = StatesMapView(shapes.width, shapes.height)
+        var sel by mutableStateOf<String?>(null)
+        var seq by mutableStateOf(0)
+        compose.setContent {
+            Box(Modifier.size(400.dp, 270.dp).testTag(MAP)) { StatesMap(shapes, emptyMap(), sel, onTap = {}, view = view, selectedSeq = seq) }
+        }
+        compose.waitForIdle()
+        compose.runOnUiThread { sel = "CA"; seq = 1 }
+        compose.mainClock.advanceTimeBy(1_500)
+        compose.waitForIdle()
+        assertTrue("a list selection zooms", view.zoomedIn)
+        // "Whole country", as its chip does (without the animation)
+        compose.runOnUiThread {
+            view.centerX = shapes.width / 2
+            view.centerY = shapes.height / 2
+        }
+        runBlocking { view.zoom.snapTo(1f) }
+        compose.waitForIdle()
+        assertFalse(view.zoomedIn)
+        compose.runOnUiThread { seq = 2 } // California's row tapped again
+        compose.mainClock.advanceTimeBy(1_500)
+        compose.waitForIdle()
+        assertTrue("the second tap on California's row did not zoom", view.zoomedIn)
     }
 
     private companion object {

@@ -208,6 +208,10 @@ is public too, without a name.
   for that item.
 - **Sending later:** a confirmed item that could not go out goes by itself when the connection is
   back and the app is open. There is no background service.
+- **The note just written** is answered by its own outcome ("Note sent to OpenStreetMap"; a note
+  OpenStreetMap refused is answered "OpenStreetMap did not accept a note. See My reports.", also when
+  another item went in the same pass), whatever else waits in the outbox, also when another pass sent it
+  first; "Sending your note..." never stays as the last word (0.1.44, audit F24).
 - **When OSM answers otherwise** (0.1.43, audits F5, F72, F74): OSM busy (a 5xx, 429 or 408, or an answer
   that cannot be read) leaves that item waiting and the next one goes ("OpenStreetMap is busy. Your report waits in
   My reports and goes later."); reading a place or OSM's map then says "OpenStreetMap is busy", never "No

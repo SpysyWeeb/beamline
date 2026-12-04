@@ -117,6 +117,66 @@ class OwnPlacesTest {
         assertNull(sheet.phone)
     }
 
+    /** Enter on [text]: the list's places on the map (two or more). */
+    private fun enter(text: String): ResultsUi {
+        f.onEvent(SearchEvent.QueryChanged(text))
+        settle()
+        f.onEvent(SearchEvent.Submit)
+        settle()
+        return f.results.value!!
+    }
+
+    private val pizzaAt = GeoPoint(42.1300, -80.0840)
+    private fun pizza(hours: String? = null) = OwnPlaceUi("a1", "Joe's Pizza", pizzaAt, "pizza", "Pizza", terms = listOf("food"),
+        overrides = if (hours == null) emptyMap() else mapOf("opening_hours" to hours))
+
+    /** Audit F43 part 1 (0.1.44): an added place keeps its hours on its map row when they are recomputed each minute. */
+    @Test
+    fun anAddedPlacesHoursStayOnItsMapRowAfterAMinute() {
+        f.hoursClock = { java.time.LocalDateTime.of(2026, 11, 18, 12, 0) }
+        f.ownPlaces = listOf(pizza(hours = "24/7"))
+        f.open(SearchMode.GO_TO, SearchFeatureTest.gps)
+        val r = enter("food")
+        assertEquals(listOf("own:a1", "r:us-pa:5"), r.rows.map { it.key })
+        assertEquals("Open now", r.rows[0].hours?.label)
+        f.refreshHours()
+        assertEquals("Open now", f.results.value!!.rows[0].hours?.label)
+    }
+
+    /** Audit F43 part 2 (0.1.44): an edit's own hours win over the pack's in its row, also after its window read the pack's. */
+    @Test
+    fun anEditedPlacesOwnHoursWinOverThePacksInTheRow() {
+        f.hoursClock = { java.time.LocalDateTime.of(2026, 11, 18, 23, 0) }      // the pack's Subway closed, the edit's open
+        fake.detailsByName = mapOf("Subway" to PoiDetails("Mo-Su 08:00-22:00", null, null))
+        f.ownPlaces = listOf(OwnPlaceUi("e1", "Subway", subwayAt, "fast_food", "Fast food", overrides = mapOf("opening_hours" to "24/7")), pizza())
+        f.open(SearchMode.GO_TO, SearchFeatureTest.gps)
+        val r = enter("food")
+        assertEquals(listOf("own:e1", "own:a1"), r.rows.map { it.key })
+        val own = r.places[0]
+        f.loadDetails(own)
+        f.placeSheet(own, SearchFeatureTest.gps, tripActive = false)
+        settle()
+        assertEquals("Open now", f.placeSheet(own, SearchFeatureTest.gps, tripActive = false).hours?.label)
+        f.refreshHours()
+        assertEquals("Open now", f.results.value!!.rows[0].hours?.label)
+    }
+
+    /** Audit F43 part 3 (0.1.44): an edit of only the phone shows the pack's hours in its rows, as its window does. */
+    @Test
+    fun aPhoneOnlyEditKeepsThePacksHoursInTheRow() {
+        f.hoursClock = { java.time.LocalDateTime.of(2026, 11, 18, 12, 0) }
+        f.ownPlaces = listOf(OwnPlaceUi("p1", "Subway", subwayAt, "fast_food", "Fast food", overrides = mapOf("phone" to "+1 814 555 0100")), pizza())
+        f.open(SearchMode.GO_TO, SearchFeatureTest.gps)
+        val typed = search("sub")
+        assertEquals(listOf("own:p1"), typed.map { it.key })
+        assertEquals("Open now", typed[0].hours?.label, "the typed list's row")
+        val r = enter("food")
+        assertEquals(listOf("own:p1", "own:a1"), r.rows.map { it.key })
+        assertEquals("Open now", r.rows[0].hours?.label, "the map's row")
+        f.refreshHours()
+        assertEquals("Open now", f.results.value!!.rows[0].hours?.label)
+    }
+
     @Test
     fun theOtherPlacesAreUntouched() {
         f.ownPlaces = listOf(OwnPlaceUi("e1", "Subway Downtown", GeoPoint(42.20, -80.00), null, null, oldName = "Subway"))
@@ -139,6 +199,7 @@ class OwnPlacesTest {
         f.open(SearchMode.GO_TO, SearchFeatureTest.gps)
         assertEquals(listOf("own:e1"), search("mom").map { it.key })
         val own = (f.onEvent(SearchEvent.RowTapped("own:e1")) as SearchOutput.Picked).place
+        f.loadDetails(own)
         f.placeSheet(own, SearchFeatureTest.gps, tripActive = false)
         settle()
         val sheet = f.placeSheet(own, SearchFeatureTest.gps, tripActive = false)
@@ -149,6 +210,7 @@ class OwnPlacesTest {
         fake.details = fake.details + (9L to PoiDetails("Mo-Su 08:00-21:00", null, null, osm = "n4242", name = "Convenience store",
             type = "convenience", lat = at.lat, lon = at.lon))
         val entry = Place("Mom's", at, PlaceSource.SEARCH, "Erie", "convenience", 9L, "us-pa")
+        f.loadDetails(entry)
         f.placeSheet(entry, SearchFeatureTest.gps, tripActive = false)
         settle()
         val packed = f.placeSheet(entry, SearchFeatureTest.gps, tripActive = false)
@@ -172,7 +234,7 @@ class OwnPlacesTest {
             CategoryInfo("coffee", "Coffee", "food", false, "coffee"),
         )
         val withCats = object : PackSearcher by fake {
-            override fun categories(set: io.github.spysyweeb.beamline.api.data.InstalledSet) = cats
+            override fun categories(set: io.github.spysyweeb.beamline.api.data.InstalledSet, near: GeoPoint?) = cats
         }
         val g = SearchFeature(installed, RecentPlaces(File(dir, "r2.json")), SavedPlaces(File(dir, "s2.json"), SavedRules.bundled(), Executor { it.run() }),
             MutableStateFlow(SearchFeatureTest.units), scope, dispatcher, withCats)

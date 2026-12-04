@@ -5,6 +5,7 @@ import io.github.spysyweeb.beamline.api.model.Place
 import io.github.spysyweeb.beamline.api.model.PlaceSource
 import io.github.spysyweeb.beamline.api.model.SavedKind
 import io.github.spysyweeb.beamline.api.model.SavedPlace
+import io.github.spysyweeb.beamline.api.nav.FarSnap
 import io.github.spysyweeb.beamline.api.nav.Origin
 import io.github.spysyweeb.beamline.api.nav.Phase
 import io.github.spysyweeb.beamline.api.nav.ProblemKind
@@ -149,6 +150,80 @@ class RouteSheetPresentTest {
         assertEquals(emptyList<String>(), sheet(choosing(choices = listOf(choice(1, listOf("fastest"), warnings = listOf(warn)), simpler), selected = 2)).warnings)
         assertNull(s.problem)
         assertFalse(s.canRetry)
+    }
+
+    /**
+     * Audit F89 part 1: a stop the engine tied to a road far from it comes as data (`RouteChoice.farSnaps`); the
+     * sheet writes the sentence with the user's units and the stop's name, before the route's other warnings. The
+     * expectations are built through the formatter, so no unit is spelled here.
+     */
+    @Test
+    fun aFarSnapIsWrittenWithTheUnitsAndTheStopsName() {
+        val w = "No route to this place avoids toll roads. This route uses them."
+        val park = Place("Presque Isle State Park", GeoPoint(42.1580, -80.1150), PlaceSource.SEARCH)
+        val butler = Place("Butler", GeoPoint(40.8612, -79.8953), PlaceSource.SEARCH)
+        val both = fastest.copy(farSnaps = listOf(FarSnap(0, 14_200.0), FarSnap(1, 1_450.0)), warnings = listOf(w))
+        val first = fastest.copy(farSnaps = listOf(FarSnap(1, 1_450.0)), warnings = listOf(w))
+        for (u in listOf(Exit24.miles, Exit24.km)) {
+            fun warnings(trip: TripState) = present(trip, units = u).planning!!.warnings
+            val far = u.distance(14_200.0)
+            val near = u.distance(1_450.0)
+            // the start is the phone's position, one stop
+            assertEquals(
+                listOf("The route starts $far from your position.", "The route ends $near from Presque Isle State Park.", w),
+                warnings(choosing(choices = listOf(both), stops = listOf(TripStop(park)))),
+            )
+            // a chosen start
+            assertEquals(
+                listOf("The route starts $far from Butler.", "The route ends $near from Presque Isle State Park.", w),
+                warnings(choosing(choices = listOf(both), stops = listOf(TripStop(park)), origin = Origin.FromPlace(butler))),
+            )
+            // two stops left: the route passes the first
+            assertEquals(
+                listOf("The route passes $near from Sheetz.", w),
+                warnings(choosing(choices = listOf(first), stops = listOf(TripStop(sheetz), TripStop(park)))),
+            )
+            // a reached stop is no leg of the route: its first stop is the one left
+            assertEquals(
+                listOf("The route ends $near from Presque Isle State Park.", w),
+                warnings(choosing(choices = listOf(first), stops = listOf(TripStop(sheetz, reached = true), TripStop(park)))),
+            )
+            // a stop the trip no longer has (not expected): the end, unnamed
+            assertEquals(
+                listOf("The route ends $near from the place you chose."),
+                warnings(choosing(choices = listOf(fastest.copy(farSnaps = listOf(FarSnap(2, 1_450.0)))), stops = listOf(TripStop(park)))),
+            )
+        }
+    }
+
+    /**
+     * Audit F89 part 1: a far-snap sentence pairs the route's stop numbers with the trip's stops, so it is written only
+     * for a route planned for them. While the trip plans again after a swap, a new start or an added stop (PLANNING),
+     * the sheet still shows the route planned before, whose numbers belong to the old stops: no far-snap sentence then
+     * (the route's other warnings name no place and stay as before). Once planned (CHOOSING), Start's wait keeps it.
+     */
+    @Test
+    fun aFarSnapIsNotWrittenForTheRouteKeptWhilePlanningAgain() {
+        val w = "No route to this place avoids toll roads. This route uses them."
+        val park = Place("Presque Isle State Park", GeoPoint(42.1580, -80.1150), PlaceSource.SEARCH)
+        val butler = Place("Butler", GeoPoint(40.8612, -79.8953), PlaceSource.SEARCH)
+        val swapped = Place("Starting point", GeoPoint(42.1292, -80.0851), PlaceSource.MAP_PIN, subtitle = "Where you were when you swapped")
+        val kept = fastest.copy(farSnaps = listOf(FarSnap(0, 14_200.0), FarSnap(1, 1_450.0)), warnings = listOf(w))
+        fun warnings(trip: TripState) = sheet(trip).warnings
+        // planned from the phone's position to the park: both sentences
+        val before = choosing(choices = listOf(kept), stops = listOf(TripStop(park)))
+        assertEquals(3, warnings(before).size)
+        // swapped: from the park to where the phone was, the old route still on the sheet
+        assertEquals(
+            listOf(w),
+            warnings(before.copy(phase = Phase.PLANNING, origin = Origin.FromPlace(park), stops = listOf(TripStop(swapped)))),
+        )
+        // a new start
+        assertEquals(listOf(w), warnings(before.copy(phase = Phase.PLANNING, origin = Origin.FromPlace(butler))))
+        // a stop added before the park
+        assertEquals(listOf(w), warnings(before.copy(phase = Phase.PLANNING, stops = listOf(TripStop(sheetz), TripStop(park)))))
+        // planned (CHOOSING): Start waiting for the route's guidance (replanning) keeps the sentences of the route shown
+        assertEquals(warnings(before), warnings(before.copy(replanning = true)))
     }
 
     @Test

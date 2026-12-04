@@ -1,5 +1,6 @@
 package io.github.spysyweeb.beamline.feature.states.model
 
+import io.github.spysyweeb.beamline.units.UnitFormatter
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -70,6 +71,8 @@ object Texts {
     const val USE_FILE = "Use a file instead"
     const val NOT_NOW = "Not now"
     const val LOOK_AT_MAP = "Look at the map while you wait"
+    /** F93: the same button after the first download failed (there is nothing to wait for). */
+    const val LOOK_AT_MAP_PLAIN = "Look at the map"
     const val WHICH_ONE = "Which one?"
     fun availableLine(download: Long, snapshot: String) = "${size(download)} download · data from ${date(snapshot)}"
 
@@ -92,6 +95,7 @@ object Texts {
     const val WHEN_ONLINE = "Download when online"
     fun needsSpace(need: Long, free: Long) = "Needs about ${space(need)} free. This phone has ${space(free)} free."
     const val FREE_UP_SPACE = "Free up space"
+    const val FREE_UP_FAILED = "Couldn't open the phone's storage settings. Free up space in the phone's Settings app."
     fun oneAtATime(downloading: String) = "One state at a time. $downloading is downloading."
     fun connectToSee(name: String) = "Connect to the internet to see the download for $name."
     const val TRY_AGAIN = "Try again"
@@ -125,7 +129,9 @@ object Texts {
     const val CONTINUE = "Continue"
     fun stopDownloading(name: String) = "Stop downloading $name?"
     fun deletedSoFar(done: Long) = "The ${size(done)} downloaded so far are deleted."
-    const val DELETE = "Delete"
+    fun stopUpdating(name: String) = "Stop updating $name?"
+    fun staysAsItIs(name: String) = "$name stays on this phone as it is."
+    const val STOP_AND_DELETE = "Stop and delete"
     const val KEEP_DOWNLOADING = "Keep downloading"
     fun ready(name: String) = "$name is ready."
     fun switched(name: String) = "A newer $name was published. Downloading that one."
@@ -174,6 +180,14 @@ object Texts {
     const val NEWER_FORMAT_BANNER = "This version of Beamline can't read the list of states. Update Beamline, or use a file."
     fun listFrom(date: String) = "List from $date. Couldn't check for changes."
     fun listChecked(date: String) = "List checked $date."
+    /** F70: "List checked today, 3:42 PM." on the day of the check (the clock by :core:units); else its date. */
+    fun listChecked(checkedAtMs: Long, nowMs: Long, zone: ZoneId, units: UnitFormatter): String =
+        if (Instant.ofEpochMilli(checkedAtMs).atZone(zone).toLocalDate() == Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()) {
+            "List checked today, ${units.clockTime(checkedAtMs, zone)}."
+        } else {
+            listChecked(date(checkedAtMs, zone))
+        }
+    const val CHECKING = "Checking the list…"
 
     // --- 1.2 the States screen
     const val STATES_TITLE = "States"
@@ -213,6 +227,7 @@ object Texts {
         else "Its maps, directions and search are deleted from this phone. This frees ${size(frees)}. You can download it again."
     const val NO_REMOVE_DURING_TRIP = "You can't remove a state during a trip."
     fun beingUpdated(name: String) = "$name is being updated. Cancel the update to remove it."
+    fun updatePaused(name: String) = "The update of $name is paused. Cancel the update to remove it."
     fun couldNotRemove(name: String) = "Couldn't remove $name. Nothing was changed."
     const val SHOW_ON_MAP = "Show on map"
     fun progressDownloading(p: Int) = "Downloading · $p %"
@@ -256,10 +271,13 @@ object Texts {
 
     // --- 1.1 step 7 notifications
     const val CHANNEL = "Downloads"
+    /** F71 part 5: the channel of the end of a job (ready, failed), with the phone's normal sound. */
+    const val CHANNEL_RESULTS = "Download results"
     fun readyNotification(name: String) = "$name is ready"
     const val TAP_TO_OPEN_MAP = "Tap to open the map."
     fun pausedPercent(p: Int) = "Download paused · $p %"
     const val OPEN_TO_CONTINUE = "Open Beamline to continue."
+    const val OPEN_TO_SEE = "Open Beamline to see what happened."
     const val NO_SPACE_NOTIFICATION = "Not enough space. Open Beamline to see what's needed."
     const val UNREACHABLE_NOTIFICATION = "Couldn't reach the download server. Open Beamline to continue."
 

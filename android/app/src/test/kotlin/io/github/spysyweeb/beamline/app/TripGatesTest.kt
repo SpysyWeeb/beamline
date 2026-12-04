@@ -1,15 +1,19 @@
 package io.github.spysyweeb.beamline.app
 
 import io.github.spysyweeb.beamline.api.model.GeoPoint
+import io.github.spysyweeb.beamline.api.model.Place
+import io.github.spysyweeb.beamline.api.model.PlaceSource
 import io.github.spysyweeb.beamline.api.nav.Phase
 import io.github.spysyweeb.beamline.app.online.OnlineTexts
 import io.github.spysyweeb.beamline.app.online.SendResult
 import io.github.spysyweeb.beamline.app.ui.AppFlows
+import io.github.spysyweeb.beamline.app.ui.AreaAfter
 import io.github.spysyweeb.beamline.app.online.OutboxItem
 import io.github.spysyweeb.beamline.app.online.OutboxState
 import io.github.spysyweeb.beamline.app.online.OutboxStore
 import io.github.spysyweeb.beamline.app.ui.LocationMessage
 import io.github.spysyweeb.beamline.app.ui.PendingFollow
+import io.github.spysyweeb.beamline.app.ui.PlanStep
 import io.github.spysyweeb.beamline.app.ui.PreciseAnswer
 import io.github.spysyweeb.beamline.app.ui.SendLines
 import io.github.spysyweeb.beamline.app.ui.StoreWrites
@@ -22,6 +26,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
+import io.github.spysyweeb.beamline.location.PuckLook
+import io.github.spysyweeb.beamline.location.PuckState
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -49,12 +56,118 @@ class TripGatesTest {
         assertNull(TripGates.directionsConfirm(Phase.ARRIVED, "A", "B"))
     }
 
+    /** Audit F19 (0.1.44): Directions plans at once, after a question, or after Done, by phase. */
+    @Test
+    fun directionsPlanStepByPhase() {
+        for (p in listOf(Phase.IDLE, Phase.PLANNING, Phase.CHOOSING)) assertEquals(PlanStep.AT_ONCE, TripGates.planStep(p), "$p")
+        assertEquals(PlanStep.ASK_DROP, TripGates.planStep(Phase.RESUME_OFFERED))
+        assertEquals(PlanStep.ASK_END, TripGates.planStep(Phase.GUIDING))
+        assertEquals(PlanStep.ASK_END, TripGates.planStep(Phase.REROUTING))
+        assertEquals(PlanStep.AFTER_DONE, TripGates.planStep(Phase.ARRIVED))
+    }
+
+    /** Audit F96 (0.1.44): the destination's window closes when ARRIVED ends; another place's stays. */
+    @Test
+    fun theDestinationsWindowClosesWhenTheArrivalEnds() {
+        val dest = Place("Perry Square", GeoPoint(42.1292, -80.0851), PlaceSource.SEARCH)
+        val other = Place("Test Cafe", GeoPoint(42.1301, -80.0832), PlaceSource.MAP_POI)
+        assertTrue(TripGates.closesWindowAfterArrival(Phase.ARRIVED, Phase.IDLE, sheet = dest, destination = dest))
+        assertFalse(TripGates.closesWindowAfterArrival(Phase.ARRIVED, Phase.IDLE, sheet = other, destination = dest), "another place")
+        assertFalse(TripGates.closesWindowAfterArrival(Phase.GUIDING, Phase.ARRIVED, sheet = dest, destination = dest))
+    }
+
+    /** Audit F63 part 1 (0.1.44, rule K1): following before the first fix says so, after 2 s, and more after 20 s. */
+    @Test
+    fun followingWithoutAFixSaysItIsLooking() {
+        assertNull(TripGates.lookingText(following = true, hasFix = false, waitedMs = 1_999))
+        assertEquals("Looking for your position", TripGates.lookingText(following = true, hasFix = false, waitedMs = 2_000))
+        assertEquals(TripGates.LOOKING, TripGates.lookingText(following = true, hasFix = false, waitedMs = 19_999))
+        assertEquals("Still looking for your position. This can take longer indoors.",
+            TripGates.lookingText(following = true, hasFix = false, waitedMs = 20_000))
+        assertNull(TripGates.lookingText(following = true, hasFix = true, waitedMs = 30_000), "a fix")
+        assertNull(TripGates.lookingText(following = false, hasFix = false, waitedMs = 30_000), "not following")
+    }
+
+    /** Audit F63 part 2 (0.1.44, rule K1a): a compass tap that cannot turn the compass on says why. */
+    @Test
+    fun aCompassTapWithoutAHeadingSaysWhy() {
+        fun note(following: Boolean = true, compass: Boolean = false, fix: Boolean = true, heading: Boolean = false, sensor: Boolean = true) =
+            TripGates.compassNote(following, compass, fix, heading, sensor)
+        assertEquals("No compass direction yet. Move the phone in a figure 8 to calibrate it.", note())
+        assertEquals("This phone has no compass, so the map stays north up.", note(sensor = false))
+        assertNull(note(heading = true), "a heading: the compass turns on")
+        assertNull(note(following = false), "the first tap starts following")
+        assertNull(note(compass = true), "the third tap goes north up")
+        assertNull(note(fix = false), "no fix: the button says it is looking")
+    }
+
+    /**
+     * Audit F63 (rule K1): the map's root reads of the puck only whether there is a fix and a heading; a new fix or a turn
+     * of the cone (about 15 a second from the heading sensor) does not compose the whole screen again.
+     */
+    @Test
+    fun theRootHearsOfThePuckOnlyWhenItsFixOrItsHeadingComesOrGoes() = runTest {
+        val puck = MutableStateFlow<PuckState?>(null)
+        val seen = mutableListOf<TripGates.PuckSigns>()
+        val job = launch(UnconfinedTestDispatcher(testScheduler)) { TripGates.puckSigns(puck).collect { seen += it } }
+        fun at(step: Int, cone: Float?) = PuckState(42.1292 + step * 1e-5, -80.0851, PuckLook.LIVE, cone, 5f)
+        puck.value = at(0, 10f)
+        for (i in 1..10) puck.value = at(0, 10f + 1.5f * i)   // the cone turns
+        for (i in 1..3) puck.value = at(i, 25f)               // new fixes a few metres apart
+        puck.value = at(3, null)                               // the heading goes
+        assertEquals(listOf(TripGates.PuckSigns(false, false), TripGates.PuckSigns(true, true), TripGates.PuckSigns(true, false)), seen)
+        job.cancel()
+    }
+
+    /** Audit F94 (0.1.44, rule K1): a new process follows the position also when Android restores the activity. */
+    @Test
+    fun aNewProcessFollowsAlsoWhenTheActivityIsRestored() {
+        assertTrue(TripGates.followsAtStart(newGraph = true, permission = true, locationOn = true, driving = false))
+        assertFalse(TripGates.followsAtStart(newGraph = false, permission = true, locationOn = true, driving = false), "an activity made again in a living process")
+        assertFalse(TripGates.followsAtStart(newGraph = true, permission = false, locationOn = true, driving = false))
+        assertFalse(TripGates.followsAtStart(newGraph = true, permission = true, locationOn = false, driving = false))
+        assertFalse(TripGates.followsAtStart(newGraph = true, permission = true, locationOn = true, driving = true))
+    }
+
+    /** Audit F69 part 5 (0.1.44): the States screen never opens under the first-run picker (it shows the download itself). */
+    @Test
+    fun statesDoesNotOpenUnderTheFirstRunPicker() {
+        assertTrue(TripGates.opensStates(noticeAccepted = true, pickerShown = false))
+        assertFalse(TripGates.opensStates(noticeAccepted = true, pickerShown = true), "the picker shows")
+        assertFalse(TripGates.opensStates(noticeAccepted = false, pickerShown = false), "the driver notice first")
+    }
+
     @Test
     fun anAreaSearchThatFailedSaysSoAndCanBeTriedAgain() {
-        assertEquals(AppFlows.AreaSearch.FAILED, TripGates.areaAfter(found = null, sameResults = true))
-        assertEquals(AppFlows.AreaSearch.NONE_HERE, TripGates.areaAfter(found = 0, sameResults = true))
-        assertNull(TripGates.areaAfter(found = 3, sameResults = true), "rows found: they show")
-        assertNull(TripGates.areaAfter(found = null, sameResults = false), "other results meanwhile: they show")
+        fun after(found: Int?, same: Boolean) = TripGates.areaAfter(found, same, moved = false, atRest = true)
+        assertEquals(AreaAfter(AppFlows.AreaSearch.FAILED, false), after(found = null, same = true))
+        assertEquals(AreaAfter(AppFlows.AreaSearch.NONE_HERE, false), after(found = 0, same = true))
+        assertEquals(AreaAfter(null, false), after(found = 3, same = true), "rows found: they show")
+        assertEquals(AreaAfter(null, false), after(found = null, same = false), "other results meanwhile: they show")
+    }
+
+    /** Audit F51 (0.1.44): "Nothing found in this area" and "Searching this area…" are notes, not buttons. */
+    @Test
+    fun onlyAnOfferAndAFailureAreButtons() {
+        assertTrue(TripGates.areaChipActs(AppFlows.AreaSearch.OFFERED))
+        assertTrue(TripGates.areaChipActs(AppFlows.AreaSearch.FAILED))
+        assertFalse(TripGates.areaChipActs(AppFlows.AreaSearch.NONE_HERE))
+        assertFalse(TripGates.areaChipActs(AppFlows.AreaSearch.SEARCHING))
+    }
+
+    /** Audit F51: the map moved while the area was searched: "Search this area" for where it is now, at once or at the next rest. */
+    @Test
+    fun aMapMovedWhileTheAreaWasSearchedIsOfferedAgain() {
+        val offered = AppFlows.AreaSearch.OFFERED
+        val failed = AppFlows.AreaSearch.FAILED
+        // at rest when the answer is in: offered now (a failure stays a failure: its tap searches the new window)
+        assertEquals(AreaAfter(offered, false), TripGates.areaAfter(found = 3, sameResults = false, moved = true, atRest = true))
+        assertEquals(AreaAfter(offered, false), TripGates.areaAfter(found = 0, sameResults = true, moved = true, atRest = true))
+        assertEquals(AreaAfter(failed, false), TripGates.areaAfter(found = null, sameResults = true, moved = true, atRest = true))
+        // still moving: offered at the rest that follows
+        assertEquals(AreaAfter(null, true), TripGates.areaAfter(found = 3, sameResults = false, moved = true, atRest = false))
+        assertEquals(AreaAfter(null, true), TripGates.areaAfter(found = 0, sameResults = true, moved = true, atRest = false))
+        assertEquals(AreaAfter(failed, true), TripGates.areaAfter(found = null, sameResults = true, moved = true, atRest = false))
     }
 
     @Test
@@ -141,6 +254,54 @@ class TripGatesTest {
         assertEquals(io.github.spysyweeb.beamline.app.ui.NOTE_WAITING, TripGates.sendResultText(SendResult(0, 0, 1, true), null))
         assertEquals(io.github.spysyweeb.beamline.app.ui.NOTE_SENT, TripGates.sendResultText(SendResult(1, 0, 0, false), null))
         assertEquals("2 sent to OpenStreetMap", TripGates.sendResultText(SendResult(2, 0, 0, false), null))
+    }
+
+    /** Audit F24 part 1 (0.1.44, rule W4): a line said again stays its whole 4 s from then; the text key cleared it at 4 s. */
+    @Test
+    fun aLineSaidAgainStaysItsWholeTime() = runTest {
+        val seq = MutableStateFlow(0)
+        var line: String? = null
+        val timer = launch { TripGates.barTimer(seq, 4_000) { line = null } }
+        line = "Stop removed"
+        seq.value = 1
+        runCurrent()
+        advanceTimeBy(3_000)
+        seq.value = 2   // the same line said again at 3 s
+        runCurrent()
+        advanceTimeBy(2_000)
+        runCurrent()
+        assertEquals("Stop removed", line, "at 5 s")
+        advanceTimeBy(2_000)
+        runCurrent()
+        assertNull(line, "at 7 s")
+        timer.cancel()
+    }
+
+    private val ownNote = OutboxItem("n1", 42.1292, -80.0851, "The bench is gone", "Perry Square", 0L, state = OutboxState.SENT, noteId = 1L)
+
+    /** Audit F24 part 2 (0.1.44): the note just written answers with its own outcome. */
+    @Test
+    fun aSentNoteSaysSoWhileAnotherItemWaitsForSignIn() {
+        assertEquals(io.github.spysyweeb.beamline.app.ui.NOTE_SENT,
+            TripGates.sendResultText(SendResult(sent = 1, refused = 0, left = 1, offline = false, signInNeeded = true), ownNote))
+    }
+
+    /** Audit F24 part 3: another pass (the app on its own) sent it a moment before. */
+    @Test
+    fun aNoteSentByAnotherPassStillSaysSent() {
+        assertEquals(io.github.spysyweeb.beamline.app.ui.NOTE_SENT, TripGates.sendResultText(SendResult(0, 0, 0, false), ownNote))
+    }
+
+    /** Audit F24 part 2: OSM refused the note just written while an older item went in the same pass: it was not sent. */
+    @Test
+    fun aRefusedNoteSaysSoWhileAnotherItemWent() {
+        assertEquals(io.github.spysyweeb.beamline.app.ui.NOTE_REFUSED,
+            TripGates.sendResultText(SendResult(sent = 1, refused = 1, left = 0, offline = false), ownNote.copy(state = OutboxState.REFUSED, noteId = null)))
+    }
+
+    @Test
+    fun nothingToSayIsNull() {
+        assertNull(TripGates.sendResultText(SendResult(0, 0, 0, false), null))
     }
 
     @Test

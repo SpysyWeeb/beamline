@@ -556,6 +556,218 @@ class CameraDirectorTest {
         assertNull(target)
     }
 
+    // ---- 0.1.44 (audit F60): one camera move at Start and at End ----
+
+    @Test
+    fun `a phase change's new insets re-aim the move for the time left`() {
+        cam.onViewport(411f, 891f, insets.copy(bottom = 400f))   // the route sheet
+        cam.onTrip(Fx.choosing())
+        drive(0, 10_000)                                       // Start: the guiding overlay is not measured yet
+        val start = target!!
+        assertEquals(800, start.animateMs)
+        clock.now += 100
+        val guide = EdgeInsetsDp(top = 160f, bottom = 140f)
+        cam.onViewport(411f, 891f, guide)                      // its insets about 0.1 s later
+        assertTrue(start.padding != target!!.padding, "aimed with the new insets")
+        assertEquals(700, target!!.animateMs)                  // today: 800, the move starts over
+        clock.now += 650
+        cam.onViewport(411f, 891f, guide.copy(bottom = 150f))
+        assertEquals(200, target!!.animateMs, "at least REAIM_MIN_MS")
+        clock.now += 100
+        cam.onViewport(411f, 891f, guide)
+        assertEquals(800, target!!.animateMs, "the phase change's move is over: a change of the insets as before")
+        // End: the same for the move back to top-down, north up
+        cam.onTrip(TripState())
+        assertEquals(800, target!!.animateMs)
+        clock.now += 100
+        val browse = EdgeInsetsDp(top = 80f, bottom = 64f)
+        cam.onViewport(411f, 891f, browse)
+        assertEquals(browse, target!!.padding)
+        assertEquals(700, target!!.animateMs)                  // today: 800
+    }
+
+    // ---- K1, gestures (0.1.44, audit F62 parts 1, 2) ----
+
+    /** Following north up at follow_zoom (no compass). */
+    private fun follow() {
+        cam.onPuck(Fx.puck(Fx.ORIGIN, cone = null))
+        cam.onMyLocation()
+        assertEquals(CameraMode.BROWSE_FOLLOW, mode)
+    }
+
+    @Test
+    fun `K1 a pinch while following keeps following at the user's zoom`() {
+        follow()
+        cam.onGesture(MapGesture.CameraMovedByUser)            // the pinch began: following suspended
+        assertEquals(CameraMode.BROWSE, mode)
+        cam.onUserGestureEnd(false, 17.5)                      // the fingers lifted
+        assertEquals(CameraMode.BROWSE_FOLLOW, mode)           // today: BROWSE
+        assertEquals(Fx.ORIGIN, target!!.center)
+        assertEquals(17.5, target!!.zoom)
+        clock.advanceS(1.0)
+        cam.onPuck(Fx.puck(Fx.ROUTE[1], cone = null))
+        assertEquals(Fx.ROUTE[1], target!!.center)
+        assertEquals(17.5, target!!.zoom, "following keeps the user's zoom")
+    }
+
+    @Test
+    fun `K1 a drag still ends following`() {
+        follow()
+        cam.onGesture(MapGesture.CameraMovedByUser)
+        cam.onUserGestureEnd(true, 17.5)
+        assertEquals(CameraMode.BROWSE, mode)
+        assertNull(target)
+    }
+
+    @Test
+    fun `K1 a second end of the same touch changes nothing`() {
+        follow()
+        cam.onGesture(MapGesture.CameraMovedByUser)
+        cam.onUserGestureEnd(true, 17.5)
+        cam.onUserGestureEnd(false, 17.5)
+        assertEquals(CameraMode.BROWSE, mode)
+        assertNull(target)
+        // and after a pinch's end, a second end does not move again
+        follow()
+        cam.onGesture(MapGesture.CameraMovedByUser)
+        cam.onUserGestureEnd(false, 17.5)
+        val t = target
+        cam.onUserGestureEnd(false, 12.0)
+        assertTrue(t === target)
+    }
+
+    @Test
+    fun `K1 a pinch while browsing elsewhere does not start following`() {
+        cam.onPuck(Fx.puck(Fx.ORIGIN, cone = null))
+        cam.onGesture(MapGesture.CameraMovedByUser)
+        cam.onUserGestureEnd(false, 17.5)
+        assertEquals(CameraMode.BROWSE, mode)
+        assertNull(target)
+        // nor while a trip exists
+        cam.onTrip(Fx.choosing())
+        cam.onGesture(MapGesture.CameraMovedByUser)
+        cam.onUserGestureEnd(false, 17.5)
+        assertEquals(CameraMode.PREVIEW, mode)
+    }
+
+    @Test
+    fun `K1 my-location after a drag follows at the zoom the user pinched to`() {
+        follow()
+        cam.onGesture(MapGesture.CameraMovedByUser)
+        cam.onUserGestureEnd(false, 17.5)                      // a pinch: following at 17.5
+        cam.onGesture(MapGesture.CameraMovedByUser)
+        cam.onUserGestureEnd(true, 17.5)                       // a drag: following ends
+        assertEquals(CameraMode.BROWSE, mode)
+        cam.onMyLocation()
+        assertEquals(CameraMode.BROWSE_FOLLOW, mode)
+        assertEquals(17.5, target!!.zoom)                      // today: 16
+        // item 54a's one-press return after a tapped place: the same zoom
+        cam.onCameraAt(Fx.ORIGIN, 17.5, 0.0)
+        cam.onPlaceTapped(Fx.ORIGIN)
+        assertEquals(CameraMode.BROWSE, mode)
+        cam.onMyLocation()
+        assertEquals(CameraMode.BROWSE_FOLLOW, mode)
+        assertEquals(17.5, target!!.zoom)
+        // a picked place keeps follow_zoom (K1)
+        cam.onShowPlace(Fx.MUSEUM)
+        assertEquals(16.0, target!!.zoom)
+    }
+
+    @Test
+    fun `K1a a pinch gives the compass following back, a two-finger turn north-up following at the user's bearing`() {
+        cam.onPuck(Fx.puck(Fx.ORIGIN, cone = 90f))
+        cam.onMyLocation()
+        cam.onMyLocation()
+        assertTrue(cam.compassFollow.value)
+        clock.advanceS(1.0)
+        cam.onGesture(MapGesture.CameraMovedByUser)            // a pinch
+        assertFalse(cam.compassFollow.value)
+        cam.onUserGestureEnd(false, 17.0)
+        assertEquals(CameraMode.BROWSE_FOLLOW, mode)           // today: BROWSE
+        assertTrue(cam.compassFollow.value, "turned by the compass again")
+        assertEquals(90.0, target!!.bearingDeg, 0.5)
+        assertEquals(17.0, target!!.zoom)
+        // a turn: MapLibre's rotate begin comes before the camera-move-started the app hears
+        clock.advanceS(1.0)
+        cam.onUserRotate()
+        cam.onGesture(MapGesture.CameraMovedByUser)
+        cam.onMapBearing(40.0)                                 // the idle: the map rests turned to 40
+        cam.onUserGestureEnd(false, 17.0)
+        assertEquals(CameraMode.BROWSE_FOLLOW, mode)
+        assertFalse(cam.compassFollow.value, "a hand turn ends the compass turn (K1a)")
+        assertEquals(40.0, target!!.bearingDeg, "following at the user's bearing")
+        // the other order: the camera-move-started first, the rotate begin after it
+        cam.onMyLocation()                                     // compass on again
+        assertTrue(cam.compassFollow.value)
+        clock.advanceS(1.0)
+        cam.onGesture(MapGesture.CameraMovedByUser)
+        cam.onUserRotate()
+        cam.onMapBearing(70.0)
+        cam.onUserGestureEnd(false, 17.0)
+        assertEquals(CameraMode.BROWSE_FOLLOW, mode)
+        assertFalse(cam.compassFollow.value)
+        assertEquals(70.0, target!!.bearingDeg)
+    }
+
+    @Test
+    fun `K4 a gesture repeated each second keeps the camera free past 15 s`() {
+        drive(0, 10_000)
+        cam.onGesture(MapGesture.CameraMovedByUser)
+        for (s in 1..30) {
+            clock.advanceS(1.0)
+            cam.onGesture(MapGesture.CameraMovedByUser)        // the app's repeat while a finger is on the map (F62 part 3)
+            cam.tick()
+            assertEquals(CameraMode.GUIDE_FREE, mode, "second $s")
+        }
+        clock.advanceS(14.9); cam.tick()
+        assertEquals(CameraMode.GUIDE_FREE, mode)
+        clock.advanceS(0.1); cam.tick()
+        assertEquals(CameraMode.GUIDE_FOLLOW, mode, "15 s after the last second a finger was down")
+    }
+
+    // ---- K1/K3's end (0.1.44, audit F63 part 3) ----
+
+    /** A real (not simulated) drive's guidance with the vehicle [motion]. */
+    private fun realDrive(motion: Motion, simulated: Boolean = false): TripState {
+        val t = Fx.guiding(Fx.vehicle(Fx.ROUTE[2], 10_000, bearing = 120.0, motion = motion))
+        return t.copy(guidance = t.guidance!!.copy(simulated = simulated))
+    }
+
+    @Test
+    fun `ending a real drive while moving follows the user north up`() {
+        cam.onPuck(Fx.puck(Fx.ROUTE[3], cone = null))
+        cam.onTrip(realDrive(Motion.MOVING))
+        cam.onTrip(TripState())                                // End while the car moves
+        assertEquals(CameraMode.BROWSE_FOLLOW, mode)           // today: BROWSE over where End was tapped
+        val t = target!!
+        assertEquals(Fx.ROUTE[3], t.center)
+        assertEquals(0.0, t.bearingDeg)
+        assertEquals(0.0, t.pitchDeg)
+        assertFalse(cam.compassFollow.value)
+        clock.advanceS(1.0)
+        cam.onPuck(Fx.puck(Fx.ROUTE[4], cone = null))
+        assertEquals(Fx.ROUTE[4], target!!.center, "and goes on following")
+    }
+
+    @Test
+    fun `ending it stopped, or a simulated drive, stays over the place`() {
+        cam.onPuck(Fx.puck(Fx.ROUTE[3], cone = null))
+        cam.onTrip(realDrive(Motion.STOPPED))
+        cam.onTrip(TripState())
+        assertEquals(CameraMode.BROWSE, mode)
+        assertEquals(Fx.ROUTE[2], target!!.center)
+        cam.onTrip(realDrive(Motion.MOVING, simulated = true))
+        cam.onTrip(TripState())
+        assertEquals(CameraMode.BROWSE, mode)
+        assertEquals(Fx.ROUTE[2], target!!.center)
+        // no position known: as before
+        val d = CameraDirector(rules, clock)
+        d.onViewport(411f, 891f, insets)
+        d.onTrip(realDrive(Motion.MOVING))
+        d.onTrip(TripState())
+        assertEquals(CameraMode.BROWSE, d.state.value.mode)
+    }
+
     // ---- K7 is the mapper's (MapSceneMapperTest: the arrow from Start to the end of ARRIVED) ----
 
     @Test

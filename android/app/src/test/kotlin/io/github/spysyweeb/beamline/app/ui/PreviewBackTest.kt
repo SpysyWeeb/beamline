@@ -85,4 +85,42 @@ class PreviewBackTest {
         assertEquals(cafe, p.back())
         assertSame(results, p.onPhase(Phase.CHOOSING, Phase.IDLE)!!.results)
     }
+    /** Audit F19 (0.1.44): Directions through "End trip" or "Drop trip" (or from ARRIVED) keeps its way back across the IDLE between. */
+    @Test
+    fun theWaySurvivesTheIdleBetweenEndAndPlan() {
+        val p = PreviewBack()
+        p.planned(way, afterEnd = true)
+        assertNull(p.onPhase(Phase.GUIDING, Phase.IDLE), "the IDLE between End and PlanTo")
+        assertNull(p.onPhase(Phase.IDLE, Phase.PLANNING))
+        assertNull(p.onPhase(Phase.PLANNING, Phase.CHOOSING))
+        assertEquals(cafe, p.back())
+        assertSame(way, p.onPhase(Phase.CHOOSING, Phase.IDLE))
+    }
+
+    @Test
+    fun theWayComesBackWhenTheIdleBetweenWasNeverSeen() {
+        val p = PreviewBack()
+        p.planned(way, afterEnd = true)
+        assertNull(p.onPhase(Phase.GUIDING, Phase.PLANNING), "the conflated state skipped the IDLE")
+        assertNull(p.onPhase(Phase.PLANNING, Phase.CHOOSING))
+        assertEquals(cafe, p.back())
+        assertSame(way, p.onPhase(Phase.CHOOSING, Phase.IDLE), "the IDLE after Back is never the one forgiven")
+    }
+
+    @Test
+    fun onlyOneIdleIsForgiven() {
+        val p = PreviewBack()
+        p.planned(way, afterEnd = true)
+        assertNull(p.onPhase(Phase.RESUME_OFFERED, Phase.IDLE))
+        assertNull(p.onPhase(Phase.PLANNING, Phase.IDLE), "a second IDLE ends the way")
+        assertNull(p.back())
+    }
+
+    @Test
+    fun withoutAfterEndAnIdleStillEndsIt() {
+        val p = PreviewBack()
+        p.planned(way)
+        assertNull(p.onPhase(Phase.GUIDING, Phase.IDLE))
+        assertNull(p.back())
+    }
 }

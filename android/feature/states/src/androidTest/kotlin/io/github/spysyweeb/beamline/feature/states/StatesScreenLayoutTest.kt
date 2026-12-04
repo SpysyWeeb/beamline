@@ -11,9 +11,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -21,6 +23,7 @@ import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
@@ -141,6 +144,70 @@ class StatesScreenLayoutTest {
         val row = compose.onNodeWithText("Ohio").getBoundsInRoot()
         // the field's own 8 dp bottom padding is part of the pinned header
         assertTrue("the field ends at ${field.bottom}, Ohio's row starts at ${row.top}", row.top >= field.bottom - 1.dp && row.top <= field.bottom + 10.dp)
+    }
+
+    /** [name]'s row starts just under the pinned search field (its own 8 dp bottom padding is part of the pinned header). */
+    private fun assertJustUnderTheSearch(name: String) {
+        val field = compose.onNode(hasSetTextAction()).getBoundsInRoot()
+        val row = compose.onNodeWithText(name).assertIsDisplayed().getBoundsInRoot()
+        assertTrue("the field ends at ${field.bottom}, $name's row starts at ${row.top}", row.top >= field.bottom - 1.dp && row.top <= field.bottom + 10.dp)
+    }
+
+    /**
+     * F66 part 1 (landscape): with a tall download card above it the search field was never laid out, and the
+     * selection waited for its height forever. Now the row comes to just under the field.
+     */
+    @Test
+    fun aSelectedRowScrollsUnderTheSearchWhenTheFieldWasNeverOnScreen() {
+        showIn(800.dp, 200.dp, ui(StatesMode.MANAGE, job = downloading, selected = "OH"), landscape = true)
+        assertJustUnderTheSearch("Ohio")
+    }
+
+    /** F66 part 2 (landscape): the same state picked again (on the map, or its row once more) is scrolled to again. */
+    @Test
+    fun selectingTheSameStateAgainScrollsToItAgain() {
+        var shown by mutableStateOf(ui(StatesMode.MANAGE, installed = paInstalled(), selected = "OH").copy(selectedSeq = 1))
+        compose.setContent {
+            BeamlineTheme(night = false) {
+                Box(Modifier.size(800.dp, 360.dp).consumeWindowInsets(WindowInsets.safeDrawing)) {
+                    StatesBody(shown, shapes, on = {}, onMapTap = {}, landscape = true, imeVisible = false)
+                }
+            }
+        }
+        compose.waitForIdle()
+        assertJustUnderTheSearch("Ohio")
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(0)
+        compose.waitForIdle()
+        compose.runOnIdle { shown = shown.copy(selectedSeq = 2) }
+        compose.waitForIdle()
+        assertJustUnderTheSearch("Ohio")
+    }
+
+    /**
+     * F65 part 3: every tap on the search brings it to the top, not only the first. The keyboard going drops the
+     * field's focus, so the next tap is a new focus (before: the field kept it, and the second tap did nothing).
+     */
+    @Test
+    fun theSearchGoesToTheTopOnEveryTap() {
+        var ime by mutableStateOf(false)
+        compose.setContent {
+            BeamlineTheme(night = false) {
+                StatesBody(ui(StatesMode.MANAGE, installed = paInstalled()), shapes, on = {}, onMapTap = {}, landscape = false, imeVisible = ime)
+            }
+        }
+        compose.waitForIdle()
+        compose.onNode(hasSetTextAction()).performClick()
+        compose.runOnIdle { ime = true }
+        compose.runOnIdle { ime = false } // the keyboard went (Back)
+        compose.waitForIdle()
+        compose.onNode(hasSetTextAction()).assertIsNotFocused()
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(0)
+        compose.waitForIdle()
+        compose.onNode(hasSetTextAction()).performClick()
+        compose.runOnIdle { ime = true }
+        compose.waitForIdle()
+        val top = compose.onNode(hasSetTextAction()).getBoundsInRoot().top
+        assertTrue("the field's top is at $top", top < FIELD_AT_TOP)
     }
 
     /** P11 (landscape, keyboard up): the field and at least one row still show (before: 19 dp of list). */

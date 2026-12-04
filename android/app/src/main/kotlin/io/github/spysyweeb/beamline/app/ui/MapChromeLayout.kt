@@ -3,6 +3,7 @@ package io.github.spysyweeb.beamline.app.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -90,16 +91,6 @@ internal fun MapTopChrome(
 }
 
 /**
- * P1 (0.1.40): a card at the top of the map (the map style's failure, with "States"): [top] from the
- * window's top (under the search pill's block while it shows, else under the status bar), clear of a
- * navigation bar or a display cutout on either side ([safe]). It had no inset at all.
- */
-@Composable
-internal fun MapTopCard(safe: WindowInsets, top: Dp, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    Box(modifier.windowInsetsPadding(safe.only(WindowInsetsSides.Horizontal)).padding(start = 8.dp, end = 8.dp, top = top)) { content() }
-}
-
-/**
  * P7 (0.1.40): where a snackbar sits (with `align(BottomCenter)`): centred in the map beside a side panel
  * [start] wide (0 upright), [bottom] above the navigation bar. On its side they lay across the whole
  * width, half over the route sheet, the trip bar or the place window. A long line keeps
@@ -160,6 +151,8 @@ internal fun MapBottomChrome(
  * has nothing at the end to keep clear of: the end's inset is consumed here, so the sheet's own padding
  * keeps the start and the bottom only. Never taller than [maxHeight] (AppRules.sheetRoomDp: under the top
  * chrome over it and the drive overlay's banner). [onHeight]: its height (the camera's insets upright, K1).
+ * [lift]: how far above the window's bottom it sits (audit F96: above the arrival card, which covers the navigation
+ * bar): the window's own padding for the bars under it is taken off by as much, so no empty band stays above the card.
  */
 @Composable
 internal fun MapSheetBox(
@@ -168,11 +161,14 @@ internal fun MapSheetBox(
     maxHeight: Dp,
     onHeight: (Dp) -> Unit,
     modifier: Modifier = Modifier,
+    lift: Dp = 0.dp,
     content: @Composable () -> Unit,
 ) {
     val density = LocalDensity.current
     Box(
         modifier
+            .padding(bottom = lift)
+            .consumeWindowInsets(PaddingValues(bottom = lift))
             .then(if (panel != null) Modifier.width(panel).consumeWindowInsets(safe.only(WindowInsetsSides.End)) else Modifier.fillMaxWidth())
             .heightIn(max = maxHeight)
             .onSizeChanged { onHeight(with(density) { it.height.toDp() }) },

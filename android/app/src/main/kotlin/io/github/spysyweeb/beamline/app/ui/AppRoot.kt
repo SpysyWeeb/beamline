@@ -71,9 +71,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -99,6 +96,7 @@ import io.github.spysyweeb.beamline.app.handover.HandoverRules
 import io.github.spysyweeb.beamline.app.handover.HandoverTexts
 import io.github.spysyweeb.beamline.app.map.FrameRateRequest
 import io.github.spysyweeb.beamline.app.map.PackMap
+import io.github.spysyweeb.beamline.app.map.StyleLoads
 import io.github.spysyweeb.beamline.app.settings.SettingsScreen
 import io.github.spysyweeb.beamline.feature.about.AboutEvent
 import io.github.spysyweeb.beamline.feature.about.AboutPackUi
@@ -213,6 +211,9 @@ fun AppRoot(g: AppGraph, flows: AppFlows, frameRate: FrameRateRequest, screenMax
         // Batch O1 (docs/online-design.md section 2): the online choice right after the notice, once (also after an update)
         val onlineChoiceNeeded = !noticeNeeded && !online.choiceMade
         val pickerShown = flows.revealDone && !noticeNeeded && !onlineChoiceNeeded && showPicker && !flows.firstRunClosed
+        // audit F69 part 5: a States layer put on the stack before the picker showed (the notification's intent at a cold
+        // start) is taken off whenever the picker comes to show
+        LaunchedEffect(pickerShown) { if (pickerShown) flows.closeStates() }
         // item 54b (rule S12): the Add stop search as a panel over the trip's map ("View all" and Saved places still over the screen)
         val addStopShown = AppRules.addStopOverMap(top, searchUi.allTypes != null) && pick == null && !noticeNeeded
         // S8 / SP1: the pill (and G's chip with it) while no trip exists and no search, list or pick is open.
@@ -278,13 +279,22 @@ fun AppRoot(g: AppGraph, flows: AppFlows, frameRate: FrameRateRequest, screenMax
         // a place window open under the Add stop search is not drawn meanwhile
         val sheetShown = sheetPlace != null && pick == null && !addStopShown
         val sheetInPanel = panel != null && (sheetShown || resultsShown || stopShown)
+        // P7: the top chrome over a window (upright the whole top row, on its side the search pill's own column)
+        val chromeOver = when {
+            !pillShown -> statusBarTop
+            panel != null -> pillStartBottom
+            else -> pillHeight
+        }
+        // audit F96 (rule A3): the destination's window raised from the arrival card sits above the card while both fit
+        val lift = AppRules.arrivedSheetLiftDp(phase == Phase.ARRIVED, windowH.value, chromeOver.value, flows.overlayInsets.bottom,
+            AppRules.SHEET_MIN_ROOM_DP * maxOf(1f, density.fontScale))
         // What the camera pads by: the overlay, the status bar's band, and the credit row above a sheet (K2).
         // P4: ARRIVED counts the destination's window (guideCamera: guiding and re-routing only leave it out).
         // item 54b (plan AF-2): while the Add stop panel shows the credit row is left out (it rides above the panel, in the
         // strip the typing view pads by ADD_STOP_VIEW_PADDING_DP)
         val cameraInsets = AppRules.cameraInsets(flows.overlayInsets, statusBarTop.value, if (addStopShown) 0f else creditRowHeight.value + 8f, AppRules.guideCamera(phase),
             placeSheet = when {
-                sheetShown -> kotlin.math.round(sheetHeight.value + placeLag.intValue / density.density)
+                sheetShown -> kotlin.math.round(sheetHeight.value + placeLag.intValue / density.density) + lift
                 resultsShown -> kotlin.math.round(resultsHeight.value + resultsLag.intValue / density.density)
                 else -> 0f
             },
@@ -340,19 +350,6 @@ fun AppRoot(g: AppGraph, flows: AppFlows, frameRate: FrameRateRequest, screenMax
             // The map fills the whole screen, behind the status bar and the navigation bar (the owner,
             // 2026-11-24: "We want to take up the full screen"); the bars' icons follow the map's theme.
 
-            if (mapStyle is MapStyleState.Failed) {
-                // P1 (0.1.40): under the top chrome and clear of a navigation bar or a cutout at the sides (it had no inset)
-                MapTopCard(safe, top = if (pillShown) pillHeight else statusBarTop + 8.dp, Modifier.align(Alignment.TopStart)) {
-                    MessageCard((mapStyle as MapStyleState.Failed).message, night, "States" to flows::openStates, onDismiss = {})
-                }
-            } else if (flows.mapLoadFailed) {
-                // audit F61 (0.1.43): MapLibre refused the style, also without the own-changes layer
-                MapTopCard(safe, top = if (pillShown) pillHeight else statusBarTop + 8.dp, Modifier.align(Alignment.TopStart)) {
-                    MessageCard(io.github.spysyweeb.beamline.app.map.StyleLoads.FAILED_TEXT, night, "States" to flows::openStates,
-                        onDismiss = { flows.mapLoadFailed = false })
-                }
-            }
-
             // ---- the top of the map (SP2); P1: clear of the bars and a cutout on every side
             if (pillShown) {
                 MapTopChrome(safe, onHeight = { pillHeight = it }, Modifier.align(Alignment.TopStart),
@@ -363,7 +360,10 @@ fun AppRoot(g: AppGraph, flows: AppFlows, frameRate: FrameRateRequest, screenMax
                             modifier = Modifier.fillMaxWidth().onGloballyPositioned { searchBarBottom = with(density) { it.boundsInRoot().bottom.toDp() } },
                             query = results?.query, onClear = flows::closeResults)
                         // S11b: the map dragged over results: "Search this area" (the owner, 2026-11-24)
-                        results?.let { r -> flows.areaSearch?.let { a -> ChipButton(areaChip(a, r.query), night) { flows.onSearchArea() } } }
+                        // audit F51: "Nothing found in this area" and "Searching this area…" are notes, not buttons
+                        results?.let { r -> flows.areaSearch?.let { a ->
+                            if (TripGates.areaChipActs(a)) ChipButton(areaChip(a, r.query), night) { flows.onSearchArea() } else ChipLabel(areaChip(a, r.query), night)
+                        } }
                         ProblemNotice(set.issues, night)
                         chip?.let { c -> ChipButton(c, night) { flows.openStates() } }
                         // outside every installed state, zoomed in: say why the map is plain, one tap to States
@@ -393,7 +393,7 @@ fun AppRoot(g: AppGraph, flows: AppFlows, frameRate: FrameRateRequest, screenMax
                 sheetDp = when {
                     stopShown -> stopHeight.value   // item 51: the credit row rides above the stop results' window
                     panelReach != null -> panelReach   // item 54b: and above the Add stop panel
-                    sheetShown -> sheetHeight.value
+                    sheetShown -> sheetHeight.value + lift
                     resultsShown -> resultsHeight.value
                     else -> null
                 },
@@ -405,10 +405,33 @@ fun AppRoot(g: AppGraph, flows: AppFlows, frameRate: FrameRateRequest, screenMax
             val locationShown = !driving && !addStopShown &&
                 AppRules.locationFits(room, windowH.value, if (pillShown) pillEndBottom.value else statusBarTop.value)
             val locationMessage = flows.locationMessage
+            // audit F23: the failed-map card (the style could not be made, or F61: MapLibre refused it) in the bottom message
+            // row, second after a location message; OK hides it until the style changes (F61's card clears its own flag)
+            var mapCardHidden by remember { mutableStateOf(false) }
+            LaunchedEffect(mapStyle) { mapCardHidden = false }
+            val composeFailed = mapStyle is MapStyleState.Failed
+            val mapCard = StyleLoads.mapCard(composeFailed, flows.mapLoadFailed, mapCardHidden, everShown = flows.mapReady)
             // audit F85 (0.1.43): while the map turns with the compass and its accuracy is low (OK hides it until the next time)
             var compassHintHidden by remember { mutableStateOf(false) }
             LaunchedEffect(compassLow, compassFollow) { if (!compassLow || !compassFollow) compassHintHidden = false }
             val compassHint = compassFollow && compassLow && !compassHintHidden
+            // audit F63 (rule K1): my-location following before the first fix: after 2 s a line says it is looking (its OK
+            // hides it until following starts again); the button says so at once. Only whether there is a fix and a heading
+            // is read here, so the root is not composed again for each fix or each degree the cone turns (S7)
+            val puck by remember { TripGates.puckSigns(g.puck.puck) }.collectAsState(TripGates.PuckSigns.of(g.puck.puck.value))
+            val following = camera.mode == CameraMode.BROWSE_FOLLOW
+            var lookingMs by remember { mutableStateOf(0L) }
+            var lookingHidden by remember { mutableStateOf(false) }
+            LaunchedEffect(following) { if (!following) lookingHidden = false }
+            LaunchedEffect(following, puck.hasFix) {
+                lookingMs = 0L
+                if (!following || puck.hasFix) return@LaunchedEffect
+                delay(TripGates.LOOKING_AFTER_MS)
+                lookingMs = TripGates.LOOKING_AFTER_MS
+                delay(TripGates.LOOKING_LONG_MS - TripGates.LOOKING_AFTER_MS)
+                lookingMs = TripGates.LOOKING_LONG_MS
+            }
+            val lookingLine = TripGates.lookingText(following, puck.hasFix, lookingMs)?.takeIf { !lookingHidden }
             // item 52 (H4-H7): a handed-over link's note with "Add a state", after a location message
             val linkNote = flows.handoverNote
             MapBottomChrome(
@@ -416,7 +439,13 @@ fun AppRoot(g: AppGraph, flows: AppFlows, frameRate: FrameRateRequest, screenMax
                 modifier = Modifier.align(Alignment.BottomCenter),
                 message = when {
                     locationMessage != null -> messageSlot(locationMessage, night, actions) { flows.locationMessage = null }
+                    mapCard != null -> { {
+                        MessageCard(mapCard.text, night, if (mapCard.tryAgain) TRY_AGAIN to flows::retryMapStyle else STATES to flows::openStates,
+                            second = if (mapCard.tryAgain) STATES to flows::openStates else null,
+                            onDismiss = { if (composeFailed) mapCardHidden = true else flows.mapLoadFailed = false })
+                    } }
                     compassHint -> { { MessageCard(io.github.spysyweeb.beamline.app.location.HeadingGate.LOW_HINT, night, null) { compassHintHidden = true } } }
+                    lookingLine != null -> { { MessageCard(lookingLine, night, null) { lookingHidden = true } } }
                     linkNote != null -> noteSlot(linkNote, night, onStates = { flows.handoverNote = null; flows.openStates() }) { flows.handoverNote = null }
                     else -> null
                 },
@@ -432,7 +461,7 @@ fun AppRoot(g: AppGraph, flows: AppFlows, frameRate: FrameRateRequest, screenMax
                         modifier = Modifier.weight(1f).padding(end = AppRules.creditEndPaddingDp(driving, recenterShown, density.fontScale).dp),
                     )
                 },
-                location = if (locationShown) locationSlot(g, camera.mode == CameraMode.BROWSE_FOLLOW, night, actions) else null,
+                location = if (locationShown) locationSlot(g, following, looking = following && !puck.hasFix, canCompass = puck.hasHeading, night, actions) else null,
             )
 
             // ---- the drive overlay (D): banner, sheets, trip bar; hidden (not closed) during a pick,
@@ -494,13 +523,8 @@ fun AppRoot(g: AppGraph, flows: AppFlows, frameRate: FrameRateRequest, screenMax
             } else {
                 SideEffect { flows.driveDarkTop = false }
             }
-            // P7: the room a window may take: under the top chrome over it (upright the whole top row, on its side
-            // the search pill's own column), at least its lowest height, never over the drive overlay's banner
-            val chromeOver = when {
-                !pillShown -> statusBarTop
-                panel != null -> pillStartBottom
-                else -> pillHeight
-            }
+            // P7: the room a window may take: under the top chrome over it (chromeOver), at least its lowest height,
+            // never over the drive overlay's banner
             val sheetMax = AppRules.sheetRoomDp(windowH.value, chromeOver.value, overlayTop.value,
                 AppRules.SHEET_MIN_ROOM_DP * maxOf(1f, density.fontScale))?.dp ?: Dp.Infinity
             val sheetAlign = if (panel != null) Alignment.BottomStart else Alignment.BottomCenter
@@ -510,6 +534,9 @@ fun AppRoot(g: AppGraph, flows: AppFlows, frameRate: FrameRateRequest, screenMax
                 // S7 (0.1.43): the distance as the window shows it, from the newest fresh fix: the window is made again when
                 // those words change (not on every fix; the minute key stays for the hours)
                 val distanceKey by remember(sheetPlace, units) { derivedStateOf { sheetDistanceKey(g, flows, latestFix, sheetPlace?.point, units) } }
+                // S10, audit F45 (0.1.44): the window's hours, phone and website are read from an effect (placeSheet starts
+                // no read), again each minute and when the installed set changes: a read that failed is asked again
+                LaunchedEffect(sheetPlace, set.generation, minute) { sheetPlace?.let(g.search::loadDetails) }
                 // SP19: rebuilt whenever the saved places change (savedPlaces is read here).
                 val base = remember(sheetPlace, savedPlaces, phase, set.generation, detailsLoaded, minute, online, outboxItems, ownChanges, trip.estimate, units, distanceKey) {
                     g.search.placeSheet(sheetPlace!!, flows.searchContext(), tripActive, driving, guiding = phase == Phase.GUIDING || phase == Phase.REROUTING)
@@ -519,6 +546,8 @@ fun AppRoot(g: AppGraph, flows: AppFlows, frameRate: FrameRateRequest, screenMax
                         .let { ui -> ui.copy(osm = g.osmFor(ui.osm)).let { if (it.osm != null && online.osmAllowed && !driving) it.copy(canEditOsm = true) else it } }
                         // item 47: "Directions · 6 min" from the session's estimate for this very place
                         .let { ui -> trip.estimate?.takeIf { phase == Phase.IDLE && it.point == ui.place.point }?.let { ui.copy(driveTimeText = units.duration(it.timeS)) } ?: ui }
+                        // audit F96: no Directions to where you stand
+                        .let { AppRules.withoutDirectionsAtDestination(it, phase, trip.stops.lastOrNull()?.place) }
                 }
                 // 0.1.41 (docs/online-design.md 4.8, AP2): the window's place (the pack entry's own point, else the window's),
                 // "standing near it now" by 53e's memory, looked at every 2 s while the window is open
@@ -538,7 +567,7 @@ fun AppRoot(g: AppGraph, flows: AppFlows, frameRate: FrameRateRequest, screenMax
                 // audit F25 (0.1.43): the edit waiting for a sign-in opens only over its own place's window
                 SideEffect { flows.openSheetOsm = sheet.osm }
                 // P7: on its side in the start panel; the call stays at its place, so a turn keeps the window's height
-                MapSheetBox(panel, safe, sheetMax, onHeight = { sheetHeight = it }, Modifier.align(sheetAlign)) {
+                MapSheetBox(panel, safe, sheetMax - lift.dp, onHeight = { sheetHeight = it }, Modifier.align(sheetAlign), lift = lift.dp) {
                     CompositionLocalProvider(LocalSheetLag provides placeLag) { PlaceSheet(sheet, onEvent = { e -> flows.onSheetEvent(e, sheet) }) }
                 }
                 // the place window above the route sheet: its Back first (the route sheet's own Back comes before the app's)
@@ -577,7 +606,8 @@ fun AppRoot(g: AppGraph, flows: AppFlows, frameRate: FrameRateRequest, screenMax
             // moves a little, as Android's own screens do); the search bar grows into the search screen
             // and back. An outgoing screen keeps drawing its own layer until it has left.
             // item 54b: the Add stop panel is drawn above, not as a screen; what opens over it comes in at once (plan AF-4)
-            val shown = top.takeIf { pick == null && !noticeNeeded && !addStopShown }
+            // audit F69 part 5: never a screen composed under the first-run picker
+            val shown = top.takeIf { pick == null && !noticeNeeded && !addStopShown && !pickerShown }
             val overPanel = AppRules.opensOverPanel(flows.stack.toList(), searchUi.allTypes != null)
             AnimatedContent(
                 targetState = shown?.let { ScreenStep(it, flows.stack.size, overPanel) },
@@ -779,9 +809,13 @@ fun AppRoot(g: AppGraph, flows: AppFlows, frameRate: FrameRateRequest, screenMax
             // item 54b: while the Add stop panel shows, above it and the keyboard (upright the panel's reach, on its side the
             // keyboard beside the panel): the stop overlay reports no bottom, so the bar went behind the keyboard
             val addStopReach = panelReach?.let { if (panel == null) it else keyboardDp }
-            val navBarDp = if (addStopReach == null) 0f else WindowInsets.navigationBars.getBottom(density) / density.density
+            // audit F22: upright also above an open place window, results list or stop results; at its full height at
+            // its top, under the top row
+            val reach = AppRules.barReachDp(addStopReach, room.onSheet, room.bottomDp)
+            val navBarDp = if (reach == null) 0f else WindowInsets.navigationBars.getBottom(density) / density.density
+            val barCap = windowH.value - maxOf(chromeOver.value, overlayTop.value) - navBarDp - AppRules.BAR_ROOM_DP
             val barPlace = Modifier.align(Alignment.BottomCenter).snackbarPlace(start = room.startDp.dp,
-                bottom = AppRules.barBottomDp(overlayBottom.value, addStopReach, navBarDp).dp)
+                bottom = AppRules.barBottomDp(overlayBottom.value, reach, navBarDp, barCap).dp)
             when {
                 endBar != null -> Snackbar(endBar, night, barPlace, action = if (endBar != CONTINUING_TRIP) UNDO to flows::undoEnd else null)
                 backHint != null -> Snackbar(backHint, night, barPlace)
@@ -888,11 +922,9 @@ fun AppRoot(g: AppGraph, flows: AppFlows, frameRate: FrameRateRequest, screenMax
             }
         }
 
-        LaunchedEffect(flows.snackbar) {
-            if (flows.snackbar != null) {
-                delay(4000)
-                flows.snackbar = null
-            }
+        // audit F24 (0.1.44): 4 s from the last time a line was said, also the same line again (setting null is not counted)
+        LaunchedEffect(Unit) {
+            TripGates.barTimer(snapshotFlow { flows.snackbarSeq }, 4000) { flows.snackbar = null }
         }
 
         // 9.4 item 5: whenever the map is shown and a pack is to be shown: close States, fit the
@@ -915,11 +947,13 @@ fun AppRoot(g: AppGraph, flows: AppFlows, frameRate: FrameRateRequest, screenMax
             else g.search.placeSheet(destination, flows.searchContext(), tripActive = false, driving = true, guiding = false)
                 .let { it.copy(osm = g.osmFor(it.osm)) }
         }
+        // S10, audit F45: the destination's details read as its window's are, from an effect while ARRIVED
+        LaunchedEffect(arrived, destination, set.generation, minute) { if (arrived) destination?.let(g.search::loadDetails) }
         val destSheetNow by rememberUpdatedState(destSheet)
-        // plan AP-1: the card is on screen (resumed; no pick, screen, stop results, Add stop panel or place window over it:
-        // the card raised opens the destination's window, drawn over the card)
+        // plan AP-1: the card is on screen (resumed; no pick, screen, stop results, Add stop panel or place window drawn over
+        // the card; audit F96: a window lifted above the card leaves it in sight)
         val arrivalOnScreen by rememberUpdatedState(AppRules.arrivalDisplayed(resumed = lifecycleState.isAtLeast(Lifecycle.State.RESUMED),
-            picking = pick != null, layerOnTop = top != null, stopShown = stopShown, addStopShown = addStopShown, sheetShown = sheetShown))
+            picking = pick != null, layerOnTop = top != null, stopShown = stopShown, addStopShown = addStopShown, sheetShown = sheetShown && lift == 0f))
         LaunchedEffect(arrived) {
             if (!arrived) {
                 flows.arrivalEnded()
@@ -955,7 +989,7 @@ private fun messageSlot(m: LocationMessage, night: Boolean, actions: RootActions
         LocationMessage.Action.LOCATION_SETTINGS -> actions.openLocationSettings
         LocationMessage.Action.SHOW_MY_LOCATION -> ({ onDismiss(); actions.myLocation() })
     }
-    MessageCard(m.text, night, m.actionLabel?.let { label -> act?.let { label to it } }, onDismiss)
+    MessageCard(m.text, night, m.actionLabel?.let { label -> act?.let { label to it } }, onDismiss = onDismiss)
 }
 
 /** S7 (0.1.43): the distance the place window at [point] shows, from the newest fix while it is fresh (searchContext's rule). */
@@ -966,17 +1000,21 @@ private fun sheetDistanceKey(g: AppGraph, flows: AppFlows, fix: androidx.compose
     return TripGates.sheetDistanceKey(io.github.spysyweeb.beamline.api.model.GeoPoint(f.lat, f.lon), p, units)
 }
 
-/** Item 52: the line about a handed-over link, with "Add a state" when it helps; TalkBack says it when it comes. */
+/** Item 52: the line about a handed-over link, with "Add a state" when it helps; TalkBack says it when it comes (the card is a live region, F22). */
 private fun noteSlot(n: HandoverNote, night: Boolean, onStates: () -> Unit, onDismiss: () -> Unit): @Composable () -> Unit = {
-    Box(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
-        MessageCard(n.text, night, if (n.states) HandoverTexts.ADD_STATE to onStates else null, onDismiss)
-    }
+    MessageCard(n.text, night, if (n.states) HandoverTexts.ADD_STATE to onStates else null, onDismiss = onDismiss)
 }
 
-/** K1/K1a: my-location, which holds the compass (follow -> follow turned by the compass -> follow north up); MapBottomChrome's location slot. */
-private fun locationSlot(g: AppGraph, following: Boolean, night: Boolean, actions: RootActions): @Composable () -> Unit = {
+/**
+ * K1/K1a: my-location, which holds the compass (follow -> follow turned by the compass -> follow north up); MapBottomChrome's
+ * location slot. Audit F63: [looking] before the first fix; [canCompass] only while the phone gives a heading. Audit F58:
+ * after a tapped place the label names the press that gives the following back (K1b).
+ */
+private fun locationSlot(g: AppGraph, following: Boolean, looking: Boolean, canCompass: Boolean, night: Boolean, actions: RootActions): @Composable () -> Unit = {
     val compassFollow by g.director.compassFollow.collectAsState()
-    LocationButton(following = following, compass = compassFollow, bearing = g.mapBearing, night = night, onClick = actions.myLocation)
+    val followBack by g.director.followBack.collectAsState()
+    LocationButton(following = following, compass = compassFollow, bearing = g.mapBearing, night = night, looking = looking, canCompass = canCompass,
+        followBack = followBack, onClick = actions.myLocation)
 }
 
 /** About (2.8): version, style, installed maps with their sizes, every credit. */
@@ -1034,6 +1072,10 @@ internal fun areaChip(state: AppFlows.AreaSearch, query: String) = when (state) 
     // audit F9 (0.1.43): a pack could not be read; a tap searches the area again
     AppFlows.AreaSearch.FAILED -> io.github.spysyweeb.beamline.feature.states.MapChip("Could not search this area · Try again", "Could not search this area for $query. Tap to try again")
 }
+
+/** Audit F23: the failed-map card's buttons beside OK. */
+private const val TRY_AGAIN = "Try again"
+private const val STATES = "States"
 
 internal val NO_MAP_HERE = io.github.spysyweeb.beamline.feature.states.MapChip("No map for this area. Add a state.", "No map for this area. Add a state. Opens States")
 /** From this zoom on the plain overview is all a place outside the installed states shows. */

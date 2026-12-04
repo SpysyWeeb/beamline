@@ -5,11 +5,13 @@ import io.github.spysyweeb.beamline.api.model.GeoPoint
 import io.github.spysyweeb.beamline.search.PackResult
 import io.github.spysyweeb.beamline.search.PoiDetails
 import io.github.spysyweeb.beamline.search.RecentPlaces
+import io.github.spysyweeb.beamline.search.SearchHub
 import io.github.spysyweeb.beamline.search.SearchResult
 import io.github.spysyweeb.beamline.search.awaitStoreWrites
 import io.github.spysyweeb.beamline.search.hours.OpenState
 import io.github.spysyweeb.beamline.search.saved.SavedPlaces
 import io.github.spysyweeb.beamline.search.saved.SavedRules
+import io.github.spysyweeb.beamline.ui.theme.SheetHeight
 import java.io.File
 import java.time.LocalDateTime
 import java.util.concurrent.Executor
@@ -27,6 +29,7 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 
 /**
@@ -135,6 +138,49 @@ class SearchResultsTest {
         scope.testScheduler.advanceUntilIdle()
         assertNull(found)
         assertNull(f.results.value)
+    }
+
+    /** Audit F42 part 3 (0.1.44): "Search this area" keeps the height the list was left at (rule D10). */
+    @Test
+    fun searchThisAreaKeepsTheListsHeight() {
+        fake.answers = { (1..25).map { i -> store(i, km = (26 - i).toDouble()) } }
+        enter("sheetz")
+        ResultsHeightMemory.remember(ResultsHeightMemory.keyOf(f.results.value!!), SheetHeight.LOW)
+        val zoo = SearchFeatureTest.ZOO
+        val window = Bounds(west = zoo.lon - 0.01, south = zoo.lat + 0.025, east = zoo.lon + 0.01, north = zoo.lat + 0.075)
+        var found: Int? = -1
+        scope.launch { found = f.searchArea(GeoPoint(zoo.lat + 0.05, zoo.lon), window) }
+        scope.testScheduler.advanceUntilIdle()
+        assertEquals(5, found)
+        assertEquals(SheetHeight.LOW, ResultsHeightMemory.heightFor(ResultsHeightMemory.keyOf(f.results.value!!)))
+    }
+
+    /** Audit F42 part 3 (0.1.44): a new answer, also for the same words, opens at the middle height (rule D10). */
+    @Test
+    fun aNewAnswerForTheSameWordsOpensAtTheMiddle() {
+        fake.answers = { (1..5).map { store(it, it.toDouble()) } }
+        enter("sheetz")
+        ResultsHeightMemory.remember(ResultsHeightMemory.keyOf(f.results.value!!), SheetHeight.LOW)
+        f.onResultsEvent(ResultsEvent.Close)
+        enter("sheetz")
+        assertEquals(SheetHeight.MIDDLE, ResultsHeightMemory.heightFor(ResultsHeightMemory.keyOf(f.results.value!!)))
+    }
+
+    /**
+     * Audit F10 (0.1.44, guard): the controller's half of the app's fix. Results kept before a search opened over
+     * them come back, selection and all, when that search closes without an answer.
+     */
+    @Test
+    fun resultsComeBackAfterASearchOverThemCloses() {
+        fake.answers = { (1..5).map { store(it, it.toDouble()) } }
+        enter("sheetz")
+        f.onResultsEvent(ResultsEvent.Select(1))
+        val kept = f.results.value!!
+        f.open(SearchMode.GO_TO, SearchFeatureTest.gps)
+        f.onEvent(SearchEvent.Close)
+        assertTrue(f.restoreResults(kept))
+        assertEquals(kept.places, f.results.value!!.places)
+        assertEquals(1, f.results.value!!.selected)
     }
 
     /** The owner, 2026-11-21: the list while typing and the map after Enter show the same places in the same order. */
@@ -567,10 +613,127 @@ class SearchResultsTest {
 
         now = LocalDateTime.of(2026, 11, 18, 17, 0)                // at closing
         f.refreshHours()
-        assertEquals(HoursUi(OpenState.CLOSED, "Closed now", "opens at 8 AM"), f.results.value!!.rows[0].hours)
+        // audit F44 (0.1.44): the next opening is tomorrow, so it names the day
+        assertEquals(HoursUi(OpenState.CLOSED, "Closed now", "opens Thu at 8 AM"), f.results.value!!.rows[0].hours)
         now = LocalDateTime.of(2026, 11, 21, 12, 0)                // Saturday noon
         f.refreshHours()
         assertEquals("opens Mon at 8 AM", f.results.value!!.rows[0].hours!!.next)
+    }
+
+    /** Audit F44 part 1 (0.1.44): "opens" names the day for any other day by the calendar; "until" keeps its 24-hour rule. */
+    @Test
+    fun closedForTheDayNamesTheDayItOpens() {
+        val weekdays = "Mo-Fr 08:00-17:00"
+        assertEquals("opens Mon at 8 AM", HoursTexts.ui(weekdays, LocalDateTime.of(2026, 11, 22, 10, 0), withWeek = false)!!.next)   // Sunday
+        assertEquals("opens at 8 AM", HoursTexts.ui(weekdays, LocalDateTime.of(2026, 11, 23, 6, 0), withWeek = false)!!.next)       // Monday
+        val late = HoursTexts.ui("Fr-Sa 18:00-02:00", LocalDateTime.of(2026, 11, 20, 23, 0), withWeek = false)!!                   // Friday
+        assertEquals(OpenState.OPEN, late.state)
+        assertEquals("until 2 AM", late.next)
+    }
+
+    /** Audit F44 part 3 (0.1.44): a place whose hours leave holidays out says so on its row, not only with the week. */
+    @Test
+    fun aHolidayRuleLeftOutIsSaidOnTheRowToo() {
+        fake.answers = { (1..3).map { store(it, it.toDouble()) } }
+        fake.details = mapOf(101L to PoiDetails("Mo-Fr 08:00-17:00; PH off", null, null))
+        enter("sheetz")
+        assertEquals("Holiday hours may differ", f.results.value!!.rows[0].hours!!.holidayNote)
+        assertEquals("Open now, until 5 PM, holiday hours may differ", hoursWords(HoursUi(OpenState.OPEN, "Open now", "until 5 PM", holidayNote = "Holiday hours may differ")))
+    }
+
+    /** Audit F45 part 1 (0.1.44): a details read that failed (the file busy) leaves no "none" mark: it is asked again. */
+    @Test
+    fun aFailedDetailsReadIsAskedAgain() {
+        fake.detailsByName = mapOf("Sheetz" to PoiDetails("Mo-Su 06:00-22:00", null, null))
+        val tapped = io.github.spysyweeb.beamline.api.model.Place("Sheetz", GeoPoint(42.1, -80.07), io.github.spysyweeb.beamline.api.model.PlaceSource.MAP_POI)
+        val before = f.detailsLoaded.value
+        fake.failDetails = true
+        f.loadDetails(tapped)
+        settle()
+        assertEquals(before, f.detailsLoaded.value)
+        fake.failDetails = false
+        f.loadDetails(tapped)
+        settle()
+        assertEquals(before + 1, f.detailsLoaded.value)
+        assertEquals(OpenState.OPEN, f.placeSheet(tapped, SearchFeatureTest.gps, tripActive = false).hours!!.state)
+        assertEquals(2, fake.askedAt.size)
+    }
+
+    /** Audit F45 part 1 (0.1.44): the answer's details read failed: its rows stay unasked, a sheet's read gets them by id. */
+    @Test
+    fun aFailedAnswerDetailsReadLeavesItsRowsUnasked() {
+        fake.answers = { (1..3).map { store(it, it.toDouble()) } }
+        fake.details = mapOf(101L to PoiDetails("24/7", null, null))
+        fake.failDetails = true
+        enter("sheetz")
+        val place = f.results.value!!.places[0]
+        assertNull(f.results.value!!.rows[0].hours)
+        fake.failDetails = false
+        f.loadDetails(place)
+        settle()
+        assertEquals("open 24 hours", f.placeSheet(place, SearchFeatureTest.gps, tripActive = false).hours!!.next)
+    }
+
+    /** Audit F45 part 1 (0.1.44): a pack that cannot be opened or read for now answers a details read with a failure, not "none". */
+    @Test
+    fun aRefusedPackFailsADetailsReadInsteadOfSayingNone() {
+        val busy = HubSearcher { SearchHub(expectedFingerprint = null, opener = { throw IllegalStateException("busy") }, warmUp = false) }
+        val set = SearchFeatureTest.withMaps()
+        assertThrows<IllegalStateException> { busy.detailsAt(set, "Sheetz", SearchFeatureTest.ZOO) }
+        assertThrows<IllegalStateException> { busy.detailsOf(set, "us-pa", 101L, "Sheetz", SearchFeatureTest.ZOO) }
+        // nothing installed: no refusal, a plain "none"
+        val none = HubSearcher { SearchHub(expectedFingerprint = null, warmUp = false) }
+        assertNull(none.detailsAt(io.github.spysyweeb.beamline.api.data.InstalledSet(4, true, emptyList(), null), "Sheetz", SearchFeatureTest.ZOO))
+    }
+
+    /**
+     * Audit F45: only a pack refused for now that could have answered (its bounds hold the point, or it is the place's own
+     * pack) turns "no details" into a failure. A refusal elsewhere leaves a true "none", so the place is not read again at
+     * every key and every minute.
+     */
+    @Test
+    fun aRefusalElsewhereLeavesATrueNone() {
+        val oh = SearchFeatureTest.pa().copy(packId = "us-oh", name = "Ohio", state = "OH", folder = "packs/us-oh", searchFile = "oh-search.sqlite",
+            bounds = Bounds(-84.82, 38.40, -80.52, 41.98))
+        val set = io.github.spysyweeb.beamline.api.data.InstalledSet(6, true, listOf(SearchFeatureTest.pa(searchFile = null), oh), null)
+        val hub = HubSearcher { SearchHub(expectedFingerprint = null, opener = { throw IllegalStateException("busy") }, warmUp = false) }
+        assertNull(hub.detailsAt(set, "Sheetz", SearchFeatureTest.ZOO))
+        assertNull(hub.detailsOf(set, "us-pa", 101L, "Sheetz", SearchFeatureTest.ZOO))
+        // the place's own pack refused, or a point the refused pack covers (Cleveland's Public Square): a failure
+        assertThrows<IllegalStateException> { hub.detailsOf(set, "us-oh", 101L, "Sheetz", SearchFeatureTest.ZOO) }
+        assertThrows<IllegalStateException> { hub.detailsAt(set, "Sheetz", GeoPoint(41.4993, -81.6944)) }
+    }
+
+    /** Audit F50 part 6 (0.1.44): a recent and a saved place matching the words show whether they are open, read once. */
+    @Test
+    fun recentsAndSavedMatchesShowTheirHours() {
+        fake.details = mapOf(101L to PoiDetails("Mo-Su 06:00-22:00", null, null))
+        recents.add(io.github.spysyweeb.beamline.api.model.Place("Sheetz", GeoPoint(42.1, -80.07), io.github.spysyweeb.beamline.api.model.PlaceSource.SEARCH,
+            "Erie", "fuel", 101L, "us-pa"))
+        f.open(SearchMode.GO_TO, SearchFeatureTest.gps)
+        settle()
+        assertEquals("Open now", f.ui.value.recents[0].hours?.label)
+        fake.detailsByName = mapOf("Quokka Coffee" to PoiDetails("24/7", null, null))
+        saved.save(io.github.spysyweeb.beamline.api.model.Place("Quokka Coffee", GeoPoint(42.11, -80.08), io.github.spysyweeb.beamline.api.model.PlaceSource.MAP_POI),
+            io.github.spysyweeb.beamline.api.model.SavedKind.OTHER, "Morning stop")
+        f.onEvent(SearchEvent.QueryChanged("morning"))
+        settle()
+        assertEquals("Open now", f.ui.value.savedResults.single().hours?.label)
+        val asked = fake.askedAt.size
+        f.onEvent(SearchEvent.QueryChanged("mornin"))
+        settle()
+        f.refreshHours()
+        assertEquals(asked, fake.askedAt.size, "read once")
+        assertEquals("Open now", f.ui.value.savedResults.single().hours?.label)
+    }
+
+    /** Audit F45 part 2 (0.1.44): the place sheet starts no read; the app's effect calls [SearchFeature.loadDetails]. */
+    @Test
+    fun placeSheetStartsNoRead() {
+        val tapped = io.github.spysyweeb.beamline.api.model.Place("Sheetz", GeoPoint(42.1, -80.07), io.github.spysyweeb.beamline.api.model.PlaceSource.MAP_POI)
+        f.placeSheet(tapped, SearchFeatureTest.gps, tripActive = false)
+        settle()
+        assertTrue(fake.askedAt.isEmpty())
     }
 
     @Test
@@ -579,6 +742,7 @@ class SearchResultsTest {
         val recent = io.github.spysyweeb.beamline.api.model.Place("Sheetz", GeoPoint(42.1, -80.07), io.github.spysyweeb.beamline.api.model.PlaceSource.SEARCH,
             "Erie", "fuel", 101L, "us-pa")
         val before = f.detailsLoaded.value
+        f.loadDetails(recent)                                      // audit F45: the app's effect starts the read
         assertNull(f.placeSheet(recent, SearchFeatureTest.gps, tripActive = false).hours)   // not read yet
         scope.runCurrent()
         assertEquals(before + 1, f.detailsLoaded.value)
@@ -625,6 +789,7 @@ class SearchResultsTest {
         val sheetz = PoiDetails("Mo-Su 06:00-22:00", "+1 814-555-0100", "https://example.com")
         fake.detailsByName = mapOf("Sheetz" to sheetz)
         val tapped = io.github.spysyweeb.beamline.api.model.Place("Sheetz", GeoPoint(42.1, -80.07), io.github.spysyweeb.beamline.api.model.PlaceSource.MAP_POI)
+        f.loadDetails(tapped)
         assertNull(f.placeSheet(tapped, SearchFeatureTest.gps, tripActive = false).hours)   // asked, not read yet
         scope.runCurrent()
         assertEquals(listOf("Sheetz" to GeoPoint(42.1, -80.07)), fake.askedAt)
@@ -634,6 +799,7 @@ class SearchResultsTest {
         assertTrue(PlaceAction.CALL in sheet.actions && PlaceAction.WEBSITE in sheet.actions)
         // A place with no sure match (the fake answers null): nothing, and it is asked once only.
         val other = io.github.spysyweeb.beamline.api.model.Place("My Garage", GeoPoint(42.11, -80.08), io.github.spysyweeb.beamline.api.model.PlaceSource.SAVED)
+        f.loadDetails(other)
         f.placeSheet(other, SearchFeatureTest.gps, tripActive = false)
         scope.runCurrent()
         val again = f.placeSheet(other, SearchFeatureTest.gps, tripActive = false)
@@ -644,6 +810,7 @@ class SearchResultsTest {
         fake.details = mapOf(101L to PoiDetails("24/7", null, null))
         val recent = io.github.spysyweeb.beamline.api.model.Place("Sheetz", GeoPoint(42.1, -80.07), io.github.spysyweeb.beamline.api.model.PlaceSource.SEARCH,
             "Erie", "fuel", 101L, "us-pa")
+        f.loadDetails(recent)
         f.placeSheet(recent, SearchFeatureTest.gps, tripActive = false)
         scope.runCurrent()
         assertEquals(2, fake.askedAt.size)
@@ -699,11 +866,13 @@ class SearchResultsTest {
         saved.save(tapped, io.github.spysyweeb.beamline.api.model.SavedKind.HOME)
         val home = saved.home()!!.toPlace()
         assertEquals("Home", home.name)
+        f.loadDetails(home)
         f.placeSheet(home, SearchFeatureTest.gps, tripActive = false)
         scope.runCurrent()
         assertEquals(listOf("Sheetz" to GeoPoint(42.1, -80.07)), fake.askedAt)
         assertEquals(listOf("(814) 555-0100"), f.placeSheet(home, SearchFeatureTest.gps, tripActive = false).phones.map { it.text })
         val pin = io.github.spysyweeb.beamline.api.model.Place("Dropped pin", GeoPoint(42.2, -80.1), io.github.spysyweeb.beamline.api.model.PlaceSource.MAP_PIN)
+        f.loadDetails(pin)
         f.placeSheet(pin, SearchFeatureTest.gps, tripActive = false)
         scope.runCurrent()
         assertEquals(1, fake.askedAt.size)
@@ -717,6 +886,13 @@ class SearchResultsTest {
         // Not US-shaped: as the pack has it, dialled with its digits.
         assertEquals(listOf(ContactUi("+44 20 7946 0958", "+44 20 7946 0958", "+44 20 7946 0958")), HoursTexts.phones("+44 20 7946 0958"))
         assertEquals("+1 814-555-0123 ext. 4", HoursTexts.phones("+1 814-555-0123 ext. 4").single().text)
+        // audit F44 part 2 (0.1.44): dialled up to the first character that is not part of the number
+        assertEquals("+1 814-555-0123", HoursTexts.phones("+1 814-555-0123 ext. 4").single().value)
+        assertEquals("+1 814 555 0100", HoursTexts.phone("+1 814 555 0100 ext 45"))
+        assertEquals("(814) 555-0100", HoursTexts.phone("(814) 555-0100 #45"))
+        assertEquals("814-555-0100", HoursTexts.phone("814-555-0100 x45"))
+        assertEquals("+1 814 555 0100", HoursTexts.phone("Tel: +1 814 555 0100"))
+        assertNull(HoursTexts.phone("1-800-FLOWERS"))
         assertEquals(ContactUi("911", null, "911"), HoursTexts.phones("911").single())
         assertEquals(emptyList<ContactUi>(), HoursTexts.phones(null))
         assertEquals(1, HoursTexts.phones("814-555-0123; +1 814 555 0123").map { it.text }.distinct().size)

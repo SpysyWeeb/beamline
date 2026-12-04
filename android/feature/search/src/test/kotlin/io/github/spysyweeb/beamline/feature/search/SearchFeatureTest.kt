@@ -13,6 +13,7 @@ import io.github.spysyweeb.beamline.search.MultiSearchResponse
 import io.github.spysyweeb.beamline.search.PackResult
 import io.github.spysyweeb.beamline.search.PoiDetails
 import io.github.spysyweeb.beamline.search.RecentPlaces
+import io.github.spysyweeb.beamline.search.SearchHub
 import io.github.spysyweeb.beamline.search.SearchResult
 import io.github.spysyweeb.beamline.search.awaitStoreWrites
 import io.github.spysyweeb.beamline.search.saved.SaveResult
@@ -67,14 +68,23 @@ internal class FakeSearcher : PackSearcher {
     val nears = ArrayList<GeoPoint?>()
     /** Rule S10: details by search id (pack us-pa). */
     var details: Map<Long, io.github.spysyweeb.beamline.search.PoiDetails> = emptyMap()
-    override fun details(set: InstalledSet, packId: String, ids: Collection<Long>) = details.filterKeys { it in ids }
+    override fun details(set: InstalledSet, packId: String, ids: Collection<Long>): Map<Long, io.github.spysyweeb.beamline.search.PoiDetails> {
+        if (failDetails) throw IllegalStateException("busy")
+        return details.filterKeys { it in ids }
+    }
     /** Rule S10 without a search id (batch C2): the details by name; the points asked are kept. */
     var detailsByName: Map<String, io.github.spysyweeb.beamline.search.PoiDetails> = emptyMap()
     val askedAt = ArrayList<Pair<String, GeoPoint>>()
     override fun detailsAt(set: InstalledSet, name: String, point: GeoPoint): io.github.spysyweeb.beamline.search.PoiDetails? {
         askedAt.add(name to point)
+        if (failDetails) throw IllegalStateException("busy")
         return detailsByName[name]
     }
+    /** Audit F45: while set, every details read (details, detailsAt, detailsOf) fails as a busy file does. */
+    var failDetails = false
+    /** Audit F57: the names of the packs refused for this generation (HubSearcher.unusable). */
+    var unusableNames: List<String> = emptyList()
+    override fun unusable(set: InstalledSet) = unusableNames
     /** Audit F54: the generations installedChanged was told of, with the thread it ran on. */
     val changed = ArrayList<Pair<Long, String>>()
     override fun installedChanged(set: InstalledSet) {
@@ -573,14 +583,26 @@ class SearchFeatureTest {
     fun useMyPositionNeedsAFreshPreciseFix() {
         f.openToSave(SaveTarget.Home, gps)
         assertTrue(ui.useMyPosition)
+        assertNull(ui.useMyPositionNote)
+        // audit F50 part 5 (0.1.44): without a fresh, precise fix the row shows greyed with its reason
         f.openToSave(SaveTarget.Home, gps.copy(accuracyM = 100.0))
         assertFalse(ui.useMyPosition)
+        assertEquals("Your position is not precise enough yet", ui.useMyPositionNote)
         f.openToSave(SaveTarget.Home, gps.copy(accuracyM = null))
         assertFalse(ui.useMyPosition)
+        assertEquals("Your position is not precise enough yet", ui.useMyPositionNote)
         f.openToSave(SaveTarget.Home, mapCentre.copy(accuracyM = 10.0))
         assertFalse(ui.useMyPosition)
+        assertEquals("No position yet", ui.useMyPositionNote)
         assertNull(f.onEvent(SearchEvent.UseMyPosition))
         assertNull(saved.home())
+        // a typed text: no row, no note
+        type("erie")
+        assertNull(ui.useMyPositionNote)
+        // Choose start without a fix: neither the row nor a note (it would lead back to the start problem)
+        f.open(SearchMode.SET_START, mapCentre)
+        assertFalse(ui.useMyPosition)
+        assertNull(ui.useMyPositionNote)
     }
 
     @Test
@@ -770,6 +792,126 @@ class SearchFeatureTest {
         assertEquals(emptyList<Place>(), recents.places.value)
     }
 
+    /** Audit F49 part 2 (0.1.44): the X on a recent's row offers Undo too; Undo puts it back where it was. */
+    @Test
+    fun removingARecentOffersUndo() {
+        recents.add(museumPlace)
+        recents.add(mallPlace)
+        f.open(SearchMode.GO_TO, gps)
+        val both = listOf("Millcreek Mall", "Erie Maritime Museum")
+        f.onEvent(SearchEvent.RemoveRecent(ui.recents.first { it.title == "Erie Maritime Museum" }.key))
+        assertEquals("Removed from recent places", ui.undoText)
+        assertEquals(listOf("Millcreek Mall"), ui.recents.map { it.title })
+        f.onEvent(SearchEvent.UndoClearRecents)
+        assertEquals(both, recents.places.value.map { it.name })
+        assertEquals(both, ui.recents.map { it.title })
+        assertNull(ui.undoText)
+    }
+
+    /** Audit F49 part 2: a second X while the bar shows counts both; one Undo puts both back. */
+    @Test
+    fun twoRemovalsUndoTogether() {
+        recents.add(museumPlace)
+        recents.add(mallPlace)
+        f.open(SearchMode.GO_TO, gps)
+        f.onEvent(SearchEvent.RemoveRecent(ui.recents[0].key))
+        assertEquals("Removed from recent places", ui.undoText)
+        f.onEvent(SearchEvent.RemoveRecent(ui.recents[0].key))
+        assertEquals(emptyList<Place>(), recents.places.value)
+        assertEquals("2 removed from recent places", ui.undoText)
+        f.onEvent(SearchEvent.UndoClearRecents)
+        assertEquals(listOf("Millcreek Mall", "Erie Maritime Museum"), recents.places.value.map { it.name })
+        assertNull(ui.undoText)
+    }
+
+    /** Audit F49 part 2: typing a text makes a removal final, as after Clear (P45). */
+    @Test
+    fun typingMakesARemovalFinal() {
+        recents.add(museumPlace)
+        recents.add(mallPlace)
+        f.open(SearchMode.GO_TO, gps)
+        f.onEvent(SearchEvent.RemoveRecent(ui.recents.first { it.title == "Erie Maritime Museum" }.key))
+        type("c")
+        assertNull(ui.undoText)
+        f.onEvent(SearchEvent.UndoClearRecents)
+        assertEquals(listOf("Millcreek Mall"), recents.places.value.map { it.name })
+    }
+
+    /** Audit F49 part 2: Clear after an X: the bar says the recents were cleared, and Undo puts back every row. */
+    @Test
+    fun clearAfterAnXUndoesBoth() {
+        recents.add(museumPlace)
+        recents.add(mallPlace)
+        f.open(SearchMode.GO_TO, gps)
+        f.onEvent(SearchEvent.RemoveRecent(ui.recents.first { it.title == "Erie Maritime Museum" }.key))
+        f.onEvent(SearchEvent.ClearRecents)
+        assertEquals(emptyList<Place>(), recents.places.value)
+        assertEquals("Recent places cleared", ui.undoText)
+        f.onEvent(SearchEvent.UndoClearRecents)
+        assertEquals(listOf("Millcreek Mall", "Erie Maritime Museum"), recents.places.value.map { it.name })
+        assertNull(ui.undoText)
+    }
+
+    /** Audit F57 part 1 (0.1.44): a pack refused for the generation is named on the search screen. */
+    @Test
+    fun aRefusedPackIsNamedOnTheSearchScreen() {
+        val skips = "Search can't use the Pennsylvania map. Update it on the States screen."
+        fake.unusableNames = listOf("Pennsylvania")
+        f.open(SearchMode.GO_TO, gps)
+        settle()
+        assertEquals(SearchPhase.START, ui.phase)
+        assertEquals(skips, ui.message)
+        fake.answers = { listOf(row(11, "Erie Maritime Museum", MUSEUM, "100 East Front Street, Erie")) }
+        type("erie maritime")
+        settle()
+        assertEquals(SearchPhase.RESULTS, ui.phase)
+        assertEquals(skips, ui.message)
+        fake.answers = { emptyList() }
+        type("xqzvv")
+        settle()
+        assertEquals(SearchPhase.NO_RESULTS, ui.phase)
+        assertEquals("No places found. $skips", ui.message)
+        fake.unusableNames = listOf("Pennsylvania", "Ohio")
+        f.open(SearchMode.GO_TO, gps)
+        settle()
+        assertEquals("Search can't use 2 installed maps. Update them on the States screen.", ui.message)
+        fake.unusableNames = emptyList()
+        f.open(SearchMode.GO_TO, gps)
+        settle()
+        assertNull(ui.message)
+    }
+
+    /** Audit F57 part 1: HubSearcher names a pack refused for the generation, never one only tried again after 30 s. */
+    @Test
+    fun hubSearcherNamesAFingerprintRefusalNotARetry() {
+        val oh = pa().copy(packId = "us-oh", name = "Ohio", state = "OH", folder = "packs/us-oh", searchFile = "oh-search.sqlite")
+        val de = pa().copy(packId = "us-de", name = "Delaware", state = "DE", folder = "packs/us-de", searchFile = "de-search.sqlite",
+            searchProblem = "unusable")
+        val set = InstalledSet(5, true, listOf(pa(), oh, de), null)
+        assertEquals(listOf("Pennsylvania", "Delaware"), HubSearcher.unusableNames(set, mapOf("us-pa" to SearchHub.OTHER_NORMALISER, "us-oh" to SearchHub.CANNOT_OPEN)))
+        assertEquals(listOf("Pennsylvania", "Delaware"), HubSearcher.unusableNames(set, mapOf("us-pa" to SearchHub.NO_FINGERPRINT, "us-oh" to SearchHub.CANNOT_READ)))
+        // a real hub whose packs cannot be opened for now: only the pack marked unusable is named
+        val hub = HubSearcher { SearchHub(expectedFingerprint = null, opener = { throw IllegalStateException("busy") }, warmUp = false) }
+        hub.prepare(set)
+        assertEquals(listOf("Delaware"), hub.unusable(set))
+    }
+
+    /** Audit F57 part 2 (0.1.44): the lookup's guess in another town or state says so, not "Exact address". */
+    @Test
+    fun aGuessElsewhereSaysSo() {
+        fun addr(id: Long, match: Boolean?, otherState: Boolean = false) = row(id, "150 Example St", MUSEUM, "Exampleton, PA 16999", null,
+            kind = SearchResult.Kind.ADDRESS, address = AddressInfo("150", "Example St", AddressInfo.Accuracy.POINT, match, otherState))
+        fake.answers = { listOf(addr(-1, false), addr(-2, null, otherState = true), addr(-3, null), addr(-4, true)) }
+        f.open(SearchMode.GO_TO, gps)
+        type("150 example st")
+        settle()
+        val notes = ui.results.associate { it.key to it.note }
+        assertEquals("Not in the town you typed", notes["r:us-pa:-1"])
+        assertEquals("Not in the state you typed", notes["r:us-pa:-2"])
+        assertEquals("Exact address", notes["r:us-pa:-3"])
+        assertEquals("Exact address", notes["r:us-pa:-4"])
+    }
+
     /** P47: "No places found" after typed words has a spelling hint; after a chip or a type nothing was typed, so none. */
     @Test
     fun theSpellingHintFollowsTypedWordsOnly() {
@@ -880,6 +1022,7 @@ class SearchFeatureTest {
         val subway = Place("Subway", at, PlaceSource.SEARCH, "425 State Street, Erie", "fast_food", 5L, "us-pa")
         fake.details = mapOf(5L to PoiDetails("Mo-Su 08:00-22:00", null, null, osm = "n7570266250",
             name = "Subway", type = "fast_food", lat = 42.12917, lon = -80.08528))
+        f.loadDetails(subway)
         f.placeSheet(subway, gps, tripActive = false)
         settle()
         val poi = f.placeSheet(subway, gps, tripActive = false).poi!!

@@ -63,7 +63,10 @@ class GetPacks(
      * False until the first scan (InstalledSet.scanned). Then true while no pack is on the phone
      * (none installed, none among the issues) and either the user has not picked a state, a file
      * or "Not now", or a download started on the first-run screen is not finished (any phase;
-     * FAILED until dismissed). I shows StatesScreen(FIRST_RUN) after the driver notice while true.
+     * FAILED until dismissed) and the user has not left its progress view for the map ("Look at the
+     * map while you wait" or Back: remembered in ui.json until that download is cancelled or its
+     * failure dismissed; 0.1.44, audit F93). I shows StatesScreen(FIRST_RUN) after the driver notice
+     * while true.
      */
     val showFirstRunPicker: StateFlow<Boolean> get() = core.showFirstRunPicker
 

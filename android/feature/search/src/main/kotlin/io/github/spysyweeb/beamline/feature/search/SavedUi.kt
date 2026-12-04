@@ -21,7 +21,7 @@ data class SavedListUi(
     val showOnMap: Boolean,
     /** The "Add a place" row (false at the limit, when read-only and when pick-only). */
     val canAdd: Boolean,
-    /** "Places you save from search or the map show here." or the limit line; null otherwise. */
+    /** "Places you save from search or the map show here.", the limit line, or (0.1.44, audit F97) the sentence of SP53's notice after its "OK", while the file cannot be changed; null otherwise. */
     val hint: String?,
     /** The notice of SP52 or SP53 (with "OK"), or the write failure of SP51; null otherwise. */
     val notice: String?,
@@ -108,7 +108,7 @@ sealed interface SavedEvent {
     data class NameChanged(val text: String) : SavedEvent
     /** The dialog's confirm button. */
     data object DialogConfirm : SavedEvent
-    /** The dialog's "Cancel", a tap outside it, or Back while it is open. */
+    /** The dialog's "Cancel" or Back while it is open; a tap outside it only for the Edit menu and a question (0.1.44, audit F46: never for Save place or Rename). */
     data object DialogDismiss : SavedEvent
     data object PickConfirm : SavedEvent
     /** "Cancel" on the pick bar, or Back while picking. */
@@ -124,7 +124,7 @@ sealed interface SavedEvent {
 sealed interface SavedOutput {
     /** List opened from GO_TO search: plan the trip now (inside the installed maps). */
     data class PlanTrip(val place: Place) : SavedOutput
-    /** Show the place's sheet on the map (outside the installed maps, or the list was opened from Settings). */
+    /** Show the place's sheet on the map (outside the installed maps). Since 0.1.44 (audit F97) not for the list opened from Settings: a row tap there opens the row's Edit menu. */
     data class ShowPlace(val place: Place) : SavedOutput
     /** List opened from ADD_STOP or SET_START search: [place] picked for [mode]; also the start chosen on the map (SaveTarget.Start, mode SET_START, P22). */
     data class Picked(val place: Place, val mode: SearchMode) : SavedOutput
@@ -155,8 +155,8 @@ class SavedPlacesFeature(
     val ui: StateFlow<SavedUi> get() = impl.ui
     /**
      * Opens the list. [pickFor]: the search mode a row tap picks for (opened from search; ADD_STOP
-     * and SET_START make it pick-only, SP4); null: opened from Settings, a row tap shows the place.
-     * [destination]: in SET_START, the trip's last stop (SP14).
+     * and SET_START make it pick-only, SP4); null: opened from Settings, a row tap opens the row's
+     * Edit menu (0.1.44, audit F97). [destination]: in SET_START, the trip's last stop (SP14).
      */
     fun openList(pickFor: SearchMode?, context: SearchContext, destination: Place? = null): Unit = impl.openList(pickFor, context, destination)
     /** The save dialog for [place] (place sheet "Save", SearchOutput.SaveNew). */
@@ -167,10 +167,14 @@ class SavedPlacesFeature(
     fun startMapPick(target: SaveTarget): Unit = impl.startMapPick(target)
     /** A tap or long press on the map while picking; [poi]: the POI label under it; [zoom]: the camera zoom at the tap (SP24). */
     fun onMapTap(point: GeoPoint, poi: MapPoi?, zoom: Double): Unit = impl.onMapTap(point, poi, zoom)
+    /** SP24 (0.1.44, audit F97): the camera rested at [zoom] while a point is being picked: a point tapped at a lower zoom counts from then on. */
+    fun onMapZoom(zoom: Double): Unit = impl.onMapZoom(zoom)
     /**
      * P18 (0.1.40): the street line the app found at [point] ("Near East 5th Street, Erie"): the map
      * pick's point or a save dialog's point there (MAP_PIN) shows it and is saved with it as its place
-     * name. Anything else is left as it is: a place saved before, still named by its coordinates, keeps them.
+     * name. 0.1.44 (audit F97): a place saved or moved at [point] in this run of the app that is still
+     * named by its coordinates takes the line as its place name (the user's own name and its kind stay);
+     * one saved in an earlier run keeps them. Anything else is left as it is.
      */
     fun streetFound(point: GeoPoint, line: String): Unit = impl.streetFound(point, line)
     fun onEvent(event: SavedEvent): SavedOutput? = impl.onEvent(event)
