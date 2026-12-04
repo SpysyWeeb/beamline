@@ -26,6 +26,8 @@ All eight groups of the app audit of 0.1.37 have been worked through; the last f
 
 The next batch is not chosen yet. One item is chosen for a coming batch: a point with no named street close by will read `Near <town>` instead of its coordinates.
 
+Under way: **packs for every state**, built on GitHub's machines ([issue #9](https://github.com/SpysyWeeb/beamline/issues/9)). Decided 2026-12-04: the 50 states and the District of Columbia, whole states first, published in steps that each need the owner's yes. The new weekly build is written and is being tried on a branch of the packs repository, where it publishes nothing. Until the first step, Pennsylvania stays the only state and its weekly pack is built as before.
+
 ## Open work
 
 ### Small items
@@ -38,9 +40,8 @@ Features that work, with one named limit each: businesses inside large buildings
 
 ### Bigger features not started
 
-- **Road trips across states** without downloading whole states: county packs, a nationwide place index, "Download this route". [issue #7](https://github.com/SpysyWeeb/beamline/issues/7)
+- **Road trips across states** without downloading whole states: county packs (after the whole-state packs; a whole state may then be listed as all its counties), a nationwide place index, "Download this route". [issue #7](https://github.com/SpysyWeeb/beamline/issues/7)
 - **Finding places online**, as a choice the user switches on. No service chosen. [issue #8](https://github.com/SpysyWeeb/beamline/issues/8)
-- **Packs for every state**, built on GitHub's machines. A California trial passed. [issue #9](https://github.com/SpysyWeeb/beamline/issues/9)
 - **Find me parking.** [issue #10](https://github.com/SpysyWeeb/beamline/issues/10)
 - **More driving cues:** stop signs, landmarks, vibration, spoken directions. [issue #11](https://github.com/SpysyWeeb/beamline/issues/11)
 - **3D buildings** in the tilted driving view. [issue #12](https://github.com/SpysyWeeb/beamline/issues/12)
@@ -56,7 +57,7 @@ Some things need a real phone, not an emulator: TalkBack by ear, the first tap a
 
 ## Open design questions
 
-The look of stop and destination pins, Interstate shield colours, the Pennsylvania keystone shield before wider publishing, the saved-place icon, and counties as packs beside whole states. [issue #17](https://github.com/SpysyWeeb/beamline/issues/17)
+The look of stop and destination pins, Interstate shield colours, the Pennsylvania keystone shield before wider publishing, the saved-place icon, and, for the packs of every state, whether all states share one road graph and how a phone with two states updates. [issue #17](https://github.com/SpysyWeeb/beamline/issues/17)
 
 ## Ideas
 
