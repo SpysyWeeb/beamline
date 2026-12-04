@@ -1057,10 +1057,17 @@ not break across two lines in the banner; the results view shows at most the 20 
     pack is 585 MB. (3) Pennsylvania, Ohio and California as one graph: the three extracts (2.0 GB)
     fetched in 31 minutes on one machine; the routing job took 21 minutes; the routing packs are
     635 MB, 645 MB and 1,296 MB; a route across the Ohio-Pennsylvania line planned (518 km), and the
-    15 tiles the two states share are identical in both packs. What these runs do not say yet is
-    how much memory a graph needs: the figure they recorded also counts the builder's mapped
-    temporary files (17.8 GB on a machine with 16 GB), so a count of private memory was added for
-    the runs to come. Whether the graph of all 51 states fits is still not measured.
+    15 tiles the two states share are identical in both packs. The memory figure these runs
+    recorded also counts the builder's mapped temporary files (17.8 GB on a machine with 16 GB), so
+    a count of private memory was added. (4) Eight states as one graph (Pennsylvania, Ohio, New
+    York, New Jersey, Maryland, Delaware, West Virginia and California; 3.0 GB of extracts): fetched
+    in 41 minutes on one machine; the routing job took 33 minutes inside a memory group of 13 GB,
+    its largest step 23 minutes with 3.9 GB of private memory at its peak; all 8 cuts were made, a
+    route planned across each of the 15 state lines, and the tiles two states share are identical
+    in both packs. A state's routing pack grows with its neighbours in the graph, because the
+    tiles on its border then hold the neighbours' roads too: Pennsylvania's is 585 MB built alone,
+    635 MB with Ohio and California, and 914 MB with all six of its neighbours. Whether the graph
+    of all 51 states fits is still not measured.
     *The owner's answers of 2026-12-04, on the questions the build left open:* one road graph for
     all states, if it fits (above); an app item to update all of a phone's states in one step
     (item 60); when a state fails, the other states are still published that week; house numbers
