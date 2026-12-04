@@ -1,6 +1,6 @@
 #!/bin/sh
-# System packages of the weekly build on Ubuntu 24.04 (GitHub's ubuntu-24.04 runner, a self-hosted
-# runner or a local machine: the same script for each). Run as root (sudo sh build/setup_ubuntu.sh).
+# System packages of the weekly build on Ubuntu 24.04 (GitHub's ubuntu-24.04 machine or a local
+# machine: the same script for each). Run as root (sudo sh build/setup_ubuntu.sh).
 # Python 3.12 is Ubuntu 24.04's own python3.
 #   python3.12-venv            the builders' virtual environments
 #   openjdk-25-jdk-headless    Java for Planetiler and Maven (the map part)
