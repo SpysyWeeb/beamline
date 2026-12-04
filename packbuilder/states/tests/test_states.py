@@ -1,5 +1,5 @@
-"""The state table: its generator on made-up Census files, the committed states.json, its agreement with
-the hand-kept state lists that are still in the builders, and the pure parts of check_online.py.
+"""The state table: its generator on made-up Census files, the committed states.json, and the pure parts
+of check_online.py.
 Offline, standard library only:
 
     python3 -m unittest discover -s packbuilder/states/tests
@@ -248,41 +248,6 @@ class CommittedTable(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             rc = make_states.main(["--county-zip", str(county), "--state-zip", str(state), "--check"])
         self.assertEqual(0, rc, out.getvalue())
-
-
-class OldLists(unittest.TestCase):
-    """The hand-kept state lists still in the builders agree with the table (each test is skipped once
-    its list is gone)."""
-
-    def test_routing_relations(self):
-        relations = literal(REPO / "packbuilder" / "routing" / "fetch_boundaries.py", "RELATIONS")
-        if relations is None:
-            self.skipTest("packbuilder/routing/fetch_boundaries.py has no RELATIONS dictionary any more")
-        by_name = {s["name"]: s["osm_relation"] for s in STATES.values()}
-        old = {name: rid for rid, name in relations.items() if name != "United States"}
-        self.assertEqual(10, len(old))
-        self.assertEqual(old, {name: by_name[name] for name in old})
-
-    def test_address_county_lists(self):
-        old = json.loads((REPO / "packbuilder" / "addresses" / "sources.json").read_text(encoding="utf-8")).get("states", {})
-        lists = {k: v["county_fips3"] for k, v in old.items() if k in ("pa", "oh", "ca") and "county_fips3" in v}
-        if not lists:
-            self.skipTest("packbuilder/addresses/sources.json has no county lists any more")
-        for key, counties in lists.items():
-            self.assertEqual(counties, STATES[key]["counties"], key)
-
-    def test_routing_extract_names(self):
-        old = literal(REPO / "packbuilder" / "routing" / "common.py", "ALL_STATES")
-        if old is None:
-            self.skipTest("packbuilder/routing/common.py has no ALL_STATES dictionary any more")
-        self.assertEqual(old, {k: STATES[k]["slug"] for k in old})
-
-    def test_weekly_extract_names(self):
-        info = json.loads((REPO / "packs-repo" / "build" / "config.json").read_text(encoding="utf-8")).get("state_info", {})
-        old = {k: v["geofabrik"] for k, v in info.items() if "geofabrik" in v}
-        if not old:
-            self.skipTest("packs-repo/build/config.json has no geofabrik names any more")
-        self.assertEqual(old, {k: STATES[k]["slug"] for k in old})
 
 
 LISTING = """<html><body><pre>

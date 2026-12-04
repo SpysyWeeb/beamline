@@ -41,7 +41,7 @@ FILES = [
         "profile/beamline-profile.patch")],
     # routing part (Valhalla 3.9.1 from the pyvalhalla wheel)
     *[f"packbuilder/routing/{f}" for f in (
-        "README.md", "build.py", "common.py", "merge_osm.py", "driveways.py", "tzdb.py", "fetch_boundaries.py", "packs.py",
+        "README.md", "build.py", "common.py", "graph_states.py", "merge_osm.py", "driveways.py", "tzdb.py", "fetch_boundaries.py", "packs.py",
         "route_lib.py", "presets.json", "device_config.json", "trips.json", "requirements.txt")],
     # search part, its query engine and the tests the weekly check runs
     *[f"packbuilder/search/{f}" for f in (
