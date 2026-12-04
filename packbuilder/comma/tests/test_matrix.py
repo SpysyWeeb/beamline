@@ -799,7 +799,7 @@ class Workflow(unittest.TestCase):
         for job in ("publish", "dry-publish"):
             self.assertNotIn("comma-status", "\n".join(self.runs(job)), job)
         cleanup = [s for _, s in self.steps("publish") if "cleanup-drafts" in s.get("run", "")]
-        self.assertEqual([s.get("if") for s in cleanup], ["failure()"])
+        self.assertEqual([s.get("if") for s in cleanup], ["failure() || cancelled()"])
 
     def test_the_kept_strings(self):
         self.assertIn("sudo sh build/setup_ubuntu.sh", self.text)
