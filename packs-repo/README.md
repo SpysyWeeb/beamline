@@ -129,11 +129,11 @@ lines list them), with one entry point for the building (`build/weekly.py`):
    the graph, and so is a state whose cut fails; the others go on. When the routing job fails, no
    state's job runs and nothing is published that week: every phone keeps last week's packs, which
    still fit together. For the same reason a publishing run builds the whole configured list, never
-   a part of it, which would get a graph build that matches no other published state. Whether the
-   graph of all 51 states fits one of GitHub's free machines is not measured yet, and this choice is
-   still open; the alternatives are graphs of regional groups (states of two groups cannot share a
-   phone, and a trip past a group's edge works only about 19 km into the next group) or one graph
-   per state (one state per phone).
+   a part of it, which would get a graph build that matches no other published state. One graph for
+   all states is the choice made on 2026-12-04, provided the graph of all 51 states fits one of
+   GitHub's free machines, which is not measured yet; if it does not, the alternatives are graphs of
+   regional groups (states of two groups cannot share a phone, and a trip past a group's edge works
+   only about 19 km into the next group) or one graph per state (one state per phone).
 5. **Build, one job per state** (at most 8 at once; pinned versions, as the builders pin them): the
    map (`packbuilder/map`), the search index (`packbuilder/search`), the house numbers
    (`packbuilder/addresses`), the pack with the state's routing pack from the routing job
@@ -218,7 +218,7 @@ cured when the kept state catches up, normally the next Monday. Even in a normal
 two states cannot update them one after the other: the first update is refused after its download
 for the same reason, and the way through is to remove one state, update the other and add the first
 again. With Pennsylvania alone published this cannot show yet; it is why an app item, "update all my
-states in one step", is proposed.
+states in one step", is chosen for the app (not built yet).
 
 **The comma side never holds back the phone's packs.** Every comma step (Mapd's setup, the three
 comma files, their check, `comma.json`) is kept apart: when one fails, the state's phone pack and its

@@ -1026,10 +1026,11 @@ not break across two lines in the banner; the results view shows at most the 20 
     the next Monday. Even in a normal week a phone with two states cannot update them one after the
     other (the first update is refused after its download; true of today's app already, though with
     Pennsylvania alone it cannot show), which is why an app item, "update all my states in one
-    step", is proposed. Whether the graph of all 51 states fits one of GitHub's free machines is not
-    measured yet, and one graph for all states is still to be confirmed by the owner; the
-    alternatives are graphs of regional groups (states of two groups cannot share a phone, and a
-    trip past a group's edge works only about 19 km into the next group) or one state per phone.
+    step", is chosen (item 60). One graph for all states is the owner's choice (2026-12-04),
+    provided the graph of all 51 states fits one of GitHub's free machines, which is not measured
+    yet; if it does not fit, the alternatives go back to the owner: graphs of regional groups
+    (states of two groups cannot share a phone, and a trip past a group's edge works only about
+    19 km into the next group) or one state per phone.
     Checks for every state: search points derived from the state's own pack where none are typed,
     five trips generated from its largest places (four must plan), and the
     pack against the Census state table (counties, the top place, bounds, routing levels, the routing
@@ -1060,6 +1061,13 @@ not break across two lines in the banner; the results view shows at most the 20 
     how much memory a graph needs: the figure they recorded also counts the builder's mapped
     temporary files (17.8 GB on a machine with 16 GB), so a count of private memory was added for
     the runs to come. Whether the graph of all 51 states fits is still not measured.
+    *The owner's answers of 2026-12-04, on the questions the build left open:* one road graph for
+    all states, if it fits (above); an app item to update all of a phone's states in one step
+    (item 60); when a state fails, the other states are still published that week; house numbers
+    outside Pennsylvania come from OpenStreetMap and the Census files; Alaska's islands west of the
+    180th meridian are left out of its pack; a state that cannot be fetched keeps last week's pack,
+    and no pack is rebuilt from a kept copy of an older extract; a run started by hand publishes
+    only when "publish" is ticked.
 
 49. **The app audit's findings** (the owner, 2026-11-26: "have some sonnet agent rip apart the app for
     issues, bugs, odd functions that don't flow well, etc. I'd like to know how we can improve what we
@@ -1467,6 +1475,16 @@ not break across two lines in the banner; the results view shows at most the 20 
     - It needs recorded real drives (emulators cannot show it); recordings hold positions and stay off
       the repository. The link to the car (under Later) could give the same signal from the car itself.
     Not designed, not built. Issue #20.
+
+60. **Update all of a phone's states in one step** (the owner agreed on 2026-12-04, on the report of
+    the work on every state's packs, item 48). A phone holds routing packs of one road build only, so
+    with two states on a phone neither can be updated alone: the app downloads the new pack and then
+    refuses it, and the way through today is to remove one state, update the other and add the first
+    again. In a week in which one of the two states kept last week's pack, even that leaves the phone
+    with one state. Wanted: one action that updates every installed state together, and that keeps
+    what works, saying why, when the catalog does not offer all of them in one road build. It matters
+    from the day a second state is published. Not designed, not built; the design goes to the owner
+    first.
 
 ## Later (not the next round)
 

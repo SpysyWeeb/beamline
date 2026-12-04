@@ -26,7 +26,7 @@ All eight groups of the app audit of 0.1.37 have been worked through; the last f
 
 The next batch is not chosen yet. One item is chosen for a coming batch: a point with no named street close by will read `Near <town>` instead of its coordinates.
 
-Under way: **packs for every state**, built on GitHub's machines ([issue #9](https://github.com/SpysyWeeb/beamline/issues/9)). Decided 2026-12-04: the 50 states and the District of Columbia, whole states first, published in steps that each need the owner's yes. The new weekly build is written and is being tried on a branch of the packs repository, where it publishes nothing. Until the first step, Pennsylvania stays the only state and its weekly pack is built as before.
+Under way: **packs for every state**, built on GitHub's machines ([issue #9](https://github.com/SpysyWeeb/beamline/issues/9)). Decided 2026-12-04: the 50 states and the District of Columbia, whole states first, published in steps that each need the owner's yes. The new weekly build is written and is being tried on a branch of the packs repository, where it publishes nothing. Until the first step, Pennsylvania stays the only state and its weekly pack is built as before. Chosen with it for the app: updating all of a phone's states in one step, which matters from the day a second state is published; not designed yet.
 
 ## Open work
 
@@ -57,7 +57,7 @@ Some things need a real phone, not an emulator: TalkBack by ear, the first tap a
 
 ## Open design questions
 
-The look of stop and destination pins, Interstate shield colours, the Pennsylvania keystone shield before wider publishing, the saved-place icon, and, for the packs of every state, whether all states share one road graph and how a phone with two states updates. [issue #17](https://github.com/SpysyWeeb/beamline/issues/17)
+The look of stop and destination pins, Interstate shield colours, the Pennsylvania keystone shield before wider publishing, and the saved-place icon. [issue #17](https://github.com/SpysyWeeb/beamline/issues/17)
 
 ## Ideas
 
