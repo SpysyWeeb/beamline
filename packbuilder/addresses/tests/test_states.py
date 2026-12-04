@@ -23,6 +23,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import zipfile
 from pathlib import Path
 from unittest import mock
 
@@ -272,9 +273,36 @@ class ExtraStep(unittest.TestCase):
         no_request.assert_not_called()
 
 
+def stored_zip(data: bytes) -> bytes:
+    """A zip archive with one member stored as it is (its data shows in the archive's bytes)."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as z:
+        z.writestr("a.txt", data)
+    return buf.getvalue()
+
+
+ZIP = stored_zip(b"x" * (1000 - len(stored_zip(b""))))  # a readable zip of 1000 bytes
+HTML = b"<!DOCTYPE html>\r\n<html><head><title>Service unavailable</title></head><body>Try later</body></html>\n"
+
+
+def damaged(z: bytes) -> bytes:
+    """The zip with one byte of its member's data changed after the CRC was written."""
+    i = z.index(b"x" * 16)
+    return z[:i] + b"y" + z[i + 1:]
+
+
+class Answer(io.BytesIO):
+    """Stand-in for an HTTP response: the body and its headers (by default the body's Content-Length;
+    {} for an answer without one, as a chunked answer is)."""
+
+    def __init__(self, body: bytes, headers: dict | None = None):
+        super().__init__(body)
+        self.headers = {"Content-Length": str(len(body))} if headers is None else headers
+
+
 class FakeCensus:
-    """Stand-in for urllib.request.urlopen: every file answers 1000 bytes, except that `flaky` fails on
-    its first try and `broken` on every try."""
+    """Stand-in for urllib.request.urlopen: every file answers a zip of 1000 bytes, except that `flaky`
+    fails on its first try and `broken` on every try."""
 
     def __init__(self, flaky=None, broken=None):
         self.flaky, self.broken = flaky, broken
@@ -287,7 +315,7 @@ class FakeCensus:
             n = self.tries[req.full_url]
         if req.full_url == self.broken or (req.full_url == self.flaky and n == 1):
             raise OSError("connection reset (stand-in)")
-        return io.BytesIO(b"x" * 1000)
+        return Answer(ZIP)
 
 
 class DownloadCounts(unittest.TestCase):
@@ -364,17 +392,59 @@ class DownloadCounts(unittest.TestCase):
         except Exception as e:
             err = e
         self.assertIsInstance(err, RuntimeError)
-        self.assertEqual(f"failed to download {broken}", str(err))
+        self.assertEqual(f"failed to download {broken}: connection reset (stand-in)", str(err))
         self.assertEqual(1, self.out.getvalue().count("[download] warning: "))
 
     def test_files_on_disk_are_not_counted(self):
-        (common.DL / "cb_2025_us_county_500k.zip").write_bytes(b"y" * 5)
+        """Files on disk are not fetched again: readable zips, and a file not named .zip whatever it holds."""
+        (common.DL / "cb_2025_us_county_500k.zip").write_bytes(ZIP)
+        (common.DL / "NST-EST2025-HU.xlsx").write_bytes(b"y" * 5)
         (common.DL / "addrfeat").mkdir()
-        (common.DL / "addrfeat" / "tl_2026_42001_addrfeat.zip").write_bytes(b"y" * 5)
+        (common.DL / "addrfeat" / "tl_2026_42001_addrfeat.zip").write_bytes(ZIP)
         fake = FakeCensus()
         self.run_step(fake, ends_well=True)
-        self.assert_shape(files=69, size=69_000, retries=0, failed=0)
+        self.assert_shape(files=68, size=68_000, retries=0, failed=0)
         self.assertNotIn(CB_URL, fake.tries)
+        self.assertNotIn(ADDRFEAT_URL.format("42001"), fake.tries)
+        self.assertEqual(b"y" * 5, (common.DL / "NST-EST2025-HU.xlsx").read_bytes())
+
+    def test_damaged_zip_on_disk_is_fetched_again(self):
+        """A .zip on disk that is not a readable zip (here one cut short) is deleted with one line and
+        fetched again."""
+        (common.DL / "addrfeat").mkdir()
+        cut = common.DL / "addrfeat" / "tl_2026_42001_addrfeat.zip"
+        cut.write_bytes(ZIP[:600])
+        fake = FakeCensus()
+        self.run_step(fake, ends_well=True)
+        self.assertEqual(1, fake.tries[ADDRFEAT_URL.format("42001")])
+        self.assertEqual(ZIP, cut.read_bytes())
+        self.assert_shape(files=71, size=71_000, retries=0, failed=0)
+        self.assertEqual(1, self.out.getvalue().count("deleted, fetching it again"))
+        self.assertIn('  tl_2026_42001_addrfeat.zip: not a zip file, it starts with "PK', self.out.getvalue())
+
+    def test_damaged_zip_on_disk_is_gone_when_its_download_fails(self):
+        """The damaged file is deleted before it is fetched again, so a failed fetch does not leave it for
+        the next steps (the last file of the list, as in test_failed_run)."""
+        (common.DL / "addrfeat").mkdir()
+        cut = common.DL / "addrfeat" / "tl_2026_42133_addrfeat.zip"
+        cut.write_bytes(ZIP[:600])
+        with self.assertRaises(RuntimeError):
+            self.run_step(FakeCensus(broken=ADDRFEAT_URL.format("42133")))
+        self.assertFalse(cut.exists())
+
+    def test_inputs_folder_is_only_read(self):
+        """A file found only in the BEAMLINE_ADDR_INPUTS folder is kept as it is, even a damaged one."""
+        inputs = Path(TMP) / "inputs"
+        self.addCleanup(shutil.rmtree, inputs, True)
+        kept = inputs / "download" / "addrfeat" / "tl_2026_42001_addrfeat.zip"
+        kept.parent.mkdir(parents=True)
+        kept.write_bytes(HTML)
+        fake = FakeCensus()
+        with mock.patch.object(common, "INPUTS", inputs):
+            self.run_step(fake, ends_well=True)
+        self.assertEqual(HTML, kept.read_bytes())
+        self.assertNotIn(ADDRFEAT_URL.format("42001"), fake.tries)
+        self.assertFalse((common.DL / "addrfeat" / "tl_2026_42001_addrfeat.zip").exists())
 
     def test_skipped_as_done(self):
         """A download restored from the store (metrics/download.json present): nothing fetched, all 0."""
@@ -413,6 +483,68 @@ class DownloadCounts(unittest.TestCase):
         self.assertEqual({"format": "beamline-address-downloads/1",
                           "census": {"files": 2, "bytes": 2000, "seconds": 12.5, "retries": 1, "failed": 0}},
                          json.loads((common.REPORTS / "downloads.json").read_text(encoding="utf-8")))
+
+
+class DownloadChecks(unittest.TestCase):
+    """fetch_simple keeps a file only when it has the announced length and, if named .zip, is a readable
+    zip; any other answer is a failed try, like a network error."""
+
+    def setUp(self):
+        shutil.rmtree(common.DL, ignore_errors=True)
+        common.DL.mkdir(parents=True)
+
+    def fetch(self, name, answers):
+        """fetch_simple of one file, the stand-in server giving `answers` in turn (a list, or a function that
+        makes every answer); sets self.dest, self.url, self.counts, self.out and self.urlopen first."""
+        self.dest, self.url = common.DL / name, "https://www2.census.gov/geo/test/" + name
+        self.counts, self.out = step_download.CensusCounts(), io.StringIO()
+        self.urlopen = mock.Mock(side_effect=answers)
+        with mock.patch.object(step_download.urllib.request, "urlopen", self.urlopen), \
+                mock.patch.object(step_download.time, "sleep", lambda s: None), contextlib.redirect_stdout(self.out):
+            step_download.fetch_simple(self.url, self.dest, counts=self.counts)
+
+    def assert_kept(self, body, retries):
+        self.assertEqual(body, self.dest.read_bytes())
+        self.assertEqual([self.dest.name], [p.name for p in self.dest.parent.iterdir()])  # no .part left
+        self.assertEqual((1, len(body), retries, 0),
+                         (self.counts.files, self.counts.bytes, self.counts.retries, self.counts.failed))
+
+    def test_error_page_then_zip(self):
+        """An error page with status 200 for a .zip, then the zip (without a Content-Length, as a chunked
+        answer comes): one retry, and the log shows how the page starts."""
+        self.fetch("tl_2026_42001_addrfeat.zip", [Answer(HTML), Answer(ZIP, {})])
+        self.assert_kept(ZIP, retries=1)
+        self.assertIn('retry 1 for tl_2026_42001_addrfeat.zip: not a zip file, it starts with '
+                      '"<!DOCTYPE html>..<html><head><title>Service unavailable</tit"', self.out.getvalue())
+
+    def test_cut_short_then_whole(self):
+        body = b"GEOID,HOUSING_UNITS\n" * 50
+        self.fetch("table.csv", [Answer(body[:500], {"Content-Length": str(len(body))}), Answer(body)])
+        self.assert_kept(body, retries=1)
+        self.assertIn("retry 1 for table.csv: 500 bytes arrived but the server announced 1000", self.out.getvalue())
+
+    def test_always_bad(self):
+        """Every try gets the error page: the error names the URL and what was wrong, nothing is left."""
+        with self.assertRaises(RuntimeError) as cm:
+            self.fetch("tl_2026_42001_addrfeat.zip", lambda req, timeout=None: Answer(HTML))
+        self.assertEqual(4, self.urlopen.call_count)
+        self.assertEqual(f'failed to download {self.url}: not a zip file, it starts with '
+                         f'"<!DOCTYPE html>..<html><head><title>Service unavailable</tit"', str(cm.exception))
+        self.assertEqual([], list(common.DL.iterdir()))
+        self.assertEqual((0, 0, 3, 1),
+                         (self.counts.files, self.counts.bytes, self.counts.retries, self.counts.failed))
+
+    def test_wrong_crc(self):
+        bad = damaged(ZIP)
+        self.assertTrue(zipfile.is_zipfile(io.BytesIO(bad)))  # only reading the member finds the fault
+        self.fetch("tl_2026_42001_addrfeat.zip", [Answer(bad), Answer(ZIP)])
+        self.assert_kept(ZIP, retries=1)
+        self.assertIn("damaged zip file (member 'a.txt' fails its CRC check)", self.out.getvalue())
+
+    def test_other_names_only_need_their_length(self):
+        """A file not named .zip is not read as a zip: any body of the announced length is kept."""
+        self.fetch("table.csv", [Answer(HTML)])
+        self.assert_kept(HTML, retries=0)
 
 
 if __name__ == "__main__":
