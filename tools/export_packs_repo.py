@@ -65,6 +65,7 @@ FILES = [
     *[f"packbuilder/comma/{f}" for f in (
         "README.md", "common.py", "roads.py", "mapd.py", "search_code.py", "catalog.py", "check.py", "pins.json",
         "search_probes.json", "search-release/query.py", "search-release/lines.py", "search-release/normalize.py")],
+    "packbuilder/states/states.json",  # the state table the builders read (made by packbuilder/states/make_states.py)
     "docs/comma-pack-format.md",
     # tools
     "tools/fetch_map_tools.py", "tools/fetch_routing_env.py",
