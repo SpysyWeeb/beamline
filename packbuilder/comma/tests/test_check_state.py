@@ -75,6 +75,8 @@ COUNTIES = [("Bellwick County", "county", 38.60, -100.90, 0.5), ("Dunmere County
 FUEL = [("Varrowmede Fuel", "fuel", 38.95, -100.60), ("Pellingrove Fuel", "fuel", 39.40, -100.20),
         ("Halvenmoor Fuel", "fuel", 38.30, -100.00), ("Orrinsford Truck Plaza", "truck_stop", 38.40, -101.20)]
 CATEGORIES = [(1, "fuel", "Gas station"), (2, "truck_stop", "Truck stop")]
+GAS_TOWNS = [("Gasmoor", "city", 39.10, -100.40, 0.90), ("Gaskell", "town", 38.60, -100.20, 0.85),
+             ("Gasbury", "town", 39.40, -100.90, 0.84)]                # places whose names start with 'gas'
 META_BBOX = "38.20000,39.67000,-101.38000,-99.83000"          # minlat, maxlat, minlon, maxlon
 GRAPH_BUILD = "991231-zz-v3.9.1-b1"
 MANIFEST = {"manifest_version": 3, "pack_id": "us-zz", "state": "ZZ", "bounds": [-101.365, 38.2145, -99.8432, 39.6512],
@@ -210,12 +212,25 @@ class NearCandidates(unittest.TestCase):
     def test_the_fuel_rule(self):
         gas = {"how": "category", "category": "Gas station"}
         truck = {"how": "category", "category": "Truck stop"}
-        self.assertTrue(check_inputs.stations({"results": [truck, gas, gas]}))      # a truck stop may come first
-        self.assertTrue(check_inputs.stations({"results": [gas]}))
-        self.assertFalse(check_inputs.stations({"results": [truck, truck]}))        # no gas station
-        self.assertFalse(check_inputs.stations({"results": [{**gas, "how": "name"}, gas]}))   # a name match among them
-        self.assertTrue(check_inputs.stations({"results": [gas] * 5 + [{**gas, "how": "name"}]}))   # only the first 5
-        self.assertFalse(check_inputs.stations({"results": []}))
+        town = {"how": "name", "category": "Town"}                  # a place whose name starts with the word
+        street = {"how": "name", "category": "Street"}
+
+        def ok(*results):
+            return check_inputs.stations({"results": list(results)})
+
+        self.assertTrue(ok(truck, gas, gas))                        # a truck stop may come first
+        self.assertTrue(ok(gas))
+        self.assertFalse(ok(truck, truck))                          # no gas station
+        self.assertFalse(ok())
+        # name matches may come first while the fuel found by its category makes up most of the first five
+        self.assertTrue(ok(town, town, gas, gas, truck))
+        self.assertTrue(ok(town, gas, street, gas, gas))
+        self.assertFalse(ok(town, town, town, gas, gas))            # names make up most of them
+        self.assertFalse(ok(street, gas))                           # half is not most
+        self.assertFalse(ok({**gas, "how": "name"}, gas))           # a station found by its name does not count
+        self.assertFalse(ok(town, truck, truck, truck, town))       # no gas station
+        self.assertTrue(ok(*[gas] * 5, town, town, town))           # only the first five count
+        self.assertFalse(ok(gas, gas, town, town, town, *[gas] * 5))
 
 
 class DeriveRun(unittest.TestCase):
@@ -270,6 +285,33 @@ class DeriveRun(unittest.TestCase):
         self.assertEqual("FAIL", self.status(lines, "'gas' just outside, 4 candidates: the pack's stations"))
         for side in ("west", "east", "south", "north"):
             self.assertEqual("PASS", self.status(lines, f"'gas' 75 km outside the {side} side"))
+        self.assertIn("(west: no results; east: no results; south: no results; north: no results)", r.stdout)
+
+    def test_a_town_named_like_the_word_may_come_first(self):
+        """Just outside the pack every station is far away, and a town whose name starts with 'gas' comes
+        first by its name; the stations found by their category follow, and the line names the first."""
+        db = self.d / "search.sqlite"
+        search_file(db, places=PLACES + GAS_TOWNS[:1] + COUNTIES, pois=FUEL)
+        eng = query.SearchEngine(str(db))
+        firsts = [eng.search("gas", lat, lon)["results"][0]["title"] for _, lat, lon in check_inputs.derived_points(str(db))[1]]
+        eng.db.close()
+        self.assertEqual(["Gasmoor"] * 4, firsts)
+        code, lines, r = self.run_derive("--derive")
+        self.assertEqual([self.WALMART], [t for s, t in lines if s == "FAIL"], r.stdout)
+        self.assertIn("(west: Varrowmede Fuel 142.46 km; east: Halvenmoor Fuel 114.47 km;", r.stdout)
+
+    def test_names_ahead_of_most_stations_fail_and_say_what_came(self):
+        """Three towns named like the word take three of the first five places at every candidate: the line
+        fails and lists each candidate's first five with how each was found, its category and distance."""
+        search_file(self.d / "search.sqlite", places=PLACES + GAS_TOWNS + COUNTIES, pois=FUEL)
+        code, lines, r = self.run_derive("--derive")
+        self.assertEqual("FAIL", self.status(lines, "'gas' just outside, 4 candidates: the pack's stations"))
+        line = next(ln for ln in r.stdout.splitlines() if ln.startswith("FAIL 'gas' just outside"))
+        self.assertIn("(west: Gasmoor (name, City, 160.63 km), Gasbury (name, Town, 127.12 km), Gaskell (name, Town, "
+                      "181.34 km), Varrowmede Fuel (category, Gas station, 142.46 km), Pellingrove Fuel (category, "
+                      "Gas station, 183.89 km); east: ", line)
+        for side in ("east", "south", "north"):
+            self.assertIn(f"; {side}: Gasmoor (name, City, ", line)
 
     def test_no_bbox_fails_at_once(self):
         code, lines, r = self.run_derive("--derive", bbox=None)
