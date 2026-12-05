@@ -365,10 +365,97 @@ class GeneratedRoutes(unittest.TestCase):
         self.assertIn("fewer than 6 places", v([True] * 4)[1])         # a search part with five places
         self.assertFalse(v([True] * 4)[0])
         self.assertFalse(v([])[0])
+        # a state that names its places: one the search part does not have fails it, even with 5 of 5
+        self.assertEqual((False, "not in the search part: Nowhere Flats"), v([True] * 5, ["Nowhere Flats"]))
 
     def test_straight_line(self):
         a, b = PLACES[0][2:4], PLACES[1][2:4]
         self.assertAlmostEqual(km(a, b), check_routes.straight_km(a, b), places=9)
+
+    def test_the_names_a_state_gives(self):
+        names = [p[0] for p in PLACES[:6]]
+        spec = {"states": {}, "generated_places": {"_comment": "made up", "zz": names}}
+        self.assertEqual(names, check_routes.generated_names(spec, "zz"))
+        self.assertIsNone(check_routes.generated_names(spec, "yy"))                 # names none: today's rule
+        self.assertIsNone(check_routes.generated_names({"states": {}}, "zz"))
+        for bad in (names[:5], names + ["Yarrowind"], "Ostrevale", names[:5] + [""], names[:5] + [7]):
+            with self.assertRaises(SystemExit, msg=repr(bad)):
+                check_routes.generated_names({"generated_places": {"zz": bad}}, "zz")
+
+    def test_named_places(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+            p = Path(d) / "s.sqlite"
+            # Quillan also as a hamlet (less important) and as a county (more important, but no county is taken);
+            # Ulvercote twice at the same importance (the first by id); a ZIP area
+            search_file(p, places=PLACES + COUNTIES + [
+                ("Quillan", "hamlet", 39.6, -100.0, 0.40), ("Quillan", "county", 38.5, -100.5, 0.99),
+                ("Ulvercote", "hamlet", 39.1, -101.0, 0.61), ("Ulvercote", "hamlet", 39.2, -101.1, 0.61),
+                ("99001", "zip", 38.6, -100.4, 0.98)])
+            got = check_routes.named_places(p, ["Tarnbury", "Quillan", "Ulvercote", "Nowhere Flats", "99001",
+                                                "Bellwick County", "tarnbury"])
+            self.assertEqual([("Tarnbury", 39.520, -99.950), ("Quillan", 39.301, -100.120), ("Ulvercote", 39.1, -101.0),
+                              ("Nowhere Flats", None, None), ("99001", None, None), ("Bellwick County", None, None),
+                              ("tarnbury", None, None)], got)   # exactly the name: not another spelling
+
+    def run_main(self, d: Path, spec: dict, no_route: str | None = None) -> tuple[int, list[str], dict]:
+        """check_routes.main() with the generated trips on a made-up pack of state zz and the made-up search
+        part, Valhalla standing in: every trip routes at 1.2 times the straight line with both ends 10 m from
+        a road, but the trip to no_route finds no route. Returns (exit code, printed lines, the report)."""
+        (d / "data").mkdir()
+        pack = d / "pack"
+        pack.mkdir()
+        (pack / "routing.json").write_text(json.dumps({"tar": "routing-zz.tar", "graph_build": GRAPH_BUILD}))
+        (pack / "routing.tar").write_bytes(b"")
+        db, checks = d / "s.sqlite", d / "route_checks.json"
+        search_file(db)
+        checks.write_text(json.dumps(spec))
+        names = {(lat, lon): name for name, _, lat, lon, _ in PLACES}
+
+        def summarize(req):
+            a, b = req
+            if names.get((b["lat"], b["lon"])) == no_route:
+                return {"ok": False, "error": "no route"}
+            return {"ok": True, "length_km": round(1.2 * km((a["lat"], a["lon"]), (b["lat"], b["lon"])), 3),
+                    "time_s": 60, "endpoint_gap_m": [10, 10]}
+        P, R = check_routes.P, check_routes.R
+        out = io.StringIO()
+        with contextlib.ExitStack() as stack:
+            for mod, name, fn in ((P, "install", lambda *a, **k: {}), (P, "engine_config", lambda *a: {}),
+                                  (R, "actor", lambda cfg: None), (R, "loc", lambda p: p), (R, "request", lambda locs: locs),
+                                  (R, "route", lambda actor, req: req), (R, "summarize", summarize)):
+                stack.enter_context(mock.patch.object(mod, name, fn, create=True))
+            stack.enter_context(mock.patch.object(check_routes, "REPO", d))
+            stack.enter_context(mock.patch.object(sys, "argv", ["check_routes.py", str(pack), "zz", "--generated-from", str(db),
+                                                                "--checks", str(checks), "--out", str(d / "routes.json")]))
+            stack.enter_context(contextlib.redirect_stdout(out))
+            code = check_routes.main()
+        return code, out.getvalue().splitlines(), json.loads((d / "routes.json").read_text(encoding="utf-8"))
+
+    def test_a_state_without_names_keeps_the_most_important_places(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+            other = {"yy": [p[0] for p in PLACES[1:7]]}   # another state's names
+            code, lines, report = self.run_main(Path(d), {"states": {}, "generated_places": other}, "Wickhollow")
+        self.assertEqual(0, code)
+        self.assertEqual([("Ostrevale", p[0]) for p in PLACES[1:6]], [(r["from"], r["to"]) for r in report["generated"]])
+        self.assertEqual({"ok": True, "trips": 5, "passed": 4, "need": 4, "failed": ["Ostrevale -> Wickhollow: no route"]},
+                         report["summary"]["generated"])   # which trip failed, kept in the summary
+
+    def test_a_state_with_names(self):
+        names = ["Quillan", "Ostrevale", "Nowhere Flats", "Tarnbury", "Corranby", "Yarrowind"]
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+            code, lines, report = self.run_main(Path(d), {"states": {}, "generated_places": {"zz": names}})
+        self.assertEqual(1, code)
+        self.assertEqual([("Quillan", n) for n in names[1:]], [(r["from"], r["to"]) for r in report["generated"]])
+        self.assertIn("FAIL g2            - km Quillan -> Nowhere Flats: not in the search part: Nowhere Flats", lines)
+        self.assertEqual({"ok": False, "trips": 5, "passed": 4, "need": 4, "why": "not in the search part: Nowhere Flats",
+                          "failed": ["Quillan -> Nowhere Flats: not in the search part: Nowhere Flats"]},
+                         report["summary"]["generated"])
+        names = ["Nowhere Flats", "Ostrevale", "Quillan", "Tarnbury", "Corranby", "Yarrowind"]   # the start: every
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:                      # trip fails, naming it
+            code, lines, report = self.run_main(Path(d), {"states": {}, "generated_places": {"zz": names}})
+        self.assertEqual(1, code)
+        self.assertEqual(5, sum("not in the search part: Nowhere Flats" in ln for ln in lines if ln.startswith("FAIL g")))
+        self.assertEqual(0, report["summary"]["generated"]["passed"])
 
 
 # ------------------------------------------------------------------ check_state.py, the comparisons
