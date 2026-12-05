@@ -1134,9 +1134,24 @@ not break across two lines in the banner; the results view shows at most the 20 
     Columbia (34 and 17), Hawaii (72 and 39) and Delaware (96 and 49). A state's build steps took
     from under 3 minutes (Hawaii, Delaware, the District of Columbia) to 49 (California), and the
     most memory any step used was about 8 GB (New York's and California's house numbers) on a
-    machine with 16. Three states passed with four of their five generated routes (Michigan,
-    Idaho, Utah; four are needed); the check now names the trip that failed. Not tried yet: all
-    51 states in one run, and a real publish.
+    machine with 16. Three states passed with four of their five generated routes (Michigan, Idaho,
+    Utah; four are needed); the check now names the trip that failed. (11) All 51 states in one run,
+    2026-12-05, none published: every job passed. From its start to the end of the rehearsed publish
+    the run took 5 hours 25 minutes: fetching 28 minutes; the one road graph of all 51 states 2 hours
+    50 minutes (about 7.4 GB of memory beside the file cache, 2.9 GB of swap, 34 GB of disk free at
+    the lowest); the 51 state jobs 2 hours, eight at a time (California's the longest, 53 minutes);
+    the rehearsed publish 7 minutes, which wrote all 51 states and both catalogs into a folder laid
+    out like the releases. Together the 51 are 41.9 GB on a phone and 22.0 GB to download. The
+    largest: California (2,795 MB on a phone, 1,482 MB to download), Texas (2,662 and 1,330), Florida
+    (2,065 and 1,196), New York (1,669 and 858) and Pennsylvania (1,658 and 813; its road data is 954
+    MB in the graph of all states, as the tiles it shares with its neighbours now hold their roads
+    too). The smallest: Hawaii (72 and 39), the District of Columbia (125 and 51), Rhode Island (186
+    and 93) and Delaware (199 and 87). The largest single file to download is Florida's map, 646 MB,
+    far under the 2 GB a release file may have. The publish machine had 123 GB free and fetched about
+    30 GB. 48 states planned all five of their generated routes; Michigan, Utah and Idaho four, each
+    because one of the places lies more than 500 m from a road. So the second stage is done: each of
+    the 51 states passes a whole build, alone and all together, that publishes nothing. Not tried
+    yet: a real publish.
     *The owner's answers of 2026-12-04, on the questions the build left open:* one road graph for
     all states, if it fits (above); an app item to update all of a phone's states in one step
     (item 60); when a state fails, the other states are still published that week; house numbers
