@@ -1102,8 +1102,41 @@ not break across two lines in the banner; the results view shows at most the 20 
     numbers 11, with about 8 GB of memory at the peak on a machine with 16). (9) Pennsylvania on a
     chosen map day, three days back: the run used that day's extract, every check passed and the
     catalogs kept their shape. So the first stage is done: Pennsylvania, Ohio and California each
-    pass a whole build that publishes nothing. Not tried yet: a state's job for the other 48 states,
-    and a real publish.
+    pass a whole build that publishes nothing. (10) The second stage, 2026-12-05: the other 48
+    states, in seven groups of four to twelve, none published. Every one of the 51 has now passed
+    a whole build at least once. Six kinds of fault came out, each fixed and then passed on a
+    rerun. Delaware and the District of Columbia: the map file of a state smaller than about a
+    pixel at zoom 0 starts at zoom 1, and the state check wanted 0; it now allows a lowest zoom up
+    to 8, the zoom from which the app draws a state's own tiles. South Carolina and Indiana: the
+    search check for "gas" from just outside the state wanted the first five results all to be
+    stations, but there every station is far away and a town named like the word (Gaston, Gas
+    City) comes first; the check now wants fuel found by its category to be most of the five.
+    North Carolina: one Census county file failed all four quick tries while the server was slow;
+    a small download now gets six tries with waits of up to a minute. Georgia, Connecticut, North
+    Dakota and Illinois: search dropped counties whose outline runs beyond the state's extract
+    (pieces of two rivers on Georgia's South Carolina line; Connecticut's five coastal planning
+    regions in Long Island Sound; Cook and Lake County in Lake Michigan; one side of a North
+    Dakota county on the state line). The build now closes such a gap with a straight line of any
+    length when the line lies wholly outside the outline the extract was cut along, where the
+    extract holds nothing; with that Connecticut, North Dakota and Illinois also get their own
+    outline again, and about 270 places, roads and ZIP codes of the neighbour states are no
+    longer listed as Connecticut's.
+    Alaska, two faults: its search part took the box of its outline, which runs round the world
+    because of the islands beyond the 180th meridian, so every position counted as inside the
+    pack; it now takes the state table's box as the map does and leaves those islands out. And
+    the five generated test routes ran between villages no road reaches, starting on an island in
+    the Bering Sea; Alaska and Hawaii now name road-joined places for them (Anchorage to
+    Fairbanks, Wasilla, Palmer, Kenai and Homer; Honolulu to five places on Oahu). Sizes seen,
+    each state built in a small group (a state's routing part grows a little when all its
+    neighbours are in the graph): all 51 together about 38 GB on a phone and 21 GB to download;
+    the largest are California (2,714 MB on a phone, 1,451 MB to download), Texas (2,596 and
+    1,306), Florida (1,996 and 1,171) and New York (1,519 and 801), the smallest the District of
+    Columbia (34 and 17), Hawaii (72 and 39) and Delaware (96 and 49). A state's build steps took
+    from under 3 minutes (Hawaii, Delaware, the District of Columbia) to 49 (California), and the
+    most memory any step used was about 8 GB (New York's and California's house numbers) on a
+    machine with 16. Three states passed with four of their five generated routes (Michigan,
+    Idaho, Utah; four are needed); the check now names the trip that failed. Not tried yet: all
+    51 states in one run, and a real publish.
     *The owner's answers of 2026-12-04, on the questions the build left open:* one road graph for
     all states, if it fits (above); an app item to update all of a phone's states in one step
     (item 60); when a state fails, the other states are still published that week; house numbers
