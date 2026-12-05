@@ -7,7 +7,9 @@
   Python module: this test loads the script with stand-in modules named packs and route_lib in sys.modules
   (put back as they were right after the load) and calls only its pure functions;
 - packs-repo/build/check_state.py: each comparison, and the script run end to end on made-up sqlite files, a
-  made-up manifest and a made-up state table: one passing pack, failing cases per check, unreadable inputs.
+  made-up manifest and a made-up state table: one passing pack, failing cases per check, unreadable inputs;
+  and that the highest map min_zoom it allows is the app's state_min_zoom (android/app/src/main/assets/rules/
+  map-compose.json; this test file stays in the app repository, so it may read the app's file).
 The made-up search file is built from the search builder's own schema (SCHEMA, FTS_SQL and INDEX_SQL of
 packbuilder/search/build.py, read as text: build.py itself imports packages this test does not need), so
 the search part's own query code can look places and gas stations up in it. Made-up state, names and
@@ -373,6 +375,29 @@ class Comparisons(unittest.TestCase):
             self.assertFalse(ok, bad)
             self.assertEqual("bounds is not four numbers", n["error"])
 
+    def test_map_zooms(self):
+        z = check_state.map_zooms
+        good = {"min_zoom": 0, "max_zoom": 14, "lanes_minzoom": 14, "top_zoom": 14}
+        for low in (0, 1, 8):                       # a state too small for a tile at the lowest zooms starts higher
+            with self.subTest(min_zoom=low):
+                self.assertTrue(z({**good, "min_zoom": low})[0])
+        for low in (9, -1, None, "1", "0", 1.5, 0.0, True, False):
+            with self.subTest(min_zoom=low):
+                self.assertFalse(z({**good, "min_zoom": low})[0])
+        self.assertFalse(z({k: v for k, v in good.items() if k != "min_zoom"})[0])
+        for key in ("max_zoom", "lanes_minzoom", "top_zoom"):
+            for wrong in (13, 15, None):
+                with self.subTest(key=key, value=wrong):
+                    self.assertFalse(z({**good, "min_zoom": 1, key: wrong})[0])
+        self.assertEqual({"pack": {**good, "min_zoom": 1},
+                          "expected": {"min_zoom": "0 to 8", "max_zoom": 14, "lanes_minzoom": 14, "top_zoom": 14}},
+                         z({**good, "min_zoom": 1})[1])
+
+    def test_the_highest_min_zoom_is_the_apps_state_min_zoom(self):
+        rules = json.loads((REPO / "android" / "app" / "src" / "main" / "assets" / "rules" / "map-compose.json")
+                           .read_text(encoding="utf-8"))
+        self.assertEqual(rules["state_min_zoom"], check_state.STATE_MIN_ZOOM)
+
     def test_search_box(self):
         s = check_state.search_box
         box = [-101.37, 38.21, -99.84, 39.66]
@@ -596,11 +621,29 @@ class CheckStateRun(unittest.TestCase):
             self.write(self.pack / "manifest.json", {**MANIFEST, "bounds": bad})
             self.assertEqual("bounds is not four numbers", self.assert_only_failed("map_bounds")["numbers"]["error"])
 
-    def test_other_zooms(self):
+    def with_map(self, **zooms) -> None:
         m = json.loads(json.dumps(MANIFEST))
-        m["parts"]["map"]["max_zoom"] = 15
+        m["parts"]["map"].update(zooms)
         self.write(self.pack / "manifest.json", m)
-        self.assert_only_failed("map_zooms")
+
+    def test_a_map_that_starts_above_zoom_0_passes(self):
+        self.with_map(min_zoom=1)
+        code, rep, stdout = self.run_check()
+        self.assertEqual(0, code, stdout)
+        self.assertIn('PASS map_zooms  ({"pack": {"min_zoom": 1, "max_zoom": 14, "lanes_minzoom": 14, "top_zoom": 14}, '
+                      '"expected": {"min_zoom": "0 to 8", "max_zoom": 14, "lanes_minzoom": 14, "top_zoom": 14}})', stdout)
+
+    def test_other_zooms(self):
+        self.with_map(min_zoom=1, max_zoom=15)
+        self.assertEqual(15, self.assert_only_failed("map_zooms")["numbers"]["pack"]["max_zoom"])
+        self.with_map(min_zoom=9)
+        self.assertEqual(9, self.assert_only_failed("map_zooms")["numbers"]["pack"]["min_zoom"])
+
+    def test_a_map_without_min_zoom(self):
+        m = json.loads(json.dumps(MANIFEST))
+        del m["parts"]["map"]["min_zoom"]
+        self.write(self.pack / "manifest.json", m)
+        self.assertIsNone(self.assert_only_failed("map_zooms")["numbers"]["pack"]["min_zoom"])
 
     def test_a_malformed_manifest_part_fails_its_check(self):
         self.write(self.pack / "manifest.json", {**MANIFEST, "parts": {**MANIFEST["parts"], "map": []}})
