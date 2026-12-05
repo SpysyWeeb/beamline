@@ -1084,8 +1084,26 @@ not break across two lines in the banner; the results view shows at most the 20 
     22.8 GB together; the largest are Texas (1,479 MB) and California (1,377 MB), under GitHub's
     limit of 2 GB for a release file, and Pennsylvania's is 954 MB. So the graph of all 51 states
     fits one free machine, about an hour inside the four hours set as the condition (the job stops
-    itself at 300 minutes, GitHub at 360). Not tried yet: a state's job for any state but
-    Pennsylvania in this chain, and a real publish.
+    itself at 300 minutes, GitHub at 360). (7) Pennsylvania's whole build again, with that config
+    file written by its own job: every check passed (19 of 19 typed trips and 5 of 5 generated ones
+    planned), and the rehearsed publish wrote Pennsylvania's pack and both catalogs into its folder,
+    the same in shape as the published ones. (8) Pennsylvania, Ohio and California in one run:
+    Pennsylvania passed; Ohio passed as a first publish (every check that can run for a new state
+    ran and passed; its pack is 1,210 MB on a phone and 624 MB to download), and the rehearsed
+    publish added it to both catalogs; California failed at its house numbers, because one of its 60
+    Census files had arrived as an error page with status 200 and been kept as if it were the file.
+    A download is now kept only when it has the length the server announced and, for a zip, can be
+    read. California alone then failed at the same file, and the new check showed why: the cache in
+    front of the Census server gave every client the same "Request Rejected" page for that one
+    address, by then for about a day, while the address with a query string was answered by the
+    server itself with the real file. A refused download is now asked for again that way, and
+    California passed as a first publish (one retry among its 60 files; the pack is 2,714 MB on a
+    phone and 1,451 MB to download; its job took 55 minutes, the map 20 of them and the house
+    numbers 11, with about 8 GB of memory at the peak on a machine with 16). (9) Pennsylvania on a
+    chosen map day, three days back: the run used that day's extract, every check passed and the
+    catalogs kept their shape. So the first stage is done: Pennsylvania, Ohio and California each
+    pass a whole build that publishes nothing. Not tried yet: a state's job for the other 48 states,
+    and a real publish.
     *The owner's answers of 2026-12-04, on the questions the build left open:* one road graph for
     all states, if it fits (above); an app item to update all of a phone's states in one step
     (item 60); when a state fails, the other states are still published that week; house numbers
