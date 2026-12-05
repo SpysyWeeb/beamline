@@ -144,9 +144,10 @@ def made_up_extract(state_geom, iso, name, boundaries=(), places=(), roads=(), p
     }
 
 
-def run_index(test, state, ex):
+def run_index(test, state, ex, log=None):
     """Runs the index step on ex; returns {name: (kind, muni name, county name, subtitle)}, the
-    step's counts and the database's path (removed when the test ends)."""
+    step's counts and the database's path (removed when the test ends). The step's output is added to
+    the list log when one is given."""
     d = tempfile.mkdtemp(prefix="beamline-no-county-")
     test.addCleanup(shutil.rmtree, d, ignore_errors=True)
     old = build.OUT_DIR, build.WORK_DIR
@@ -159,8 +160,11 @@ def run_index(test, state, ex):
     os.makedirs(build.OUT_DIR)
     with open(build.extract_path(state), "wb") as f:
         pickle.dump(ex, f)
-    with contextlib.redirect_stdout(io.StringIO()):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
         build.step_index(state, force=True, use_addr_key=False)
+    if log is not None:
+        log.append(out.getvalue())
     rows = query(build.db_path(state), "SELECT e.name, e.kind, m.name, c.name, e.subtitle FROM entry e "
                  "LEFT JOIN entry m ON m.id = e.muni_id LEFT JOIN entry c ON c.id = e.county_id")
     with open(build.stats_path(state), encoding="utf-8") as f:
