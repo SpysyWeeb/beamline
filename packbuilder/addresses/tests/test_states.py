@@ -360,14 +360,14 @@ class DownloadCounts(unittest.TestCase):
                                      "failed": failed}}, self.counts)
 
     def test_failed_run(self):
-        """71 files: 69 at the first try, one after a retry, one fails all four tries; the step fails.
+        """71 files: 69 at the first try, one after a retry, one fails all six tries; the step fails.
         The failing file is the last of the list: once a failed file's turn comes, the downloads not yet
         started are cancelled, so with an earlier one the count would depend on the threads' timing."""
         fake = FakeCensus(flaky=ADDRFEAT_URL.format("42001"), broken=ADDRFEAT_URL.format("42133"))
         with self.assertRaises(RuntimeError):
             self.run_step(fake)
-        self.assertEqual(4, fake.tries[ADDRFEAT_URL.format("42133")])
-        self.assert_shape(files=70, size=70_000, retries=1 + 3, failed=1)
+        self.assertEqual(6, fake.tries[ADDRFEAT_URL.format("42133")])
+        self.assert_shape(files=70, size=70_000, retries=1 + 5, failed=1)
         self.assertFalse((common.METRICS / "download.json").exists())
 
     def test_good_run(self):
@@ -497,14 +497,14 @@ class DownloadChecks(unittest.TestCase):
 
     def fetch(self, name, answers, url=None):
         """fetch_simple of one file, the stand-in server giving `answers` in turn (a list, or a function that
-        makes every answer); sets self.dest, self.url, self.counts (its add() recorded), self.out and
-        self.urlopen first."""
+        makes every answer); sets self.dest, self.url, self.counts (its add() recorded), self.out,
+        self.urlopen and self.waited (the pauses asked for, in seconds; none is really waited) first."""
         self.dest, self.url = common.DL / name, url or "https://www2.census.gov/geo/test/" + name
-        self.counts, self.out = step_download.CensusCounts(), io.StringIO()
+        self.counts, self.out, self.waited = step_download.CensusCounts(), io.StringIO(), []
         self.counts.add = mock.Mock(wraps=self.counts.add)
         self.urlopen = mock.Mock(side_effect=answers)
         with mock.patch.object(step_download.urllib.request, "urlopen", self.urlopen), \
-                mock.patch.object(step_download.time, "sleep", lambda s: None), contextlib.redirect_stdout(self.out):
+                mock.patch.object(step_download.time, "sleep", self.waited.append), contextlib.redirect_stdout(self.out):
             step_download.fetch_simple(self.url, self.dest, counts=self.counts)
 
     def assert_kept(self, body, retries):
@@ -536,17 +536,19 @@ class DownloadChecks(unittest.TestCase):
                       "the server's cache\n", self.out.getvalue())
 
     def test_always_bad(self):
-        """Every try gets the error page: the error names the plain URL and what was wrong, nothing is left,
-        and the failure is counted under the plain URL."""
+        """Every try gets the error page: six tries with pauses of 5, 15, 30, 60 and 60 s between them and none
+        after the last; the error names the plain URL and what was wrong, nothing is left, and the failure is
+        counted under the plain URL."""
         with self.assertRaises(RuntimeError) as cm:
             self.fetch("tl_2026_42001_addrfeat.zip", lambda req, timeout=None: Answer(HTML))
-        self.assert_asked("", "?retry=1", "?retry=2", "?retry=3")
+        self.assert_asked("", "?retry=1", "?retry=2", "?retry=3", "?retry=4", "?retry=5")
+        self.assertEqual([5, 15, 30, 60, 60], self.waited)
         said = self.out.getvalue().splitlines()  # the last try is followed by no other: its line promises none
-        self.assertEqual([True, True, True, False], [s.endswith("past the server's cache") for s in said])
+        self.assertEqual([True] * 5 + [False], [s.endswith("past the server's cache") for s in said])
         self.assertEqual(f'failed to download {self.url}: not a zip file, it starts with '
                          f'"<!DOCTYPE html>..<html><head><title>Service unavailable</tit"', str(cm.exception))
         self.assertEqual([], list(common.DL.iterdir()))
-        self.assertEqual((0, 0, 3, 1),
+        self.assertEqual((0, 0, 5, 1),
                          (self.counts.files, self.counts.bytes, self.counts.retries, self.counts.failed))
 
     def test_cached_error_page_is_passed(self):
@@ -566,6 +568,7 @@ class DownloadChecks(unittest.TestCase):
         self.fetch("tl_2026_99003_addrfeat.zip", [Answer(REJECTED, {}), Answer(REJECTED, {}), Answer(ZIP)])
         self.assert_kept(ZIP, retries=2)
         self.assert_asked("", "?retry=1", "?retry=2")
+        self.assertEqual([5, 15], self.waited)                  # no pause after the try that got the file
 
     def test_network_error_asks_the_plain_address_again(self):
         """A network error is not the cache's doing: the next try asks the plain address, and the log line
