@@ -3,6 +3,7 @@ package io.github.spysyweeb.beamline.download
 import io.github.spysyweeb.beamline.api.data.ArchiveInfo
 import io.github.spysyweeb.beamline.api.model.Bounds
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 /**
@@ -94,6 +95,24 @@ class SpaceAllTest {
         val choices = listOf(PackChoice(state("PA", "Pennsylvania"), JobKind.UPDATE, false), PackChoice(state("OH", "Ohio"), JobKind.UPDATE, false))
         // the set on the phone is as large as the two routing parts
         assertEquals(4_805_395_508, Space.estimateAll(choices, routingSetBytes = 1_268_858_880, onDiskBytes = 0, marginBytes = 200_000_000))
+    }
+
+    @Test
+    fun eachPackIsMeasuredWithItsOwnInspect() {
+        // Ohio is half of Pennsylvania in every part, and the two inspects saw routing sets of different sizes
+        val ohio = pa.copy(
+            id = "us-oh", state = "OH", name = "Ohio",
+            parts = pa.parts.map { it.copy(bytes = it.bytes / 2, transfer = it.transfer.copy(bytes = it.transfer.bytes / 2)) },
+        )
+        val choices = listOf(PackChoice(pa, JobKind.UPDATE, false), PackChoice(ohio, JobKind.UPDATE, false))
+        val infos = listOf(inspected(pa, 100_000_000), inspected(ohio, 150_000_000))
+        // the installer's share is the larger of the two; the routing parts add up
+        val install = 150_000_000 + MANIFEST_RESERVE + ROUTING_RESERVE + INSTALLER_MARGIN + ROUTING + ROUTING / 2
+        // a margin so large that the largest transfer file (Pennsylvania's routing part) comes close to that share
+        val margin = 900_000_000L
+        val largestGzip = 240_430_789L
+        assertTrue(install > largestGzip + margin && install < largestGzip + largestGzip / 2 + margin)
+        assertEquals(UNPACKED + UNPACKED / 2 + install, Space.exactAll(choices, 0, margin, infos))
     }
 
     @Test

@@ -178,6 +178,29 @@ class UpdateRuleTest {
     }
 
     @Test
+    fun twoWaitingStatesAreNamedInAlphabeticalOrder() {
+        // installed in the order Pennsylvania, Ohio, New York; Ohio and New York have nothing of the new build
+        val list = listOf(entry("PA", NEWER, T), entry("OH", INSTALLED, P), entry("NY", INSTALLED, P))
+        assertEquals(UpdateOffer.Waits(listOf(ny, oh), updates(pa to list[0])), UpdateRule.updates(list, phone(pa, oh, ny), together = true))
+    }
+
+    @Test
+    fun aStateOutsideTheRoutingSetDoesNotHoldBackAnUpdateToAnotherBuild() {
+        val nyOutside = pack("NY", inRoutingSet = false)
+        val list = listOf(entry("PA", NEWER, T), entry("NY", INSTALLED, P))
+        assertEquals(UpdateOffer.Alone(updates(pa to list[0])), UpdateRule.updates(list, phone(pa, nyOutside), together = true))
+    }
+
+    @Test
+    fun aStateMissingFromTheListHoldsBackOnlyAnUpdateToAnotherBuild() {
+        // Ohio is on the phone and not in the list at all
+        val other = listOf(entry("PA", NEWER, T))
+        assertEquals(UpdateOffer.Waits(listOf(oh), updates(pa to other[0])), UpdateRule.updates(other, phone(pa, oh), together = true))
+        val own = listOf(entry("PA", NEWER, P))
+        assertEquals(UpdateOffer.Alone(updates(pa to own[0])), UpdateRule.updates(own, phone(pa, oh), together = true))
+    }
+
+    @Test
     fun withoutTogetherEveryNewerPackIsAloneAsBefore() {
         val onAnotherBuild = listOf(entry("PA", NEWER, T), entry("OH", NEWER, T))
         assertEquals(UpdateOffer.Alone(updates(oh to onAnotherBuild[1], pa to onAnotherBuild[0])), UpdateRule.updates(onAnotherBuild, phone(pa, oh), together = false))
@@ -231,6 +254,38 @@ class UpdateRuleTest {
     }
 
     @Test
+    fun theUpdatesThatComeWithANewStateAreInAlphabeticalOrder() {
+        // installed in the order Pennsylvania, Ohio
+        val n = entry("NY", NEWER, T)
+        val paNew = entry("PA", NEWER, T)
+        val ohNew = entry("OH", NEWER, T)
+        assertEquals(AddOffer.WithUpdates(updates(oh to ohNew, pa to paNew)), UpdateRule.adding(n, listOf(n, paNew, ohNew), phone(pa, oh), together = true))
+    }
+
+    @Test
+    fun aStateOutsideTheRoutingSetNeedsNoPackOfTheNewBuild() {
+        // Ohio's entry is of another known build, but Ohio has no part in the routing set
+        val ohOutside = pack("OH", inRoutingSet = false)
+        val n = entry("NY", NEWER, T)
+        val paNew = entry("PA", NEWER, T)
+        assertEquals(AddOffer.WithUpdates(updates(pa to paNew)), UpdateRule.adding(n, listOf(n, paNew, entry("OH", NEWER, X)), phone(pa, ohOutside), together = true))
+    }
+
+    @Test
+    fun anEntryOfTheNewBuildThatIsNotNewerDoesNotCount() {
+        // Pennsylvania's entry is of the new build, at the version the phone has
+        val n = entry("NY", NEWER, T)
+        assertEquals(AddOffer.NotThisWeek, UpdateRule.adding(n, listOf(n, entry("PA", INSTALLED, T)), phone(pa), together = true))
+    }
+
+    @Test
+    fun aPhoneStateMissingFromTheListKeepsAStateOfAnotherBuildOut() {
+        // Ohio is on the phone and not in the list at all
+        val n = entry("NY", NEWER, T)
+        assertEquals(AddOffer.NotThisWeek, UpdateRule.adding(n, listOf(n, entry("PA", NEWER, T)), phone(pa, oh), together = true))
+    }
+
+    @Test
     fun withoutTogetherEveryStateAddsAloneAsBefore() {
         val n = entry("NY", NEWER, T)
         assertEquals(AddOffer.Alone, UpdateRule.adding(n, listOf(n, entry("PA", NEWER, T)), phone(pa), together = false))
@@ -257,6 +312,23 @@ class UpdateRuleTest {
         val members = listOf(MemberBuild("Pennsylvania", NEWER, T), MemberBuild("Ohio", OLDER_NEWER, null))
         assertEquals(emptyList<String>(), UpdateRule.waitsFor(members, phone = T, rest = emptyList()))
         assertEquals(listOf("New York"), UpdateRule.waitsFor(members, phone = P, rest = listOf("New York")))
+    }
+
+    @Test
+    fun oneMemberOfAnotherBuildThanThePhoneWaitsForEveryStateOfThePhone() {
+        // a new state ahead of the phone
+        val ahead = listOf(MemberBuild("New York", NEWER, T))
+        assertEquals(listOf("Ohio", "Pennsylvania"), UpdateRule.waitsFor(ahead, phone = P, rest = listOf("Pennsylvania", "Ohio")))
+        // and one behind it
+        val behind = listOf(MemberBuild("New York", 202611070600, OLD))
+        assertEquals(listOf("Ohio", "Pennsylvania"), UpdateRule.waitsFor(behind, phone = P, rest = listOf("Pennsylvania", "Ohio")))
+        // one of the phone's own build goes on
+        assertEquals(emptyList<String>(), UpdateRule.waitsFor(listOf(MemberBuild("New York", NEWER, P)), phone = P, rest = listOf("Pennsylvania")))
+    }
+
+    @Test
+    fun noMemberWaitsForNothing() {
+        assertEquals(emptyList<String>(), UpdateRule.waitsFor(emptyList(), phone = P, rest = listOf("Pennsylvania")))
     }
 
     @Test

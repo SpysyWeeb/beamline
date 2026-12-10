@@ -19,9 +19,10 @@ internal files, so the frozen text stays as quoted:
 | `net/PackHttp.kt` | itself (OkHttp may only appear in this file, N1) and `net/NetRules.kt` | one GET under N2/N3: its own resolver and address check, redirects followed by hand (at most 5), no cookies, no cache, `Content-Encoding` refused, `ClockProblem` from the cause chain |
 | `DownloadRules.kt` | `RulesFile.kt` | `download_rules.json` (copied from `packbuilder/catalog/`; never edit the copy) |
 | `CatalogSource.kt` | `CatalogStore.kt` | the list: cache in `<state dir>/catalog.json` + `catalog-meta.json`, 6-hour rule, `If-None-Match` |
-| `DownloadEngine.kt` | `EngineCore.kt`, `JobRecord.kt` | the state machine; `job.json` (`beamline-download-job/1`) written atomically on every change of phase or reason |
-| `PackHandoff.kt` (`VirtualTar`) | `TarStream.kt` | folder hand-off (P's move install) or the archive stand-in fed a ustar made on the fly |
-| `Space.kt`, `Job.kt` | themselves | the free-space formulas of 2.6; the job's types |
+| `DownloadEngine.kt` | `EngineCore.kt`, `JobRecord.kt` | the state machine of one job of one pack (`start`) or several (`startAll`); `job.json` (`beamline-download-job/1`, in the first pack's folder) written atomically on every change of phase or reason |
+| `PackHandoff.kt` (`VirtualTar`) | `TarStream.kt` | folder hand-off (P's move install, one folder or several in one change) or the archive stand-in fed a ustar made on the fly |
+| `Space.kt`, `Job.kt` | themselves | the free-space formulas of 2.6, for one pack or several; the job's types |
+| `UpdateRule.kt` | itself | which states are updated alone or together, what adding a state takes, and the engine's road-build check (`waitsFor`): one rule for the States screen and the engine |
 
 `continuesByItself()` (public, `EngineCore.kt`) is the rule `GetPacks.onAppVisible` uses: PAUSED for
 APP_ENDED, SYSTEM_STOPPED or SERVER_UNREACHABLE continues without a tap.
@@ -35,21 +36,34 @@ val source = CatalogSource(address, http, stateDir, rules, minVersion, maxVersio
 val engine = DownloadEngine(downloadsDir, http, source, handoffFor(installed), installed, network, freeBytes, rules, scope, Dispatchers.IO)
 engine.recover()                      // once per process, after the installer's first scan
 engine.start(pack, JobKind.INSTALL, includeOptional, allowMetered, firstRun)
+// or several states in one job, installed together (only when handoff.several):
+engine.startAll(listOf(PackChoice(pa, JobKind.UPDATE, true), PackChoice(oh, JobKind.UPDATE, false)), allowMetered)
 engine.run()                          // in the foreground service, on Dispatchers.IO
 ```
 
 Everything that matters after process death is on disk: `job.json` and the bytes (the file length is
 the progress). The engine never fetches on its own (rule N4): only `run()` makes requests.
 
-`start`, `pause`, `stopForSystem`, `resume`, `cancel` and `dismiss` are synchronous and do file work
-(`job.json` written with fsync; `cancel` deletes the job folder): call them off the main thread.
-`:feature:states` runs them one at a time on `Dispatchers.IO` (`GetPacksCore.actions`).
+`start`, `startAll`, `pause`, `stopForSystem`, `resume`, `cancel` and `dismiss` are synchronous and do
+file work (`job.json` written with fsync; `cancel` deletes the job's folders): call them off the main
+thread. `:feature:states` runs them one at a time on `Dispatchers.IO` (`GetPacksCore.actions`).
 
-A switch to a newer build after a 404 (6.4) replaces the job in place: the next value of `job` has
-the same `packId`, a higher `packVersion` and the same kind and choices, with no DONE, FAILED or
-null in between (`EngineStateTest.aGoneFileSwitchesToTheNewerBuild` asserts this; `DownloadJob` has
-no field for it, so the screen recognises the switch from two values in a row). A finished job (DONE,
-or FAILED until `dismiss`) stays the current job until the next `start`.
+A job holds one pack or several; one code path serves both. Each pack has its own folder; the one
+`job.json` is in the first pack's folder and names the others (`others`, absent in a record of
+0.1.44, which reads as a job of one pack). At CHECKING every pack's `manifest.json` is fetched and
+checked, then the road builds (`UpdateRule.waitsFor`: FAILED(OTHER_ROAD_BUILD) with `waitsFor`), then
+`inspect` and one space check for the whole job, all before any part is requested. The packs then
+download one after another, in order; nothing is handed to the installer before every pack is down
+and checked, and then one call (`PackHandoff.startAll`) gives all of them over. A pack already
+installed at its version is not fetched again. The job's folders are deleted the first pack's first,
+so a kill in between leaves folders without a record, which `recover` deletes.
+
+A switch to a newer build after a 404 (6.4) replaces a job of one pack in place: the next value of
+`job` has the same `packId`, a higher `packVersion` and the same kind and choices, with no DONE,
+FAILED or null in between (`EngineStateTest.aGoneFileSwitchesToTheNewerBuild` asserts this;
+`DownloadJob` has no field for it, so the screen recognises the switch from two values in a row). A
+job of several does not switch: it ends FAILED(NO_LONGER_OFFERED). A finished job (DONE, or FAILED
+until `dismiss`) stays the current job until the next `start` or `startAll`.
 
 ## Tests
 
@@ -57,7 +71,7 @@ or FAILED until `dismiss`) stays the current job until the next `start`.
 sh tools/round/gradle.sh g :core:download:test
 ```
 
-62 JVM tests, one or more per row of 10.1, against `TestPackServer` (test sources:
+155 JVM tests, one or more per row of 10.1 (`EngineSeveralTest` for a job of several packs), against `TestPackServer` (test sources:
 `com.sun.net.httpserver` on a free loopback port with Range, ETag, `If-Match`, `If-None-Match`,
 redirects, a request log and faults) and the real `PackHttp`, on a virtual clock, with a fake
 `InstalledData` (`Fixtures.kt`). Fixtures: `catalog-v1.json` (PA's real sizes and hashes) and

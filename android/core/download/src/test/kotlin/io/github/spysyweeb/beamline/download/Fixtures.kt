@@ -1,6 +1,7 @@
 package io.github.spysyweeb.beamline.download
 
 import io.github.spysyweeb.beamline.api.data.ArchiveInfo
+import io.github.spysyweeb.beamline.api.data.FolderInstall
 import io.github.spysyweeb.beamline.api.data.InstallStatus
 import io.github.spysyweeb.beamline.api.data.InstallStep
 import io.github.spysyweeb.beamline.api.data.InstalledData
@@ -8,6 +9,7 @@ import io.github.spysyweeb.beamline.api.data.InstalledSet
 import io.github.spysyweeb.beamline.api.data.PackArchive
 import io.github.spysyweeb.beamline.api.data.PackFolder
 import io.github.spysyweeb.beamline.api.data.PackInfo
+import io.github.spysyweeb.beamline.api.data.RoutingSet
 import io.github.spysyweeb.beamline.api.model.Bounds
 import io.github.spysyweeb.beamline.download.net.CatalogAddress
 import io.github.spysyweeb.beamline.download.net.PackHttp
@@ -59,12 +61,17 @@ class TestPack(
     val manifestVersion: Int = 3,
     /** Changes the manifest only (the catalog keeps [snapshot]): a list mismatch. */
     val manifestSnapshot: String = snapshot,
+    /** The road build in the manifest's routing part (parts.routing.graph_build); null: none. */
+    val graphBuild: String? = null,
+    /** The road build the catalog entry names: null for a list written before the key existed, another value for a list mismatch. */
+    val listedBuild: String? = graphBuild,
 ) {
     val release get() = "$id-$packVersion"
 
     val manifestBytes: ByteArray by lazy {
         val partsJson = parts.joinToString(",") {
-            "\"${it.name}\":{\"file\":\"${it.file}\",\"format\":\"test\",\"format_version\":1,\"bytes\":${it.bytes.size},\"sha256\":\"${sha256(it.bytes)}\"}"
+            val build = if (it.name == "routing" && graphBuild != null) ",\"graph_build\":\"$graphBuild\"" else ""
+            "\"${it.name}\":{\"file\":\"${it.file}\",\"format\":\"test\",\"format_version\":1,\"bytes\":${it.bytes.size},\"sha256\":\"${sha256(it.bytes)}\"$build}"
         }
         ("{\"manifest_version\":$manifestVersion,\"pack_id\":\"$id\",\"pack_version\":$packVersion,\"name\":\"$name\"," +
             "\"country\":\"US\",\"state\":\"$state\",\"osm_snapshot\":\"$manifestSnapshot\",\"bounds\":[-80.51985,39.7198,-74.68956,42.51607]," +
@@ -80,10 +87,11 @@ class TestPack(
                 "\"credit\":\"© OpenStreetMap contributors\",\"transfer\":{\"path\":\"../$release/${it.transferName}\",\"encoding\":\"${if (it.gzip) "gzip" else "identity"}\"," +
                 "\"bytes\":${it.transfer.size},\"sha256\":\"${sha256(it.transfer)}\"}}"
         }
+        val build = listedBuild?.let { ",\"graph_build\":\"$it\"" } ?: ""
         return "{\"id\":\"$id\",\"state\":\"$state\",\"name\":\"$name\",\"pack_version\":$packVersion,\"manifest_version\":$manifestVersion," +
             "\"osm_snapshot\":\"$snapshot\",\"credit\":\"© OpenStreetMap contributors\",\"bounds\":[-80.51985,39.7198,-74.68956,42.51607]," +
             "\"manifest\":{\"path\":\"../$release/manifest.json\",\"encoding\":\"identity\",\"bytes\":${manifestBytes.size},\"sha256\":\"${sha256(manifestBytes)}\"}," +
-            "\"parts\":[$partsJson]}"
+            "\"parts\":[$partsJson]$build}"
     }
 
     fun serveOn(server: TestPackServer) {
@@ -135,17 +143,29 @@ class FakeInstalled : InstalledData {
     override val install = MutableStateFlow<InstallStatus>(InstallStatus.Idle)
     var folders = false
     var optionalParts = false
+    var several = false
     override val installsFromFolder: Boolean get() = folders
     override val changesOptionalParts: Boolean get() = optionalParts
+    override val installsSeveralFolders: Boolean get() = several
     val calls = CopyOnWriteArrayList<String>()
     var problems: List<String> = emptyList()
+    /** pack id -> the problems inspect reports for that pack (else [problems]). */
+    val problemsFor = HashMap<String, List<String>>()
     var neededBytes = 0L
+    /** pack id -> the bytes inspect says that pack needs (else [neededBytes]). */
+    val neededFor = HashMap<String, Long>()
     var busy = false
     var failWith: String? = null
     var cancelResult = false
+    /** True: an install of several folders stays Running (the process ends during INSTALLING). */
+    var hang = false
     var lastTar: List<TarEntry>? = null
     var lastFolder: String? = null
     var lastFolderFiles: List<String>? = null
+    /** Every startInstallFromFolders call that was taken: per folder its path and house-number choice. */
+    val severalCalls = CopyOnWriteArrayList<List<Pair<String, Boolean>>>()
+    /** Part files the several-folder install took out of their folders: (where it put them, the folder file). */
+    private val moved = CopyOnWriteArrayList<Pair<File, File>>()
 
     override suspend fun refresh() {}
 
@@ -155,10 +175,12 @@ class FakeInstalled : InstalledData {
         val m = Json.parseToJsonElement(entries.first { it.name == "manifest.json" }.data.decodeToString()).jsonObject
         val parts = m["parts"]!!.jsonObject
         val addresses = (parts["addresses"] as? JsonObject)?.get("bytes")?.jsonPrimitive?.long
+        val id = m["pack_id"]!!.jsonPrimitive.content
         return ArchiveInfo(
-            packId = m["pack_id"]!!.jsonPrimitive.content, name = m["name"]!!.jsonPrimitive.content,
+            packId = id, name = m["name"]!!.jsonPrimitive.content,
             state = m["state"]!!.jsonPrimitive.content, osmSnapshot = m["osm_snapshot"]!!.jsonPrimitive.content,
-            neededBytes = neededBytes, addressesBytes = addresses, replacesInstalled = false, freeBytes = 0, problems = problems,
+            neededBytes = neededFor[id] ?: neededBytes, addressesBytes = addresses, replacesInstalled = false, freeBytes = 0,
+            problems = problemsFor[id] ?: problems,
         )
     }
 
@@ -198,6 +220,60 @@ class FakeInstalled : InstalledData {
         return true
     }
 
+    /**
+     * As the installer: every part file is moved out of its folder (manifest.json stays), then all
+     * packs are installed in ONE generation. Failed and Cancelled move the files back first.
+     */
+    override fun startInstallFromFolders(installs: List<FolderInstall>): Boolean {
+        calls += "startInstallFromFolders"
+        if (!several || busy || held() || installs.isEmpty()) return false
+        severalCalls += installs.map { it.folder.dir to it.includeAddresses }
+        val manifests = installs.map { Json.parseToJsonElement(File(it.folder.dir, "manifest.json").readText()).jsonObject }
+        for ((i, inst) in installs.withIndex()) {
+            val dir = File(inst.folder.dir)
+            val aside = File(dir.parentFile.parentFile, "installer-staging/${dir.name}").apply { mkdirs() }
+            for (part in (manifests[i]["parts"] as JsonObject).values) {
+                val f = File(dir, part.jsonObject["file"]!!.jsonPrimitive.content)
+                val dest = File(aside, f.name)
+                if (f.isFile && f.renameTo(dest)) moved += dest to f
+            }
+        }
+        val label = installs.joinToString(", ") { it.folder.label }
+        install.value = InstallStatus.Running(label, InstallStep.COPYING, 0, 100, null)
+        if (hang) return true
+        failWith?.let {
+            putBack()
+            install.value = InstallStatus.Failed(label, it)
+            return true
+        }
+        if (cancelResult) {
+            putBack()
+            install.value = InstallStatus.Cancelled(label)
+            return true
+        }
+        moved.clear()
+        val ids = manifests.map { it["pack_id"]!!.jsonPrimitive.content }
+        installed.value = installed.value.copy(
+            generation = installed.value.generation + 1,
+            packs = installed.value.packs.filter { it.packId !in ids } + manifests.mapIndexed { i, m -> installedInfo(m, installs[i].includeAddresses) },
+        )
+        install.value = InstallStatus.Done(manifests.joinToString(", ") { it["name"]!!.jsonPrimitive.content }, manifests[0]["osm_snapshot"]!!.jsonPrimitive.content, emptyList())
+        return true
+    }
+
+    /** What the installer's next start does after a process end before the routing commit: the moved part files go back into their folders. */
+    fun putBack() {
+        for ((aside, home) in moved) if (home.parentFile.isDirectory) aside.renameTo(home)
+        moved.clear()
+    }
+
+    /** The installed routing set, of road build [build], holding the installed states. */
+    fun routingOn(build: String) {
+        installed.value = installed.value.copy(
+            routing = RoutingSet("/fake/valhalla.json", build, "3.5.1", installed.value.packs.map { it.state }, emptySet()),
+        )
+    }
+
     private fun finish(m: JsonObject, label: String, includeAddresses: Boolean) {
         install.value = InstallStatus.Running(label, InstallStep.CHECKING, 0, 100, null)
         install.value = InstallStatus.Running(label, InstallStep.COPYING, 50, 100, "map.pmtiles")
@@ -209,16 +285,18 @@ class FakeInstalled : InstalledData {
             install.value = InstallStatus.Cancelled(label)
             return
         }
-        val hasAddresses = (m["parts"] as JsonObject).containsKey("addresses") && includeAddresses
         installed.value = installed.value.copy(
             generation = installed.value.generation + 1,
-            packs = installed.value.packs.filter { it.packId != m["pack_id"]!!.jsonPrimitive.content } + packInfo(
-                m["pack_id"]!!.jsonPrimitive.content, m["state"]!!.jsonPrimitive.content,
-                (m["pack_version"] as? JsonPrimitive)?.long, m["osm_snapshot"]!!.jsonPrimitive.content, hasAddresses,
-            ),
+            packs = installed.value.packs.filter { it.packId != m["pack_id"]!!.jsonPrimitive.content } + installedInfo(m, includeAddresses),
         )
         install.value = InstallStatus.Done(m["name"]!!.jsonPrimitive.content, m["osm_snapshot"]!!.jsonPrimitive.content, emptyList())
     }
+
+    private fun installedInfo(m: JsonObject, includeAddresses: Boolean) = packInfo(
+        m["pack_id"]!!.jsonPrimitive.content, m["state"]!!.jsonPrimitive.content, (m["pack_version"] as? JsonPrimitive)?.long,
+        m["osm_snapshot"]!!.jsonPrimitive.content, (m["parts"] as JsonObject).containsKey("addresses") && includeAddresses,
+        m["name"]!!.jsonPrimitive.content,
+    )
 
     override fun cancelInstall() {
         calls += "cancelInstall"
@@ -237,8 +315,8 @@ class FakeInstalled : InstalledData {
     }
 
     companion object {
-        fun packInfo(id: String, state: String, version: Long?, snapshot: String, addresses: Boolean) = PackInfo(
-            packId = id, name = "Pennsylvania", state = state, osmSnapshot = snapshot, bounds = Bounds(-80.5, 39.7, -74.7, 42.5),
+        fun packInfo(id: String, state: String, version: Long?, snapshot: String, addresses: Boolean, name: String = "Pennsylvania") = PackInfo(
+            packId = id, name = name, state = state, osmSnapshot = snapshot, bounds = Bounds(-80.5, 39.7, -74.7, 42.5),
             attribution = "© OpenStreetMap contributors", folder = "/fake/$id", mapFile = "/fake/$id/map.pmtiles", mapMinZoom = 0, mapMaxZoom = 14,
             searchFile = null, addressesFile = if (addresses) "/fake/$id/addresses.sqlite" else null, addressesSkipped = !addresses,
             searchProblem = null, searchRankingSha256 = null, inRoutingSet = true, verified = true, bytesOnDisk = 1, packVersion = version,

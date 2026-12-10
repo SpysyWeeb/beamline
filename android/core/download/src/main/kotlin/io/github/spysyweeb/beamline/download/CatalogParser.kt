@@ -165,7 +165,19 @@ internal object CatalogParser {
         val parts = partsJson.map { part(it, maxFileBytes) }
         if (parts.map { it.name }.toSet().size != parts.size) broken("duplicate part name")
         if (parts.map { it.file }.toSet().size != parts.size) broken("duplicate part file")
-        return CatalogPack(id, state, name, packVersion, manifestVersion, snapshot, credit, bounds, manifest, parts)
+        val graphBuild = o["graph_build"]?.let { graphBuild(it) ?: broken("graph_build") }
+        return CatalogPack(id, state, name, packVersion, manifestVersion, snapshot, credit, bounds, manifest, parts, graphBuild)
+    }
+
+    /**
+     * A road build (graph_build, in the list or in a manifest's routing part) as the reference reader
+     * takes it: a string that is not blank, of at most [CatalogFormat.MAX_GRAPH_BUILD] characters. As in
+     * Python, U+0085 counts as blank and the length counts code points. Null for anything else.
+     */
+    fun graphBuild(e: JsonElement): String? {
+        val s = (e as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return null
+        if (s.all { it.isWhitespace() || it == '\u0085' }) return null
+        return s.takeIf { it.codePointCount(0, it.length) <= CatalogFormat.MAX_GRAPH_BUILD }
     }
 
     private fun validDate(s: String): Boolean = try {

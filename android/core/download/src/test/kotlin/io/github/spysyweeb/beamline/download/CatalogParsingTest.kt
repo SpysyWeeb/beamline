@@ -4,6 +4,7 @@ import io.github.spysyweeb.beamline.download.net.CatalogAddress
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
@@ -213,4 +214,36 @@ class CatalogParsingTest {
         val c = ok(fixture)
         assertNull(c.packs.single().parts.first().credit)
     }
+
+    @Test
+    fun anEntryCarriesItsRoadBuildOrNone() {
+        val c = ok(twoPacks { ohio(it); it["graph_build"] = JsonPrimitive("261127-us4-v3.9.1-a1b2c3") })
+        assertEquals("261127-us4-v3.9.1-a1b2c3", c.packs.first { it.state == "OH" }.graphBuild)
+        assertNull(c.packs.first { it.state == "PA" }.graphBuild, "a list written before the key existed")
+        assertTrue(c.unusable.isEmpty())
+        val longest = ok(withPack { it["graph_build"] = JsonPrimitive("b".repeat(CatalogFormat.MAX_GRAPH_BUILD)) })
+        assertEquals("b".repeat(128), longest.packs.single().graphBuild)
+        // the limit counts characters, not UTF-16 units: 128 characters outside the BMP are 256 units
+        val wide = ok(withPack { it["graph_build"] = JsonPrimitive(astral.repeat(CatalogFormat.MAX_GRAPH_BUILD)) })
+        assertEquals(astral.repeat(128), wide.packs.single().graphBuild)
+    }
+
+    @Test
+    fun aMalformedRoadBuildBreaksOnlyItsEntry() {
+        val bad = listOf(
+            JsonPrimitive(261127), JsonPrimitive(""), JsonPrimitive("   "), JsonPrimitive("b".repeat(129)), JsonNull, JsonArray(emptyList()),
+            // NEXT LINE (U+0085) is blank too, as Python's strip() in the reference reader takes it
+            JsonPrimitive("\u0085"), JsonPrimitive(" \u0085\t"),
+            JsonPrimitive(astral.repeat(129)),
+        )
+        for (value in bad) {
+            val c = ok(twoPacks { ohio(it); it["graph_build"] = value })
+            assertEquals(listOf("PA"), c.packs.map { it.state }, "$value")
+            assertEquals(Unusable.BROKEN, c.unusable.single().reason, "$value")
+            assertEquals("OH", c.unusable.single().state, "$value")
+        }
+    }
+
+    /** One character outside the BMP (U+1D400), two UTF-16 units. */
+    private val astral = String(Character.toChars(0x1D400))
 }

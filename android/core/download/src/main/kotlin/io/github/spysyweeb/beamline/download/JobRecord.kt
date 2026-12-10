@@ -19,11 +19,22 @@ internal data class PartRecord(
     @SerialName("hash_failures") val hashFailures: Int = 0,
 )
 
+/** One more pack of a job of several (DownloadEngine.startAll), described as [JobRecord] describes its first. */
+@Serializable
+internal data class MemberRecord(
+    val entry: JsonObject,
+    val kind: JobKind,
+    @SerialName("include_optional") val includeOptional: Boolean,
+    val parts: Map<String, PartRecord> = emptyMap(),
+)
+
 /**
  * job.json, format beamline-download-job/1. Written atomically on every change of phase, reason,
  * ETag, verified flag or death count; never for byte progress (the file lengths are the progress).
  * [entry] is the job's catalog entry in the catalog's own JSON shape (re-encoded from the parsed
- * entry, so unknown keys of the server's list are not kept).
+ * entry, so unknown keys of the server's list are not kept). One record covers the whole job: its
+ * own [entry], [kind], [includeOptional] and [parts] describe the first pack; a job of several
+ * names the others in [others]. A record without [others] (0.1.44 wrote none) is a job of one pack.
  */
 @Serializable
 internal data class JobRecord(
@@ -45,6 +56,10 @@ internal data class JobRecord(
     @SerialName("need_bytes") val needBytes: Long? = null,
     @SerialName("free_bytes") val freeBytes: Long? = null,
     val parts: Map<String, PartRecord> = emptyMap(),
+    /** The other packs of a job of several, in download order after this record's own entry; their folders hold no job.json. */
+    val others: List<MemberRecord> = emptyList(),
+    /** With FAILED(OTHER_ROAD_BUILD): DownloadJob.waitsFor. */
+    @SerialName("waits_for") val waitsFor: List<String> = emptyList(),
 ) {
     companion object {
         const val FORMAT = "beamline-download-job/1"
@@ -86,6 +101,7 @@ internal data class JobRecord(
                     })
                 }
             }
+            p.graphBuild?.let { put("graph_build", it) }
         }
 
         private fun transfer(t: TransferFile) = buildJsonObject {

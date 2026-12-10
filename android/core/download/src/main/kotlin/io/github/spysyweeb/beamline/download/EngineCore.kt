@@ -1,8 +1,10 @@
 package io.github.spysyweeb.beamline.download
 
 import io.github.spysyweeb.beamline.api.data.ArchiveInfo
+import io.github.spysyweeb.beamline.api.data.FolderInstall
 import io.github.spysyweeb.beamline.api.data.InstallStatus
 import io.github.spysyweeb.beamline.api.data.InstalledData
+import io.github.spysyweeb.beamline.api.data.PackFolder
 import io.github.spysyweeb.beamline.download.net.BadResponse
 import io.github.spysyweeb.beamline.download.net.ClockProblem
 import io.github.spysyweeb.beamline.download.net.NetworkRuleRefused
@@ -29,6 +31,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.longOrNull
@@ -63,6 +66,10 @@ fun DownloadJob.continuesByItself(): Boolean =
  * inside [run]) does the file and network work outside it. A stop (pause, cancel, system stop)
  * changes the job at once and bumps [Active.generation]; the worker notices at its next buffer or
  * transition and leaves without touching the job again.
+ *
+ * A job holds one pack ([start]) or several that are installed together ([startAll]); one code path
+ * serves both. The packs download one after another into their own folders; the job's one job.json
+ * is in the first pack's folder.
  */
 internal class EngineCore(
     private val root: File,
@@ -89,14 +96,28 @@ internal class EngineCore(
     /** Bumped by allowMetered() so a NOT_UNMETERED wait looks again. */
     private val meteredTick = MutableStateFlow(0)
 
-    /** The job in memory: the catalog entry, the record as on disk, and what is not persisted. */
-    private class Active(val pack: CatalogPack, var record: JobRecord, val folder: File) {
+    /**
+     * One pack of the job: its catalog entry, its choices and its folder. [index] 0 is the job's own pack
+     * (the record's entry, the folder with job.json); the others are the record's `others` in order.
+     */
+    private class Member(val index: Int, val pack: CatalogPack, val kind: JobKind, val includeOptional: Boolean, val folder: File) {
+        /** What inspect said in this run. */
+        var info: ArchiveInfo? = null
+    }
+
+    /** The job in memory: its packs, the record as on disk, and what is not persisted. */
+    private class Active(val members: List<Member>, var record: JobRecord) {
+        /** The job's own pack: DownloadJob.packId, name and state. */
+        val pack get() = members[0].pack
+        /** The folder that holds job.json. */
+        val folder get() = members[0].folder
+        /** A job of several states (startAll). */
+        val several get() = members.size > 1
         /** Bumped by every stop; a worker of an older generation must not touch the job. */
         var generation = 0
         var cancelled = false
-        /** manifest.json fetched and checked, inspect and space done in this run. */
+        /** Every manifest.json fetched and checked, the builds, inspect and space done in this run. */
         var checked = false
-        var info: ArchiveInfo? = null
         var attempts = 0
         var backoffIndex = 0
         var retryAtMs: Long? = null
@@ -107,7 +128,7 @@ internal class EngineCore(
         var installTotal = 0L
         var lastPublishNs = 0L
         val samples = ArrayDeque<Pair<Long, Long>>()
-        /** The SHA-256 state of a transfer file's first bytes, kept between attempts so a resume need not read them again. */
+        /** The SHA-256 state of a transfer file's first bytes (by its path), kept between attempts so a resume need not read them again. */
         var partial: Triple<String, Long, MessageDigest>? = null
         val phase get() = record.phase
     }
@@ -131,33 +152,37 @@ internal class EngineCore(
     }
 
     private fun recoverFolders() {
+        // recover must have finished before any start or startAll (the caller ensures it): pass 2 deletes folders without a record.
         val dirs = root.listFiles() ?: return
+        // Pass 1: every folder's record, when it has a usable one. Only plain files go now: the other
+        // packs' folders of a job of several hold no job.json.
         val found = mutableListOf<Triple<File, JobRecord, CatalogPack>>()
         for (f in dirs) {
             if (!f.isDirectory) {
                 f.delete()
                 continue
             }
-            val rec = JobRecord.read(f)
-            val pack = rec?.let { JobRecord.decodeEntry(it.entry, source) }
-            if (rec == null || pack == null || rec.catalogUrl != source.address.url || f.name != folderName(pack) || rec.phase == JobPhase.DONE) {
-                f.deleteRecursively()
-                continue
-            }
+            val rec = JobRecord.read(f) ?: continue
+            val pack = JobRecord.decodeEntry(rec.entry, source) ?: continue
+            if (rec.catalogUrl != source.address.url || f.name != folderName(pack) || rec.phase == JobPhase.DONE) continue
             found += Triple(f, rec, pack)
         }
-        // Only one job folder may exist (a crash while switching builds can leave two): keep the newest record.
-        val keep = found.maxByOrNull { File(it.first, JobRecord.FILE).lastModified() } ?: return
-        found.filter { it !== keep }.forEach { it.first.deleteRecursively() }
-        val (folder, rec, pack) = keep
+        // Only one job may exist (a crash while switching builds can leave two records): keep the newest.
+        val keep = found.maxByOrNull { File(it.first, JobRecord.FILE).lastModified() }
+        val members = keep?.let { membersOf(it.second, it.third) }
+        // Pass 2: every folder the kept record does not name goes (all of them when it names an entry that cannot be read now).
+        val named = members.orEmpty().map { it.folder.name }.toSet()
+        for (f in dirs) if (f.isDirectory && f.name !in named) f.deleteRecursively()
+        if (keep == null || members == null) return
+        val rec = keep.second
         synchronized(lock) {
             if (current != null) return
-            val a = Active(pack, rec, folder)
+            val a = Active(members, rec)
             current = a
             when {
-                rec.phase == JobPhase.FAILED -> deleteAllBut(folder, JobRecord.FILE)
+                rec.phase == JobPhase.FAILED -> deleteFailedFiles(a)
                 alreadyInstalled(a) -> {
-                    folder.deleteRecursively()
+                    deleteFolders(a)
                     a.record = rec.copy(phase = JobPhase.DONE, wait = null, pause = null, fail = null)
                 }
                 rec.phase == JobPhase.PAUSED -> Unit
@@ -168,7 +193,7 @@ internal class EngineCore(
                     val onDisk = onDiskBytes(a)
                     val deaths = if (onDisk - rec.bytesAtLastDeath >= rules.syncEveryBytes) 1 else rec.deathsWithoutProgress + 1
                     val reason = if (deaths >= rules.maxDeathsWithoutProgress) PauseReason.KEEPS_STOPPING else PauseReason.APP_ENDED
-                    DownloadLog.info("job ${pack.id} ended with the process; deaths $deaths, $reason") // log-ok: pack id, count, enum
+                    DownloadLog.info("job ${a.pack.id} ended with the process; deaths $deaths, $reason") // log-ok: pack id, count, enum
                     setRecord(a, rec.copy(phase = JobPhase.PAUSED, wait = null, pause = reason, deathsWithoutProgress = deaths, bytesAtLastDeath = onDisk))
                 }
             }
@@ -176,18 +201,19 @@ internal class EngineCore(
         }
     }
 
+    /** The job's packs from its record, in download order; null when the entry of another pack cannot be read now. */
+    private fun membersOf(rec: JobRecord, pack: CatalogPack): List<Member>? {
+        val first = Member(0, pack, rec.kind, rec.includeOptional, File(root, folderName(pack)))
+        return listOf(first) + rec.others.mapIndexed { i, o ->
+            val p = JobRecord.decodeEntry(o.entry, source) ?: return null
+            Member(i + 1, p, o.kind, o.includeOptional, File(root, folderName(p))).takeIf { insideRoot(it.folder) } ?: return null
+        }
+    }
+
     fun start(pack: CatalogPack, kind: JobKind, includeOptional: Boolean, allowMetered: Boolean, firstRun: Boolean): StartResult {
         synchronized(lock) {
-            val cur = current
-            if (cur != null) {
-                if (cur.phase != JobPhase.DONE && cur.phase != JobPhase.FAILED) return StartResult.Refused(StartRefusal.ANOTHER_JOB)
-                forget(cur)
-            }
-            if (pack.manifest.encoding != "identity" || pack.parts.any { it.transfer.encoding !in CatalogFormat.ENCODINGS } ||
-                pack.manifestVersion !in source.minManifestVersion..source.maxManifestVersion
-            ) {
-                return StartResult.Refused(StartRefusal.NEEDS_NEWER_APP)
-            }
+            anotherJob()?.let { return it }
+            if (needsNewerApp(pack)) return StartResult.Refused(StartRefusal.NEEDS_NEWER_APP)
             if (kind == JobKind.ADD_OPTIONAL) {
                 val p = installed.installed.value.packs.firstOrNull { it.packId == pack.id }
                 // The archive stand-in cannot add a part (PackHandoff.kt): only P's folder install can.
@@ -197,33 +223,64 @@ internal class EngineCore(
                     return StartResult.Refused(StartRefusal.NOT_SUPPORTED)
                 }
             }
-            val a = newActive(pack, kind, includeOptional, allowMetered, firstRun) ?: return StartResult.Refused(StartRefusal.NOT_SUPPORTED)
+            val a = newActive(listOf(PackChoice(pack, kind, includeOptional)), allowMetered, firstRun) ?: return StartResult.Refused(StartRefusal.NOT_SUPPORTED)
             current = a
             publish(a, force = true)
             return StartResult.Started
         }
     }
 
-    fun startAll(packs: List<PackChoice>, allowMetered: Boolean): StartResult = StartResult.Refused(StartRefusal.NOT_SUPPORTED)
+    fun startAll(packs: List<PackChoice>, allowMetered: Boolean): StartResult {
+        synchronized(lock) {
+            anotherJob()?.let { return it }
+            if (packs.any { needsNewerApp(it.pack) }) return StartResult.Refused(StartRefusal.NEEDS_NEWER_APP)
+            if (packs.size < 2 || packs.map { it.pack.state }.toSet().size < packs.size || packs.map { it.pack.id }.toSet().size < packs.size ||
+                packs.any { it.kind != JobKind.INSTALL && it.kind != JobKind.UPDATE } || !handoff.several
+            ) {
+                return StartResult.Refused(StartRefusal.NOT_SUPPORTED)
+            }
+            val a = newActive(packs, allowMetered, firstRun = false) ?: return StartResult.Refused(StartRefusal.NOT_SUPPORTED)
+            current = a
+            publish(a, force = true)
+            return StartResult.Started
+        }
+    }
 
-    /** A fresh job folder and record (CHECKING); null when the folder cannot be made safely. */
-    private fun newActive(pack: CatalogPack, kind: JobKind, includeOptional: Boolean, allowMetered: Boolean, firstRun: Boolean): Active? {
-        val folder = File(root, folderName(pack))
-        if (!insideRoot(folder)) return null
-        if (folder.exists()) folder.deleteRecursively()
-        folder.mkdirs()
+    /** ANOTHER_JOB while a job is unfinished; a finished one is forgotten (under [lock]). */
+    private fun anotherJob(): StartResult? {
+        val cur = current ?: return null
+        if (cur.phase != JobPhase.DONE && cur.phase != JobPhase.FAILED) return StartResult.Refused(StartRefusal.ANOTHER_JOB)
+        forget(cur)
+        return null
+    }
+
+    private fun needsNewerApp(pack: CatalogPack): Boolean =
+        pack.manifest.encoding != "identity" || pack.parts.any { it.transfer.encoding !in CatalogFormat.ENCODINGS } ||
+            pack.manifestVersion !in source.minManifestVersion..source.maxManifestVersion
+
+    /** Fresh folders and a record (CHECKING) for [choices], the first one's folder holding job.json; null when a folder cannot be made safely. */
+    private fun newActive(choices: List<PackChoice>, allowMetered: Boolean, firstRun: Boolean): Active? {
+        val members = choices.mapIndexed { i, c -> Member(i, c.pack, c.kind, c.includeOptional, File(root, folderName(c.pack))) }
+        if (members.any { !insideRoot(it.folder) }) return null
+        for (m in members) {
+            if (m.folder.exists()) m.folder.deleteRecursively()
+            m.folder.mkdirs()
+        }
+        fun parts(c: PackChoice) = Space.parts(c.pack, c.kind, c.includeOptional).associate { it.name to PartRecord() }
+        val first = choices[0]
         val record = JobRecord(
             catalogUrl = source.address.url,
             catalogSerial = (catalogs.state.value as? CatalogState.Ready)?.view?.catalog?.serial ?: 0,
-            entry = JobRecord.encodeEntry(pack),
-            kind = kind,
-            includeOptional = includeOptional,
+            entry = JobRecord.encodeEntry(first.pack),
+            kind = first.kind,
+            includeOptional = first.includeOptional,
             allowMetered = allowMetered,
             firstRun = firstRun,
             phase = JobPhase.CHECKING,
-            parts = Space.parts(pack, kind, includeOptional).associate { it.name to PartRecord() },
+            parts = parts(first),
+            others = choices.drop(1).map { MemberRecord(JobRecord.encodeEntry(it.pack), it.kind, it.includeOptional, parts(it)) },
         )
-        val a = Active(pack, record, folder)
+        val a = Active(members, record)
         persist(a)
         return a
     }
@@ -252,7 +309,8 @@ internal class EngineCore(
                             w.join()
                             synchronized(lock) {
                                 worker = null
-                                if (a.cancelled && current?.folder != a.folder) a.folder.deleteRecursively()
+                                // The job started since may use a folder of the same name (a state of the cancelled job).
+                                if (a.cancelled) deleteFolders(a, spare = current?.members?.map { it.folder }.orEmpty())
                             }
                             if (synchronized(lock) { current } === a) break
                         }
@@ -297,10 +355,12 @@ internal class EngineCore(
             a.checked = false
             a.attempts = 0
             a.backoffIndex = 0
-            val parts = a.record.parts.mapValues { it.value.copy(hashFailures = 0) }
+            // Every pack's parts get their tries again, not only the first pack's.
+            fun fresh(parts: Map<String, PartRecord>) = parts.mapValues { it.value.copy(hashFailures = 0) }
             setRecord(a, a.record.copy(
                 phase = JobPhase.CHECKING, pause = null, wait = null, fail = null, detail = null, needBytes = null, freeBytes = null,
-                allowMetered = allowMetered ?: a.record.allowMetered, parts = parts,
+                allowMetered = allowMetered ?: a.record.allowMetered, parts = fresh(a.record.parts),
+                others = a.record.others.map { it.copy(parts = fresh(it.parts)) },
             ))
             publish(a, force = true)
         }
@@ -319,14 +379,13 @@ internal class EngineCore(
 
     fun cancel() {
         val hadWorker: Boolean
-        val folder: File
+        val a: Active
         synchronized(lock) {
-            val a = current ?: return
+            a = current ?: return
             // READY too: the hand-off has begun (audit F68 part 1), and the folder must not go under the installer
             if (a.phase == JobPhase.READY || a.phase == JobPhase.INSTALLING) return
             a.generation++
             a.cancelled = true
-            folder = a.folder
             current = null
             job.value = null
             needsService.value = false
@@ -334,7 +393,7 @@ internal class EngineCore(
             worker?.cancel(Stopped())
         }
         if (hadWorker) http.cancelAll()
-        folder.deleteRecursively() // what an open file still holds is deleted again when the worker has left (run)
+        deleteFolders(a) // what an open file still holds is deleted again when the worker has left (run)
         DownloadLog.info("job cancelled") // log-ok: plain text
     }
 
@@ -347,7 +406,7 @@ internal class EngineCore(
     }
 
     private fun forget(a: Active) {
-        if (a.phase == JobPhase.FAILED) a.folder.deleteRecursively()
+        if (a.phase == JobPhase.FAILED) deleteFolders(a)
         current = null
         job.value = null
         needsService.value = false
@@ -403,10 +462,10 @@ internal class EngineCore(
         throw End()
     }
 
-    private fun failNow(a: Active, gen: Int, reason: FailReason, detail: String? = null): Nothing {
+    private fun failNow(a: Active, gen: Int, reason: FailReason, detail: String? = null, waitsFor: List<String> = emptyList()): Nothing {
         transition(a, gen) {
-            setRecord(a, a.record.copy(phase = JobPhase.FAILED, wait = null, pause = null, fail = reason, detail = detail))
-            deleteAllBut(a.folder, JobRecord.FILE)
+            setRecord(a, a.record.copy(phase = JobPhase.FAILED, wait = null, pause = null, fail = reason, detail = detail, waitsFor = waitsFor))
+            deleteFailedFiles(a)
             publish(a, force = true)
         }
         DownloadLog.info("job ${a.pack.id} failed: $reason") // log-ok: pack id and enum name
@@ -419,68 +478,108 @@ internal class EngineCore(
         return freeBytes(root)
     }
 
-    private fun parts(a: Active): List<CatalogPart> = Space.parts(a.pack, a.record.kind, a.record.includeOptional)
+    private fun parts(m: Member): List<CatalogPart> = Space.parts(m.pack, m.kind, m.includeOptional)
 
-    private fun url(a: Active, path: String): String = source.address.resolve(path)
+    private fun url(path: String): String = source.address.resolve(path)
 
     // ---------------------------------------------------------------- CHECKING
 
+    /**
+     * Every pack's manifest is fetched and checked, then the road builds, then inspect and one space
+     * check for the whole job: nothing of a part is requested before all of this passed.
+     */
     private suspend fun check(a: Active, gen: Int) {
         setPhase(a, gen, JobPhase.CHECKING)
         if (alreadyInstalled(a)) finishDone(a, gen)
-        val others = installed.installed.value.packs.filter { it.packId == a.pack.id && it.state != a.pack.state }
-        if (others.isNotEmpty()) failNow(a, gen, FailReason.LIST_MISMATCH)
+        for (m in a.members) {
+            val others = installed.installed.value.packs.filter { it.packId == m.pack.id && it.state != m.pack.state }
+            if (others.isNotEmpty()) failNow(a, gen, FailReason.LIST_MISMATCH)
 
-        val manifestFile = File(a.folder, "manifest.json")
-        if (!fileMatches(manifestFile, a.pack.manifest.bytes, a.pack.manifest.sha256)) {
-            val bytes = attempt(a, gen, JobPhase.CHECKING) { fetchManifest(a, gen) }
-            if (bytes.size.toLong() != a.pack.manifest.bytes || sha256(bytes) != a.pack.manifest.sha256) failNow(a, gen, FailReason.LIST_MISMATCH)
-            try {
-                writeAtomically(manifestFile, bytes)
-            } catch (_: IOException) {
-                pauseNoSpace(a, gen)
+            val manifestFile = File(m.folder, "manifest.json")
+            if (!fileMatches(manifestFile, m.pack.manifest.bytes, m.pack.manifest.sha256)) {
+                val bytes = attempt(a, gen, m, JobPhase.CHECKING) { fetchManifest(a, gen, m) }
+                if (bytes.size.toLong() != m.pack.manifest.bytes || sha256(bytes) != m.pack.manifest.sha256) failNow(a, gen, FailReason.LIST_MISMATCH)
+                try {
+                    writeAtomically(manifestFile, bytes)
+                } catch (_: IOException) {
+                    pauseNoSpace(a, gen)
+                }
             }
+            if (!manifestAgrees(m, manifestFile)) failNow(a, gen, FailReason.LIST_MISMATCH)
         }
-        if (!manifestAgrees(a, manifestFile)) failNow(a, gen, FailReason.LIST_MISMATCH)
+        checkBuilds(a, gen)
 
-        val info = try {
-            handoff.inspect(a.folder, a.pack.name)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            failNow(a, gen, FailReason.REJECTED, e.message ?: e.javaClass.simpleName)
+        for (m in todo(a)) {
+            val info = try {
+                handoff.inspect(m.folder, m.pack.name)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                failNow(a, gen, FailReason.REJECTED, e.message ?: e.javaClass.simpleName)
+            }
+            checkpoint(a, gen)
+            val held = installed.installed.value.changesHeldBy
+            val problems = info.problems.filter { held == null || !it.contains(held) }
+            if (problems.isNotEmpty()) {
+                val newer = problems.any { it.contains("newer", ignoreCase = true) || it.contains("update the app", ignoreCase = true) }
+                failNow(a, gen, if (newer) FailReason.NEEDS_NEWER_APP else FailReason.REJECTED, problems.joinToString("\n"))
+            }
+            m.info = info
         }
-        checkpoint(a, gen)
-        val held = installed.installed.value.changesHeldBy
-        val problems = info.problems.filter { held == null || !it.contains(held) }
-        if (problems.isNotEmpty()) {
-            val newer = problems.any { it.contains("newer", ignoreCase = true) || it.contains("update the app", ignoreCase = true) }
-            failNow(a, gen, if (newer) FailReason.NEEDS_NEWER_APP else FailReason.REJECTED, problems.joinToString("\n"))
-        }
-        a.info = info
-        val need = needBytes(a, info)
+        val need = needBytes(a)
         val free = freeHere()
         if (need > free) pauseNow(a, gen, PauseReason.NO_SPACE, need = need, free = free)
         a.checked = true
     }
 
-    private fun needBytes(a: Active, info: ArchiveInfo?): Long {
-        val onDisk = verifiedBytes(a)
-        return if (info != null) {
-            Space.exact(a.pack, a.record.kind, a.record.includeOptional, handoff.moves, onDisk, rules.spaceMarginBytes, info)
+    /**
+     * The road builds (UpdateRule.waitsFor), at CHECKING before any part is fetched and again just
+     * before the hand-off: packs of a build that the states staying beside them are not on end the
+     * job, FAILED(OTHER_ROAD_BUILD) with the names to wait for. House numbers alone add no roads.
+     */
+    private fun checkBuilds(a: Active, gen: Int) {
+        if (a.record.kind == JobKind.ADD_OPTIONAL) return
+        val set = installed.installed.value
+        val ids = a.members.map { it.pack.id }.toSet()
+        val rest = set.packs.filter { it.inRoutingSet && it.packId !in ids }.map { it.name }
+        val waits = UpdateRule.waitsFor(a.members.map { MemberBuild(it.pack.name, it.pack.packVersion, buildOf(it)) }, set.routing?.graphBuild, rest)
+        if (waits.isNotEmpty()) failNow(a, gen, FailReason.OTHER_ROAD_BUILD, waitsFor = waits)
+    }
+
+    /**
+     * The job's need of free space (2.6). One pack: [Space.exact] with this run's inspect, else
+     * [Space.estimate]. Several: [Space.exactAll] or [Space.estimateAll] over the packs not installed yet.
+     */
+    private fun needBytes(a: Active): Long {
+        if (!a.several) {
+            val m = a.members[0]
+            val onDisk = verifiedBytes(a, m)
+            val info = m.info
+            return if (info != null) {
+                Space.exact(m.pack, m.kind, m.includeOptional, handoff.moves, onDisk, rules.spaceMarginBytes, info)
+            } else {
+                Space.estimate(m.pack, m.kind, m.includeOptional, handoff.moves, 0, onDisk, rules.spaceMarginBytes)
+            }
+        }
+        val todo = todo(a)
+        val choices = todo.map { PackChoice(it.pack, it.kind, it.includeOptional) }
+        val onDisk = todo.sumOf { verifiedBytes(a, it) }
+        val infos = todo.mapNotNull { it.info }
+        return if (infos.size == todo.size) {
+            Space.exactAll(choices, onDisk, rules.spaceMarginBytes, infos)
         } else {
-            Space.estimate(a.pack, a.record.kind, a.record.includeOptional, handoff.moves, 0, onDisk, rules.spaceMarginBytes)
+            Space.estimateAll(choices, 0, onDisk, rules.spaceMarginBytes)
         }
     }
 
     private fun pauseNoSpace(a: Active, gen: Int): Nothing =
-        pauseNow(a, gen, PauseReason.NO_SPACE, need = needBytes(a, a.info), free = freeHere())
+        pauseNow(a, gen, PauseReason.NO_SPACE, need = needBytes(a), free = freeHere())
 
-    private fun fetchManifest(a: Active, gen: Int): ByteArray {
-        val r = http.get(PackRequest(url(a, a.pack.manifest.path)))
+    private fun fetchManifest(a: Active, gen: Int, m: Member): ByteArray {
+        val r = http.get(PackRequest(url(m.pack.manifest.path)))
         r.use {
             statusCheck(r.status, ok = setOf(200))
-            val limit = a.pack.manifest.bytes
+            val limit = m.pack.manifest.bytes
             if (r.contentLength != null && r.contentLength > limit) throw BadResponse("a body longer than the catalog says")
             val bytes = CatalogSourceCore.readAtMost(r.body, limit + 1)
             checkpoint(a, gen)
@@ -490,59 +589,83 @@ internal class EngineCore(
         }
     }
 
-    /** Rule 4 of 2.3: the manifest's pack_id, pack_version (when present), state, osm_snapshot and every chosen part's file, bytes and sha256 equal the catalog's. */
-    private fun manifestAgrees(a: Active, file: File): Boolean {
-        val m = try {
-            Json.parseToJsonElement(file.readText(Charsets.UTF_8).removePrefix("﻿")) as? JsonObject
-        } catch (_: Exception) {
-            null
-        } ?: return false
+    private fun readManifest(file: File): JsonObject? = try {
+        Json.parseToJsonElement(file.readText(Charsets.UTF_8).removePrefix("﻿")) as? JsonObject
+    } catch (_: Exception) {
+        null
+    }
+
+    /** The value of the manifest's parts.routing.graph_build key; null when there is no such key. */
+    private fun routingBuildKey(manifest: JsonObject): JsonElement? =
+        ((manifest["parts"] as? JsonObject)?.get("routing") as? JsonObject)?.get("graph_build")
+
+    /**
+     * The road build of [m]: its manifest's when the folder holds one that names it, else its entry's; null when neither
+     * does. A manifest whose key holds no road build never gets here: [manifestAgrees] refused it.
+     */
+    private fun buildOf(m: Member): String? =
+        readManifest(File(m.folder, "manifest.json"))?.let { routingBuildKey(it) }?.let { CatalogParser.graphBuild(it) } ?: m.pack.graphBuild
+
+    /**
+     * Rule 4 of 2.3: the manifest's pack_id, pack_version (when present), state, osm_snapshot and every chosen part's file,
+     * bytes and sha256 equal the catalog's, and so does its road build when the entry and the manifest both name one. A
+     * graph_build key that holds no road build (not a string, blank, too long) is a mismatch, never a build left unnamed.
+     */
+    private fun manifestAgrees(m: Member, file: File): Boolean {
+        val o = readManifest(file) ?: return false
         fun str(o: JsonObject, k: String) = (o[k] as? JsonPrimitive)?.takeIf { it.isString }?.content
-        if (str(m, "pack_id") != a.pack.id || str(m, "state") != a.pack.state || str(m, "osm_snapshot") != a.pack.osmSnapshot) return false
-        m["pack_version"]?.let { v -> if ((v as? JsonPrimitive)?.longOrNull != a.pack.packVersion) return false }
-        val mp = m["parts"] as? JsonObject ?: return false
-        for (part in parts(a)) {
+        if (str(o, "pack_id") != m.pack.id || str(o, "state") != m.pack.state || str(o, "osm_snapshot") != m.pack.osmSnapshot) return false
+        o["pack_version"]?.let { v -> if ((v as? JsonPrimitive)?.longOrNull != m.pack.packVersion) return false }
+        val mp = o["parts"] as? JsonObject ?: return false
+        for (part in parts(m)) {
             val p = mp[part.name] as? JsonObject ?: return false
             if (str(p, "file") != part.file) return false
             if ((p["bytes"] as? JsonPrimitive)?.longOrNull != part.bytes) return false
             if (str(p, "sha256")?.lowercase() != part.sha256) return false
         }
-        return true
+        val key = routingBuildKey(o) ?: return true
+        val build = CatalogParser.graphBuild(key) ?: return false
+        return m.pack.graphBuild == null || build == m.pack.graphBuild
     }
 
     // ---------------------------------------------------------------- DOWNLOADING and UNPACKING
 
     private suspend fun download(a: Active, gen: Int) {
         setPhase(a, gen, JobPhase.DOWNLOADING)
-        for (part in parts(a)) ensurePart(a, gen, part)
+        for (m in todo(a)) for (part in parts(m)) ensurePart(a, gen, m, part)
     }
 
-    private fun partRecord(a: Active, name: String): PartRecord = a.record.parts[name] ?: PartRecord()
+    private fun partsOf(r: JobRecord, m: Member): Map<String, PartRecord> = if (m.index == 0) r.parts else r.others[m.index - 1].parts
 
-    private fun updatePart(a: Active, gen: Int, name: String, change: (PartRecord) -> PartRecord) = transition(a, gen) {
-        val old = partRecord(a, name)
+    private fun withParts(r: JobRecord, m: Member, parts: Map<String, PartRecord>): JobRecord =
+        if (m.index == 0) r.copy(parts = parts) else r.copy(others = r.others.mapIndexed { i, o -> if (i == m.index - 1) o.copy(parts = parts) else o })
+
+    private fun partRecord(a: Active, m: Member, name: String): PartRecord = partsOf(a.record, m)[name] ?: PartRecord()
+
+    private fun updatePart(a: Active, gen: Int, m: Member, name: String, change: (PartRecord) -> PartRecord) = transition(a, gen) {
+        val old = partRecord(a, m, name)
         val new = change(old)
-        if (new != old) setRecord(a, a.record.copy(parts = a.record.parts + (name to new)))
+        if (new != old) setRecord(a, withParts(a.record, m, partsOf(a.record, m) + (name to new)))
     }
 
-    private suspend fun ensurePart(a: Active, gen: Int, part: CatalogPart) {
-        val final = File(a.folder, part.file)
-        val transferFile = File(a.folder, ".transfer-${part.name}")
-        if (!insideFolder(a.folder, final) || !insideFolder(a.folder, transferFile)) failNow(a, gen, FailReason.LIST_MISMATCH)
-        val rec = partRecord(a, part.name)
+    private suspend fun ensurePart(a: Active, gen: Int, m: Member, part: CatalogPart) {
+        val final = File(m.folder, part.file)
+        val transferFile = File(m.folder, ".transfer-${part.name}")
+        if (!insideFolder(m.folder, final) || !insideFolder(m.folder, transferFile)) failNow(a, gen, FailReason.LIST_MISMATCH)
+        val rec = partRecord(a, m, part.name)
         if (rec.verified && final.isFile && final.length() == part.bytes) return
-        if (rec.verified) updatePart(a, gen, part.name) { it.copy(verified = false, transferVerified = false) }
+        if (rec.verified) updatePart(a, gen, m, part.name) { it.copy(verified = false, transferVerified = false) }
 
         while (true) {
-            val haveTransfer = partRecord(a, part.name).transferVerified && transferFile.isFile && transferFile.length() == part.transfer.bytes
+            val haveTransfer = partRecord(a, m, part.name).transferVerified && transferFile.isFile && transferFile.length() == part.transfer.bytes
             if (!haveTransfer) {
-                if (partRecord(a, part.name).transferVerified) updatePart(a, gen, part.name) { it.copy(transferVerified = false) }
-                val ok = attempt(a, gen, JobPhase.DOWNLOADING) { transfer(a, gen, part, transferFile) }
+                if (partRecord(a, m, part.name).transferVerified) updatePart(a, gen, m, part.name) { it.copy(transferVerified = false) }
+                val ok = attempt(a, gen, m, JobPhase.DOWNLOADING) { transfer(a, gen, m, part, transferFile) }
                 if (!ok) {
-                    damaged(a, gen, part, transferFile, final)
+                    damaged(a, gen, m, part, transferFile, final)
                     continue
                 }
-                updatePart(a, gen, part.name) { it.copy(transferVerified = true) }
+                updatePart(a, gen, m, part.name) { it.copy(transferVerified = true) }
             }
             if (part.transfer.encoding == "identity") {
                 try {
@@ -551,24 +674,25 @@ internal class EngineCore(
                 } catch (_: IOException) {
                     pauseNoSpace(a, gen)
                 }
-                partDone(a, gen, part)
+                partDone(a, gen, m, part)
                 return
             }
             val ok = unpack(a, gen, part, transferFile, final)
             if (ok) {
                 transferFile.delete()
-                partDone(a, gen, part)
+                partDone(a, gen, m, part)
                 setPhase(a, gen, JobPhase.DOWNLOADING)
                 return
             }
-            damaged(a, gen, part, transferFile, final)
+            damaged(a, gen, m, part, transferFile, final)
         }
     }
 
-    private fun partDone(a: Active, gen: Int, part: CatalogPart) {
+    private fun partDone(a: Active, gen: Int, m: Member, part: CatalogPart) {
         transition(a, gen) {
-            val p = partRecord(a, part.name).copy(verified = true, transferVerified = true)
-            setRecord(a, a.record.copy(parts = a.record.parts + (part.name to p), deathsWithoutProgress = 0, bytesAtLastDeath = onDiskBytes(a)))
+            val p = partRecord(a, m, part.name).copy(verified = true, transferVerified = true)
+            val r = withParts(a.record, m, partsOf(a.record, m) + (part.name to p))
+            setRecord(a, r.copy(deathsWithoutProgress = 0, bytesAtLastDeath = onDiskBytes(a)))
             a.currentPart = null
             a.partial = null
             publish(a, force = true)
@@ -576,13 +700,13 @@ internal class EngineCore(
     }
 
     /** A hash mismatch: once more from 0, then PAUSED(DAMAGED) with that part's files deleted. */
-    private fun damaged(a: Active, gen: Int, part: CatalogPart, transferFile: File, final: File) {
+    private fun damaged(a: Active, gen: Int, m: Member, part: CatalogPart, transferFile: File, final: File) {
         transferFile.delete()
         final.delete()
         a.partial = null
-        val failures = partRecord(a, part.name).hashFailures + 1
-        updatePart(a, gen, part.name) { it.copy(hashFailures = failures, transferVerified = false, verified = false, etag = null) }
-        DownloadLog.info("part ${part.name} of ${a.pack.id} arrived damaged ($failures)") // log-ok: part name, pack id, count
+        val failures = partRecord(a, m, part.name).hashFailures + 1
+        updatePart(a, gen, m, part.name) { it.copy(hashFailures = failures, transferVerified = false, verified = false, etag = null) }
+        DownloadLog.info("part ${part.name} of ${m.pack.id} arrived damaged ($failures)") // log-ok: part name, pack id, count
         if (failures > rules.hashRetries) pauseNow(a, gen, PauseReason.DAMAGED)
         transition(a, gen) { publish(a, force = true) }
     }
@@ -592,7 +716,7 @@ internal class EngineCore(
      * network errors, timeouts, 5xx and 429 wait with back-off (reset after any byte gained) until
      * max_attempts_without_progress attempts gained nothing.
      */
-    private suspend fun <T> attempt(a: Active, gen: Int, phase: JobPhase, block: () -> T): T {
+    private suspend fun <T> attempt(a: Active, gen: Int, m: Member, phase: JobPhase, block: () -> T): T {
         while (true) {
             awaitNetwork(a, gen, phase)
             checkpoint(a, gen)
@@ -610,7 +734,7 @@ internal class EngineCore(
                 is NetworkRuleRefused -> pauseNow(a, gen, PauseReason.BAD_RESPONSE, failure.message)
                 is BadResponse -> pauseNow(a, gen, PauseReason.BAD_RESPONSE, failure.rule)
                 is LocalWriteFailed -> pauseNoSpace(a, gen)
-                is Gone -> gone(a, gen) // switches, fails, or returns when the list could not be fetched again or still names this build
+                is Gone -> gone(a, gen, m) // switches, fails, or returns when the list could not be fetched again or still names this build
                 is IOException -> Unit
                 else -> throw failure
             }
@@ -621,7 +745,7 @@ internal class EngineCore(
             } else {
                 a.attempts++
             }
-            DownloadLog.info("attempt ${a.attempts} for ${a.pack.id} failed: ${failure.javaClass.simpleName}") // log-ok: count, pack id, exception class name
+            DownloadLog.info("attempt ${a.attempts} for ${m.pack.id} failed: ${failure.javaClass.simpleName}") // log-ok: count, pack id, exception class name
             if (a.attempts >= rules.maxAttemptsWithoutProgress) pauseNow(a, gen, PauseReason.SERVER_UNREACHABLE)
             if (!usable(network.value, a)) continue // the next round waits for the network
             val seconds = rules.retryBackoffS[minOf(a.backoffIndex, rules.retryBackoffS.size - 1)]
@@ -677,7 +801,7 @@ internal class EngineCore(
      * One transfer attempt of [part] into [file] (2.4); true when the whole file is there with the
      * catalog's SHA-256, false on a mismatch. A transfer cut short keeps its bytes and throws.
      */
-    private fun transfer(a: Active, gen: Int, part: CatalogPart, file: File): Boolean {
+    private fun transfer(a: Active, gen: Int, m: Member, part: CatalogPart, file: File): Boolean {
         val size = part.transfer.bytes
         var restarts = 0
         transition(a, gen) {
@@ -690,9 +814,9 @@ internal class EngineCore(
                 file.delete()
                 have = 0
             }
-            val digest = prefixDigest(a, gen, part, file, have)
-            val etag = partRecord(a, part.name).etag
-            val r = http.get(PackRequest(url(a, part.transfer.path), rangeFrom = have, ifMatch = if (have > 0) etag else null))
+            val digest = prefixDigest(a, gen, file, have)
+            val etag = partRecord(a, m, part.name).etag
+            val r = http.get(PackRequest(url(part.transfer.path), rangeFrom = have, ifMatch = if (have > 0) etag else null))
             var startOver = false
             r.use {
                 when (r.status) {
@@ -711,17 +835,17 @@ internal class EngineCore(
                 }
                 if (startOver) return@use
                 if (r.status == 416) return@use
-                if (r.etag != etag) updatePart(a, gen, part.name) { it.copy(etag = r.etag) }
+                if (r.etag != etag) updatePart(a, gen, m, part.name) { it.copy(etag = r.etag) }
                 val remaining = size - have
                 if (r.contentLength != null && r.contentLength > remaining) throw BadResponse("a body longer than the catalog says")
-                have = stream(a, gen, part, r.body, file, have, remaining, digest)
+                have = stream(a, gen, r.body, file, have, remaining, digest)
             }
             if (startOver) {
                 restarts++
                 if (restarts > 3) throw BadResponse("the file keeps changing on the server")
                 file.delete()
                 a.partial = null
-                updatePart(a, gen, part.name) { it.copy(etag = null) }
+                updatePart(a, gen, m, part.name) { it.copy(etag = null) }
                 continue
             }
             if (have < size) throw Retryable("cut short")
@@ -732,9 +856,9 @@ internal class EngineCore(
     }
 
     /** SHA-256 over the first [have] bytes of [file] (2.4: re-hash them), from memory when this run hashed them already. */
-    private fun prefixDigest(a: Active, gen: Int, part: CatalogPart, file: File, have: Long): MessageDigest {
+    private fun prefixDigest(a: Active, gen: Int, file: File, have: Long): MessageDigest {
         val kept = a.partial
-        if (kept != null && kept.first == part.name && kept.second == have) return kept.third.clone() as MessageDigest
+        if (kept != null && kept.first == file.path && kept.second == have) return kept.third.clone() as MessageDigest
         val d = MessageDigest.getInstance("SHA-256")
         if (have > 0) {
             FileInputStream(file).use { input ->
@@ -752,7 +876,7 @@ internal class EngineCore(
         return d
     }
 
-    private fun stream(a: Active, gen: Int, part: CatalogPart, body: java.io.InputStream, file: File, start: Long, remaining: Long, digest: MessageDigest): Long {
+    private fun stream(a: Active, gen: Int, body: java.io.InputStream, file: File, start: Long, remaining: Long, digest: MessageDigest): Long {
         var have = start
         var written = 0L
         var sinceSync = 0L
@@ -782,7 +906,7 @@ internal class EngineCore(
                         written += take
                         sinceSync += take
                         a.received += take
-                        a.partial = Triple(part.name, have, digest.clone() as MessageDigest)
+                        a.partial = Triple(file.path, have, digest.clone() as MessageDigest)
                         if (sinceSync >= rules.syncEveryBytes) {
                             syncQuietly(out)
                             sinceSync = 0
@@ -878,26 +1002,27 @@ internal class EngineCore(
     // ---------------------------------------------------------------- 404 and 410
 
     /**
-     * 404 or 410: fetch the list again; switch to a newer build of the same pack, or fail. Returns when the list
-     * could not be fetched, and when it still names this very build (0.1.44, audit F68: a file missing for a
-     * moment; the attempt counts as a server error, with its back-off).
+     * 404 or 410 for a file of [m]: fetch the list again; switch to a newer build of the same pack, or fail. Returns when
+     * the list could not be fetched, and when it still names this very build (0.1.44, audit F68: a file missing for a
+     * moment; the attempt counts as a server error, with its back-off). A job of several does not switch builds: it
+     * fails, NO_LONGER_OFFERED.
      */
-    private suspend fun gone(a: Active, gen: Int) {
+    private suspend fun gone(a: Active, gen: Int, m: Member) {
         catalogs.refresh(force = true)
         checkpoint(a, gen)
         val catalog = (catalogs.state.value as? CatalogState.Ready)?.takeIf { !it.view.fromCache }?.view?.catalog ?: return
-        if (catalog.packs.any { it.id == a.pack.id && it.packVersion == a.pack.packVersion }) return
-        val newer = catalog.packs.firstOrNull { it.id == a.pack.id && it.packVersion > a.pack.packVersion }
-        if (newer == null || a.record.kind == JobKind.ADD_OPTIONAL) failNow(a, gen, FailReason.NO_LONGER_OFFERED)
+        if (catalog.packs.any { it.id == m.pack.id && it.packVersion == m.pack.packVersion }) return
+        val newer = catalog.packs.firstOrNull { it.id == m.pack.id && it.packVersion > m.pack.packVersion }
+        if (newer == null || a.record.kind == JobKind.ADD_OPTIONAL || a.several) failNow(a, gen, FailReason.NO_LONGER_OFFERED)
         transition(a, gen) {
             val r = a.record
             a.generation++
             a.cancelled = true
-            val next = newActive(newer, r.kind, r.includeOptional, r.allowMetered, r.firstRun)
+            val next = newActive(listOf(PackChoice(newer, r.kind, r.includeOptional)), r.allowMetered, r.firstRun)
             if (next == null) {
                 a.cancelled = false
                 setRecord(a, r.copy(phase = JobPhase.FAILED, fail = FailReason.NO_LONGER_OFFERED, wait = null))
-                deleteAllBut(a.folder, JobRecord.FILE)
+                deleteFailedFiles(a)
                 publish(a, force = true)
             } else {
                 current = next
@@ -905,7 +1030,7 @@ internal class EngineCore(
                 DownloadLog.info("job ${a.pack.id} switched to build ${newer.packVersion}") // log-ok: pack id and a number
             }
         }
-        a.folder.deleteRecursively()
+        deleteFolders(a)
         throw End()
     }
 
@@ -917,10 +1042,16 @@ internal class EngineCore(
             a.currentPart = null
             publish(a, force = true)
         }
+        checkBuilds(a, gen)
         if (installed.installed.value.changesHeldBy != null) waitFor(a, gen, WaitReason.TRIP_IN_PROGRESS)
+        val todo = todo(a)
+        if (todo.isEmpty()) finishDone(a, gen)
         val before = installed.install.value
-        val started = if (a.record.kind == JobKind.ADD_OPTIONAL) handoff.startAddOptional(a.folder, a.pack.name)
-        else handoff.start(a.folder, a.pack.name, a.record.includeOptional)
+        val started = when {
+            a.record.kind == JobKind.ADD_OPTIONAL -> handoff.startAddOptional(a.folder, a.pack.name)
+            !a.several -> handoff.start(a.folder, a.pack.name, a.record.includeOptional)
+            else -> handoff.startAll(todo.map { FolderInstall(PackFolder(it.pack.name, it.folder.absolutePath), it.includeOptional) })
+        }
         if (!started) {
             waitFor(a, gen, if (installed.installed.value.changesHeldBy != null) WaitReason.TRIP_IN_PROGRESS else WaitReason.INSTALLER_BUSY)
         }
@@ -968,7 +1099,7 @@ internal class EngineCore(
                 }
                 is InstallStatus.Failed -> {
                     installed.dismissInstallResult()
-                    val need = needBytes(a, a.info)
+                    val need = needBytes(a)
                     val free = freeHere()
                     if (free < need) pauseNow(a, gen, PauseReason.NO_SPACE, end.message, need, free)
                     failNow(a, gen, FailReason.REJECTED, end.message)
@@ -984,7 +1115,7 @@ internal class EngineCore(
 
     private fun finishDone(a: Active, gen: Int): Nothing {
         transition(a, gen) {
-            a.folder.deleteRecursively()
+            deleteFolders(a)
             a.record = a.record.copy(phase = JobPhase.DONE, wait = null, pause = null, fail = null)
             a.installStep = null
             publish(a, force = true)
@@ -995,21 +1126,29 @@ internal class EngineCore(
 
     // ---------------------------------------------------------------- helpers
 
-    private fun alreadyInstalled(a: Active): Boolean {
-        val p = installed.installed.value.packs.firstOrNull { it.packId == a.pack.id && it.state == a.pack.state } ?: return false
-        if (a.record.kind == JobKind.ADD_OPTIONAL) return p.packVersion == a.pack.packVersion && p.addressesFile != null
-        val versionOk = p.packVersion?.let { it >= a.pack.packVersion } ?: (p.osmSnapshot >= a.pack.osmSnapshot)
-        val wantsOptional = a.record.includeOptional && a.pack.parts.any { it.optional }
+    /** Every pack of the job is installed at its pack_version or newer, with every part it chose. */
+    private fun alreadyInstalled(a: Active): Boolean = a.members.all { installedAt(it) }
+
+    private fun installedAt(m: Member): Boolean {
+        val p = installed.installed.value.packs.firstOrNull { it.packId == m.pack.id && it.state == m.pack.state } ?: return false
+        if (m.kind == JobKind.ADD_OPTIONAL) return p.packVersion == m.pack.packVersion && p.addressesFile != null
+        val versionOk = p.packVersion?.let { it >= m.pack.packVersion } ?: (p.osmSnapshot >= m.pack.osmSnapshot)
+        val wantsOptional = m.includeOptional && m.pack.parts.any { it.optional }
         return versionOk && (!wantsOptional || p.addressesFile != null)
     }
 
-    /** Bytes of the chosen transfer files on disk now (JobProgress.doneBytes), the manifest included. */
-    private fun onDiskBytes(a: Active): Long {
-        var sum = if (File(a.folder, "manifest.json").isFile) a.pack.manifest.bytes else 0L
-        for (part in parts(a)) {
-            val rec = partRecord(a, part.name)
-            val final = File(a.folder, part.file)
-            val t = File(a.folder, ".transfer-${part.name}")
+    /** The packs still to download and hand over: a job of several skips a state already installed at its version. */
+    private fun todo(a: Active): List<Member> = if (a.several) a.members.filter { !installedAt(it) } else a.members
+
+    /** Bytes of the chosen transfer files on disk now (JobProgress.doneBytes), every pack's, the manifests included. */
+    private fun onDiskBytes(a: Active): Long = a.members.sumOf { onDiskBytes(a, it) }
+
+    private fun onDiskBytes(a: Active, m: Member): Long {
+        var sum = if (File(m.folder, "manifest.json").isFile) m.pack.manifest.bytes else 0L
+        for (part in parts(m)) {
+            val rec = partRecord(a, m, part.name)
+            val final = File(m.folder, part.file)
+            val t = File(m.folder, ".transfer-${part.name}")
             sum += when {
                 rec.verified && final.isFile -> part.transfer.bytes
                 t.isFile -> minOf(t.length(), part.transfer.bytes)
@@ -1019,11 +1158,11 @@ internal class EngineCore(
         return sum
     }
 
-    /** Unpacked bytes already in the folder and verified (D of 2.6). */
-    private fun verifiedBytes(a: Active): Long {
-        var sum = if (File(a.folder, "manifest.json").isFile) a.pack.manifest.bytes else 0L
-        for (part in parts(a)) {
-            if (partRecord(a, part.name).verified && File(a.folder, part.file).isFile) sum += part.bytes
+    /** Unpacked bytes already in [m]'s folder and verified (D of 2.6). */
+    private fun verifiedBytes(a: Active, m: Member): Long {
+        var sum = if (File(m.folder, "manifest.json").isFile) m.pack.manifest.bytes else 0L
+        for (part in parts(m)) {
+            if (partRecord(a, m, part.name).verified && File(m.folder, part.file).isFile) sum += part.bytes
         }
         return sum
     }
@@ -1055,8 +1194,13 @@ internal class EngineCore(
         val now = System.nanoTime()
         if (!force && now - a.lastPublishNs < rules.progressEveryMs * 1_000_000L) return
         a.lastPublishNs = now
-        val total = a.pack.manifest.bytes + parts(a).sumOf { it.transfer.bytes }
-        val done = if (a.record.phase == JobPhase.DONE) total else onDiskBytes(a)
+        var total = 0L
+        var done = 0L
+        for (m in a.members) {
+            val bytes = m.pack.manifest.bytes + parts(m).sumOf { it.transfer.bytes }
+            total += bytes
+            done += if (a.record.phase == JobPhase.DONE || (a.several && installedAt(m))) bytes else onDiskBytes(a, m)
+        }
         val moving = a.record.phase == JobPhase.DOWNLOADING
         if (moving) {
             a.samples.addLast(now to done)
@@ -1092,6 +1236,8 @@ internal class EngineCore(
             installStep = if (r.phase == JobPhase.INSTALLING) a.installStep else null,
             installDoneBytes = if (r.phase == JobPhase.INSTALLING) a.installDone else 0,
             installTotalBytes = if (r.phase == JobPhase.INSTALLING) a.installTotal else 0,
+            packs = if (a.several) a.members.map { JobPack(it.pack.id, it.pack.name, it.pack.state, it.kind) } else emptyList(),
+            waitsFor = if (r.phase == JobPhase.FAILED && r.fail == FailReason.OTHER_ROAD_BUILD) r.waitsFor else emptyList(),
         )
         job.value = j
         needsService.value = needsService(j)
@@ -1115,6 +1261,21 @@ internal class EngineCore(
 
     private fun deleteAllBut(folder: File, keep: String) {
         folder.listFiles()?.forEach { if (it.name != keep) it.deleteRecursively() }
+    }
+
+    /**
+     * Deletes the job's folders but [spare], the first pack's (it holds job.json) first: a kill in
+     * between leaves folders without a record, which [recover] deletes, never a record that names
+     * missing folders.
+     */
+    private fun deleteFolders(a: Active, spare: Collection<File> = emptyList()) {
+        for (m in a.members) if (m.folder !in spare) m.folder.deleteRecursively()
+    }
+
+    /** FAILED: job.json stays in the first pack's folder until dismiss; every other file of the job goes. */
+    private fun deleteFailedFiles(a: Active) {
+        deleteAllBut(a.folder, JobRecord.FILE)
+        for (m in a.members.drop(1)) m.folder.deleteRecursively()
     }
 
     private fun fileMatches(f: File, bytes: Long, sha: String): Boolean =

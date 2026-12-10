@@ -55,9 +55,9 @@ object Space {
     }
 
     /**
-     * [exact] for a job of several packs: [infos] in the order of [packs]. What the installer needs
-     * beyond one pack's own parts and routing part (the set on the phone, its reserves, its margin)
-     * is the same for every pack and is counted once.
+     * [exact] for a job of several packs, each INSTALL or UPDATE: [infos] holds one entry per pack, in
+     * the order of [packs]. What the installer needs beyond one pack's own parts and routing part (the
+     * set on the phone, its reserves, its margin) is the same for every pack and is counted once.
      */
     fun exactAll(packs: List<PackChoice>, onDiskBytes: Long, marginBytes: Long, infos: List<ArchiveInfo>): Long {
         val parts = packs.map { parts(it.pack, it.kind, it.includeOptional) }

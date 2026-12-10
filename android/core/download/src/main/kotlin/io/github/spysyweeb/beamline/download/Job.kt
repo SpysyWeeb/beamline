@@ -77,7 +77,7 @@ enum class FailReason {
     REJECTED,
     /** The pack's manifest version, a part's encoding or a format is newer than this app reads. */
     NEEDS_NEWER_APP,
-    /** The pack's road build is not the build of the states that would stay beside it (found at CHECKING, before any part is fetched, or just before the hand-off): see [DownloadJob.waitsFor]. */
+    /** The packs of the job are not all of one road build, or not of the build of the states that would stay beside them (found at CHECKING, before any part is fetched, or just before the hand-off): see [DownloadJob.waitsFor]. */
     OTHER_ROAD_BUILD,
 }
 
