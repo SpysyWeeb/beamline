@@ -225,22 +225,37 @@ installed already (as us-pa). Remove it first."; `inspect` lists it among the pr
 in the set come from one routing graph build (`graph_build`): a pack of another build is refused
 while a state of the old build is installed, in plain words ("... was built from another version of
 the road data than Ohio on this phone ... Remove Ohio first, then install Pennsylvania and add Ohio
-again."). The installer adds one state per change, so moving the states to a new build is: remove
-the others, install one, add the others again from the same build.
+again."). That refusal and its words stay: for a single pack, from a download or a file, and for
+several packs in one change, in one sentence that names them all ("Ohio and Pennsylvania were
+built from another version of the road data than New York on this phone ..."). The installer also
+takes several states of one road build in ONE change (`startInstallFromFolders`, for downloads):
+every state's parts are moved and checked, one space check covers them all, one routing merge
+takes every routing part, and one new generation shows them; before the merge's commit every
+failure moves the parts back and nothing changes, and from it on every pack is finished, unless
+the storage cannot apply the commit now: then the install fails with the stagings kept, and the
+next start finishes every pack. The app updates the states on a phone this way, all together,
+when their new packs are of another road build ("Update all", `docs/architecture-downloads.md`
+1.3), so moving a phone to a new build no longer means removing states and adding them again.
 
 **After a crash.** The next start finishes or undoes what was half done: a staging folder whose
 routing merge had committed is completed and renamed in (the per-state routing tar is gone by then,
 so the install rolls forward); if that roll forward fails (the record cannot be written, the rename
 fails), the staging folder is kept, still owns its routing state, is listed among the issues and is
-tried again at the next scan; any other staging folder is deleted (a download's moved parts with
-it: the downloader fetches them again); an older copy moved aside for an update and not replaced
+tried again at the next scan; any other staging folder is undone: when it holds the marker
+`.moved-from` (the download folder its parts were moved from, written before the first move) and
+that folder still holds the same `manifest.json`, the moved parts go back into it, so the download
+is not lost; then the staging is deleted (without the marker, as from an archive, or without its
+folder, the parts are deleted with it and the downloader fetches them again). A change of several
+states has one routing commit, so after a crash either every staging of it is finished or every
+one is undone; an older copy moved aside for an update and not replaced
 goes back; a removal cut short is finished; routing states no installed pack owns leave the merged
 set, and so does a state whose manifest in `routing/packs/` cannot be read (damaged storage never
 stops a scan: the pack of that state shows "its routing tiles are not in the routing set: install
 the state again"). A repair that cannot be done now (too little free space to rewrite the routing
 set) is listed in `InstalledSet.issues` (folder `routing/<state>`) and tried again at the next
-scan. The JVM tests stop a change at four points (after staging, after the routing commit, before
-the rename, during removal) and check the next start.
+scan. The JVM tests stop a change at seven points (before a part moves, after staging, after the
+routing commit, between two renames, before a rename, during a removal, in a roll forward) and
+check the next start.
 
 **Removal.** The folder is renamed aside, the routing states no installed pack owns leave the
 merged set, a generation is published, then the folder is deleted. Rewriting the routing set needs

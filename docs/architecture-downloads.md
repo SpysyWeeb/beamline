@@ -51,7 +51,7 @@ its question, decision and reason. Where their details are here:
 | 6.47 | Skipping | 1.5 |
 | 6.48 | Updates | 1.3 |
 | 6.49 | Mobile data | 1.1 step 4, 5.2 |
-| 6.50 | One job at a time | 1.2, 11 |
+| 6.50 | One job at a time; a job may hold several states | 1.2, 1.3 ("Several states together"), 11 |
 | 6.51 | What P must add | 6.6 |
 | 6.52 | When downloaded bytes are deleted | 1.4, 6.4 |
 | 6.53 | House numbers after install | 1.2, 6.6 |
@@ -234,9 +234,14 @@ opened from Settings → States, from the map's chip (1.5), from search's `OpenS
   2026." when the fetched list has nothing newer, the house-number line with its action beside it, then
   [Update] (when there is one) and [Close] at the start and **Remove** apart at the far end, in red. A pack being downloaded or updated
   shows its progress line here ("Downloading · 43 %", "Waiting for Wi-Fi · 43 %", "Paused · 43 %",
-  "Installing…") and the progress view of 1.1 step 5 sits at the top of the list (in landscape, of the right pane) and
+  "Installing…"; in a job of several states every row of the job shows the same line) and the progress view of 1.1 step 5 sits at the top of the list (in landscape, of the right pane) and
   scrolls with it. Packs copied in
   other ways keep today's "copied outside the app, not checked" note.
+  Under the heading, before the rows, a **card** when the states on the phone are updated together
+  (1.3, "Several states together"): "New map data for 2 states · 1.1 GB download" with the button
+  **Update all**, or, when one state's new map data is not out yet, "The update is waiting for
+  Ohio." with its reason and no button. No card shows while search text is typed, and the card
+  with Update all not while a download job is unfinished.
 - Section **Add a state**: the same map card, search field and list as on the first run, without
   "Not now".
 - Footer: "List checked Nov 15, 2026." with a text button **Check again** (on the day of the check
@@ -248,14 +253,16 @@ Adding: exactly 1.1 steps 2-5. When installed: the row moves to "On this phone" 
 "Ohio is ready." with **[Show on map]** (closes the screen, fits the map to Ohio) and [OK].
 While another state is downloading, the sheet's Download button is disabled with the line "One
 state at a time. Pennsylvania is downloading."; a greyed Update or house-number action says the same
-under its row (0.1.44, audit F71).
+under its row (0.1.44, audit F71). While a job of several states runs, the line names all of them:
+"One download at a time. Ohio and Pennsylvania are downloading." (also in the file sheet).
 
 Removing: **Remove** → dialog "Remove Pennsylvania?" / "Its maps, directions and search are deleted
 from this phone. This frees 1.1 GB. You can download it again." **[Remove]** (red) [Keep]. During a trip
 (`InstalledSet.changesHeldBy` not null) Remove is disabled with the line "You can't remove a state
 during a trip."; while a download job for that state exists (an update or house numbers) it is
 disabled with "Pennsylvania is being updated. Cancel the update to remove it." (a paused update:
-"The update of Pennsylvania is paused. Cancel the update to remove it."). A failed job leaves no such
+"The update of Pennsylvania is paused. Cancel the update to remove it."; in a job of several states
+this holds for every state of the job, and a state outside the job can be removed as before). A failed job leaves no such
 row: a failed update's row is a normal installed row again, and a state whose first download failed
 shows as available in the list and on the map, while the failure's card stays until OK (0.1.44,
 audit F70). If the installer
@@ -305,6 +312,142 @@ old pack, which stays on the phone until the new one is in place (2.6). The flow
 flow; the installer replaces the old pack atomically (`docs/architecture.md` 2.2 rule 1). Nothing announces
 updates outside the States screen: the app never fetches the list on its own (rule N4).
 
+**Several states together.** The routing set on a phone holds packs of one road build only (the
+`graph_build` of a pack's routing part, 2.3), so a state of a new weekly build cannot be installed
+beside states of the old one: the states on a phone move to a new build together, in one job and
+one install. One rule decides what is offered, for the screen and the engine alike (`UpdateRule`,
+6.3); its two tables close this section. It needs an installer that takes several folders in one
+change (`InstalledData.installsSeveralFolders`, 6.6); with one that does not (the stand-in, the
+demo) the screen offers exactly what it offered before, every newer pack alone. Names in these
+texts are sorted by name, except that a job that adds a state names that state first; from four
+names on they read "4 states", except in the "waiting for" sentences, which always name every
+state. Sizes and dates are formatted as everywhere in section 1; the figures are examples.
+
+- **One state on the phone**, or several of which only one has a newer pack of the phone's road
+  build: exactly the row, sheet and chip above, nothing new.
+- **Two or more states with a newer pack, all of one road build:** under the heading "On this
+  phone", before the rows, a card "New map data for 2 states · 1.1 GB download" with the button
+  **Update all**. Each of those rows keeps "Update available · data from Dec 1, 2026 · 560 MB
+  download" and its **Update**. Map marks and the chip ("New map data for 2 states") as for one
+  state. The card is not shown while a download job is unfinished (the rows then say "One … at a
+  time" as in 1.2) or while search text is typed.
+  **Update all** opens the sheet:
+
+  > **Update Ohio and Pennsylvania**
+  > The states on this phone are updated together.
+  > Ohio · data from Dec 1, 2026 · 540 MB
+  > Pennsylvania · data from Dec 1, 2026 · 560 MB
+  > Download: 1.1 GB
+  > Your states keep working until the update is installed.
+  > Needs about 4.8 GB free. Free now: 24 GB.
+  > **[Update all]**  [Not now]
+  > Map data © OpenStreetMap contributors, available under the Open Database License.
+  > Downloading tells the download server your IP address and which states you chose. Nothing else is sent.
+
+  From four states on the title is "Update 4 states" and the sheet lists every state on its own
+  line and scrolls. There is no house-number box: each state keeps house numbers as it has them
+  (they are added per state afterwards with "Add house numbers", 1.2). The mobile-data, offline and
+  not-enough-space lines of 1.1 step 4 apply with the job's total ("You're on mobile data. This
+  download uses 1.1 GB of your data plan." with **[Download on Wi-Fi only]** [Use mobile data];
+  "Needs about 4.8 GB free. This phone has 2.1 GB free." with [Free up space] [Cancel]); the
+  space figure is that of the whole job (2.6). **Update all** starts ONE job of all those states.
+- **A row's Update while such a card shows:** when the new packs are of another road build than
+  the phone's, or the list does not name the build, it opens the same sheet of all the states (one
+  state alone could not be installed). When they are of the phone's own road build (a rebuild in
+  the same week), it opens the state's own Update sheet above, with its house-number box, and
+  updates that state alone; the card stays for whoever wants all at once.
+- **A state kept back that week** (some states have a newer pack, but a state on the phone has no
+  pack of that road build in the list yet; a state on the phone that the list no longer carries at
+  all holds the others back the same way, with the same words): under "On this phone" a card
+  without a button, "The update is waiting for Ohio." / "States on this phone are updated
+  together, and new map data for Ohio isn't out yet." (several: "The update is waiting for New York and Ohio." / "States on this
+  phone are updated together, and new map data for New York and Ohio isn't out yet."). No row shows
+  "Update available" or **Update**; every row shows its normal line "Data from Nov 14, 2026 · 1.1 GB";
+  the window of a state whose newer pack is held shows "The update is waiting for Ohio." in place of
+  "Up to date. List checked …". No map mark, no chip, no download. When a later list has the
+  missing pack, the card of all shows by itself.
+- **Adding a state while the phone's states are a road build behind** (the new state's pack is of a
+  newer build, and the list has a newer pack of that build for every state on the phone): the new
+  state's sheet
+
+  > **Add Ohio and update Pennsylvania**
+  > Maps, directions and search for Ohio, from OpenStreetMap data of Dec 1, 2026.
+  > Pennsylvania on this phone has older road data, so it is updated in the same step.
+  > Download: 1.1 GB
+  > Your Pennsylvania keeps working until the update is installed.
+  > Needs about 4.8 GB free. Free now: 24 GB.
+  > [x] **House numbers for Ohio** — Find addresses like "4319 Peach St". Adds 31 MB.
+  > **[Download]**  [Cancel]
+  > (the credit line and the privacy line of the sheet of all)
+
+  With two or three states updated: "New York and Pennsylvania on this phone have older road data,
+  so they are updated in the same step." and "Your states keep working until the update is
+  installed."; from four: "The 4 states on this phone have older road data, so they are updated in
+  the same step." The box is the new state's (it starts as `Settings.includeAddresses`, as in 1.1);
+  the updated states keep house numbers as they have them. **Download** starts ONE job: the new state
+  first, then the updates.
+- **A new state that cannot go with the phone's states this week** (its pack is of an older road
+  build than the phone's, or a state on the phone has no pack of the new state's build): its sheet
+  is "Ohio" / "Ohio can't be added this week." / "Its road data is a different version from the
+  one on this phone, and the two can't be mixed. Check the list again in a few days." / [Close],
+  without a Download button. In the list the state stays under "Available" with its size line.
+- **Adding a state whose pack is of the phone's road build**, the first state of a phone, or a list
+  that does not name the build: the sheet and flow of 1.1, unchanged (for a list without the build,
+  1.4 says how a mixed build is found before any part is fetched).
+- **A sheet whose offer went away while it was open** (a list refreshed under it): the sheet of all,
+  titled "Update Ohio and Pennsylvania" while its offer lasts, becomes "Update all"; a state's own
+  Update sheet that can no longer update it alone keeps "Update Pennsylvania". Either shows the one
+  line "The list of states changed. Check the list again." with [Close]. Nothing was downloaded.
+
+The job of several states. States download one after another into their own folders, each part
+resumable as in 2.4; nothing is installed before every state is downloaded and checked, and then
+the installer takes all of them in one change (6.6). The progress view of 1.1 step 5 reads
+**Downloading Ohio and Pennsylvania** with one bar for the whole job and "238 MB of 1.1 GB · about
+4 min left"; every row of the job shows the same "Downloading · 21 %"; the chip reads "Downloading
+Ohio and Pennsylvania · 21 %" and the notification has that title and "238 MB of 1.1 GB". While
+installing: **Installing Ohio and Pennsylvania** with the step lines of 1.1, and the chip
+"Installing Ohio and Pennsylvania…". Pause and Continue work as for one state; Cancel asks "Stop
+updating Ohio and Pennsylvania?" / "The 238 MB downloaded so far are deleted. Ohio and Pennsylvania
+stay on this phone as they are." (for a job that adds a state: "Stop downloading Ohio and
+Pennsylvania?" / "The 238 MB downloaded so far are deleted. Pennsylvania stays on this phone as it
+is.") with [Stop and delete] [Keep downloading], and deletes the files of every state of the job;
+no Cancel while installing. At the end of Update all the banner says "Ohio and Pennsylvania are
+ready." with [OK] only, and the notification "Ohio and Pennsylvania are ready" / "Tap to open the
+map."; a state added with updates ends as a state added alone ("Ohio is ready." with [Show on map]
+and [OK], and its notification).
+
+In the two tables below, "the phone's build" is the road build of the phone's routing set (every
+state on the phone is of it), "the new build" is the build of the newest newer entry that names
+one (the entry with the highest `pack_version`), and "the new state" is a state being added.
+
+What is offered for the states on a phone:
+
+| States on the phone | The list | Offered |
+|---|---|---|
+| Pennsylvania | a newer Pennsylvania, of any build or none named | Pennsylvania alone (the Update sheet above) |
+| Ohio, Pennsylvania | both newer, the new build not the phone's | both together only (Update all; a row's Update opens the sheet of all) |
+| Ohio, Pennsylvania | both newer, the new build the phone's | both together, and each alone as well |
+| Ohio, Pennsylvania | Pennsylvania newer, the new build the phone's; Ohio nothing newer | Pennsylvania alone |
+| Ohio, Pennsylvania | Pennsylvania newer, the new build not the phone's; Ohio nothing newer | waits for Ohio |
+| Ohio, Pennsylvania | Pennsylvania newer on the new build (the higher `pack_version`), Ohio newer on another named build | waits for Ohio |
+| Ohio, Pennsylvania | the same with Ohio's `pack_version` the higher (the new build is Ohio's) | waits for Pennsylvania |
+| Ohio, Pennsylvania | Pennsylvania newer on the new build, Ohio newer without a build | waits for Ohio |
+| Ohio, Pennsylvania | both newer, neither names a build | both together only (the engine compares the builds at CHECKING, 1.4) |
+| New York, Ohio, Pennsylvania | Ohio and Pennsylvania newer, the new build the phone's; New York nothing newer | Ohio and Pennsylvania together, and each alone |
+| New York, Ohio, Pennsylvania | Ohio and Pennsylvania newer, the new build not the phone's; New York nothing newer | waits for New York |
+| any | anything, with an installer that takes one folder at a time | every newer pack alone, as before |
+
+What adding a state takes:
+
+| States on the phone | The list's entry for the new state | Download starts |
+|---|---|---|
+| none, or no routing set | any | the new state alone |
+| Pennsylvania | of the phone's build, or naming no build | the new state alone |
+| Pennsylvania | of another build, and Pennsylvania newer on that build | the new state with the update of Pennsylvania, one job |
+| Pennsylvania | of another build, and Pennsylvania nothing newer on that build (the new state is behind, or Pennsylvania is kept back) | nothing: "can't be added this week" |
+| Ohio, Pennsylvania | of another build, Pennsylvania newer on that build, Ohio not | nothing: "can't be added this week" |
+| Pennsylvania | of another build, with an installer that takes one folder at a time | the new state alone, as before (the engine's check at CHECKING ends it before any part, 1.4) |
+
 ### 1.4 Every failure
 
 "The app" column says what the code does; texts are exact. "Use a file instead" is in the fixed
@@ -338,6 +481,13 @@ never be installed, or when the user cancels.
 | The installer rejects the pack | **Pennsylvania can't be installed** / "Nothing was changed on this phone." [Details] [OK]; Details shows the installer's own words (on screen only: never logged, rule N3) | FAILED(REJECTED); job folder deleted (a retry would fetch the same bytes) unless the reason is space, then PAUSED(NO_SPACE) with files kept |
 | Downloaded during a trip | **Pennsylvania is downloaded** / "It will be installed when your trip ends." | WAITING(TRIP_IN_PROGRESS); the service stops; installed when `changesHeldBy` becomes null (in-process), or on the next app start |
 | The server breaks the rules (redirect to http or to a private address, too many redirects, a body longer than declared, a `Content-Encoding`, a 4xx other than 404, 410, 412 and 416) | **Download paused** / "The download server sent something Beamline doesn't accept. Your progress is kept. Try again later." [Continue] [Cancel] | PAUSED(BAD_RESPONSE), files kept; logged as that reason with the file's catalog-relative path (rule N3) |
+| A list that does not name the road builds (an older list): Update all, or one Update, when the packs' own files show different road builds | The progress view shows "Getting ready…", then within seconds: **The update is waiting for Ohio** / "States on this phone are updated together, and new map data for Ohio isn't out yet." [Check again] [OK] (a job without a name to show: **The update has to wait** / "States on this phone are updated together, and new map data isn't out yet for all of them."); notification with that title and "Open Beamline to see what happened."; map chip: that title. After OK the offer is there again. When the builds agree, the job goes on | At CHECKING every pack's `manifest.json` (a few KB) is fetched and the road builds compared (`UpdateRule.waitsFor`) before any part: FAILED(OTHER_ROAD_BUILD) with the names in `DownloadJob.waitsFor`; only manifests were downloaded |
+| A list that does not name the road builds: adding a state whose pack turns out to be of another road build | The sheet and download of 1.1; then **Ohio can't be added this week** / "Its road data is a different version from the one on this phone, and the two can't be mixed. Check the list again in a few days." [Check again] [OK]; map chip: that title. With such a list a new state that is ahead of the phone's states gets this card too: the job holds one state and cannot move the others. From the first list that names the build, 1.3's "Add Ohio and update Pennsylvania" applies | As the row above: found from the manifest at CHECKING, before any part |
+| A job of several states: a newer list arrives between the download and the install | Nothing: the job installs the packs it downloaded (they are of one road build); afterwards the screen shows what the new list offers. If a file of the job is gone from the server (404 or 410) while a newer build is listed: **Download failed** / "The list of states changed. Check the list again." [Check again] [OK] | A job keeps the entries it started with. A job of several does not switch builds: FAILED(NO_LONGER_OFFERED), files deleted; the driver taps Update all again (a job of one state switches as in the 404 row above) |
+| A job of several states: not enough space, found at CHECKING or during the download | **Not enough space** / "Ohio and Pennsylvania need 4.8 GB free. This phone has 2.1 GB free." [Free up space] [Continue] [Cancel] | PAUSED(NO_SPACE), files kept; found at CHECKING before any part is fetched; the figure is the whole job's (2.6) |
+| A job of several states is downloaded during a trip, or while another install runs | **Ohio and Pennsylvania are downloaded** / "They will be installed when your trip ends." (another install: "They will be installed when the other install has finished."); the old maps guide to the end. Starting a trip while the install runs: "A state is being installed. Start again when it has finished." | WAITING(TRIP_IN_PROGRESS) or WAITING(INSTALLER_BUSY); installed in one change when the trip ends (in-process) or at the next app start |
+| A job of several states: the process ended during the download, between the last download and the install, or during the install | On the next start "Continuing the download…", then the progress view, or **Installing Ohio and Pennsylvania** again. No byte that was on the phone is downloaded again. A second end without progress: **Download paused** / "Beamline closed twice while working on Ohio and Pennsylvania." [Continue] [Cancel]. After an end during the install every state of the job is either still on its old pack (and the install runs again) or on its new pack (and the banner of 1.3 shows); never packs of two road builds | `recover` keeps the folders of every state of the job (the record names them, 6.5). The installer's first scan has already undone a half-done install and moved its files back into the job's folders, or finished a committed one (6.6 item 6), so the parts are found verified and nothing is requested; the count of ends works as for one state |
+| The installer refuses the packs of a job of several states, or the list and the server disagree | **Ohio and Pennsylvania can't be installed** / "Nothing was changed on this phone." [Details] [OK]; list mismatch: **Download failed** / "The list of states and the download server disagree about Ohio and Pennsylvania. Check the list again later." [Check again] [OK]; map chip "Ohio and Pennsylvania weren't installed" | FAILED(REJECTED) deletes the downloaded files of every state of the job, as for one state, unless the reason is space (PAUSED(NO_SPACE), files kept). From the routing commit on the installer answers Done (6.6 item 6), so this card comes only while every state of the job is still on its old pack, with one exception: a commit on disk that the storage cannot apply now ends the install Failed with the stagings kept; the job then ends as this refused install (the card above, its download folders deleted; the parts are in the stagings by then), and the next start of the app finishes the install from what the installer kept |
 
 Other transitions (each is one case of the engine's or the presenter's tests, 10.1 and 10.2):
 
@@ -345,12 +495,16 @@ Other transitions (each is one case of the engine's or the presenter's tests, 10
 |---|---|
 | Pause during UNPACKING | `pause()` also stops inflating at the next buffer; the half-written part file is deleted, its verified transfer file kept, so Continue inflates it again (seconds, no network) |
 | Pause during INSTALLING | Not offered (no Pause or Cancel while installing). If the installer reports `Cancelled` anyway (another caller), the job becomes PAUSED(USER) with its files kept (the folder install moves them back) |
-| A tap on another state while a job runs | Its sheet opens with Download disabled: "One state at a time. Pennsylvania is downloading." (first run and States screen alike) |
-| Remove or Remove house numbers on a state with a job | Disabled with "Pennsylvania is being updated. Cancel the update to remove it." |
+| A tap on another state while a job runs | Its sheet opens with Download disabled: "One state at a time. Pennsylvania is downloading." (first run and States screen alike); while a job of several states runs: "One download at a time. Ohio and Pennsylvania are downloading." (also in the file sheet and under greyed row actions) |
+| Remove or Remove house numbers on a state with a job | Disabled with "Pennsylvania is being updated. Cancel the update to remove it." (in a job of several states, for every state of the job) |
 | The list refreshes while a sheet is open | The open sheet keeps the entry it opened with (1.1 step 4) |
 | A job is switched to a newer build (404) | `include_optional`, `allow_metered`, `first_run` and the kind carry over to the new job |
 | The job's state is installed already at its version or newer, with every part it chose (a crash after the installer's rename and before the job ended) | At `recover` and at CHECKING the job becomes DONE: folder deleted, nothing fetched |
 | A job whose `pack_id` is installed for another `state` | Refused at CHECKING as FAILED(LIST_MISMATCH) (2.3 rule 3 already ties `id` to `state`) |
+| A job of several states: one state of it is installed already at its version (an end of the process after the install's commit) | That state is not fetched again; when all are, the job becomes DONE at `recover` or CHECKING, folders deleted |
+| A job of several states: a 404 with a newer build listed | No switch: FAILED(NO_LONGER_OFFERED) (the 404 row of the table above) |
+| A job of several states reaches READY | The road builds are compared once more against the states on the phone (one may have been removed or added meanwhile), then ONE hand-off of every folder (6.4) |
+| Try again after a damaged part in a job of several states | The count of damaged tries starts again for the parts of every state of the job, not only the first |
 
 Using a file (from any of the above, and from the first-run screen): the system file picker for
 `.tar` (`application/x-tar`, `application/octet-stream`) → the installer reads the manifest
@@ -539,6 +693,7 @@ UTF-8 without BOM, LF, one JSON object. Example (PA, hashes shortened here only)
 | `bounds` | array | `[west, south, east, north]`, as the manifest. |
 | `manifest` | object | A transfer object (below) for `manifest.json`; encoding always `identity`. |
 | `parts` | array | One object per manifest part, in download order (ascending transfer size). |
+| `graph_build` | string, optional | The road build of the pack's routing part (the manifest's `parts.routing.graph_build`), at most 128 characters (`CatalogFormat.MAX_GRAPH_BUILD`), read into `CatalogPack.graphBuild`. The routing packs on one phone must all be of one road build, so the app compares builds from the list before anything is downloaded (1.3). Absent in entries written before the key existed: the app then compares the builds from the manifests at CHECKING (1.4). |
 
 **Per part:** `name` (manifest part name, `[a-z][a-z0-9_]{0,31}`), `file` (the manifest's `file`;
 the plain-file-name rule of `docs/pack-format.md`), `optional` (true only for parts the pack format
@@ -557,14 +712,16 @@ part's), `bytes`, `sha256` (of the transfer file as served).
    parent). One bad path refuses **the whole list** (OUTSIDE_SCOPE): it means a broken or hostile
    server.
 3. Per entry (a failure makes only that entry unusable: BROKEN, OLD_FORMAT or NEEDS_NEWER_APP):
-   required fields present and typed; strings within their lengths; `id` equal to `us-` +
+   required fields present and typed; strings within their lengths; `graph_build`, when present, a
+   string that is not blank; `id` equal to `us-` +
    `state` in lower case; `bytes` from 0 to `max_file_bytes` (8 GiB - 1); `sha256` 64 lowercase
    hex digits; `encoding` known; `manifest_version` from the app's minimum to its maximum; `id`,
    `state` and part `file` names unique; part names unique; no part `file` named
    `manifest.json`, `install-record.json` or `job.json`.
 4. After downloading `manifest.json` (its own size and hash checked), its `pack_id`,
    `pack_version` (when present), `state`, `osm_snapshot` and every chosen part's `file`, `bytes`
-   and `sha256` must equal the catalog's; otherwise the job fails as LIST_MISMATCH (the server's
+   and `sha256` must equal the catalog's, and so must the routing part's `graph_build` when the
+   manifest and the entry both have one; otherwise the job fails as LIST_MISMATCH (the server's
    list and its files disagree; nothing but the manifest was fetched).
 
 ### 2.4 Client algorithm (normative, device-neutral)
@@ -688,6 +845,21 @@ check runs at the sheet (estimate), at CHECKING (exact, before any part is fetch
 A write failing with ENOSPC pauses the job (PAUSED(NO_SPACE)), and the figures shown are the exact
 need and `usableSpace` at that moment.
 
+**A job of several states** (1.3; `Space.estimateAll` at the sheet, `Space.exactAll` at CHECKING,
+6.3). Its parts are always moved (a job of several needs the folder install). R is the sum of every
+state's unpacked pack, G the largest gzip file among them, D the verified bytes of the states not
+installed yet; the installer writes ONE new routing set, as large as the set on the phone plus
+every new routing part, and its reserves and margin count once. Two states of Pennsylvania's size
+without house numbers, the set on the phone as large as their two routing parts: R = 2,067.7 MB;
+I = 1,268.9 (the set) + 1,268.9 (the new routing parts) + 200 = 2,737.7 MB; need = **4.81 GB**
+("Needs about 4.8 GB free"; a test pins the figure). Each state's house numbers, when the phone
+has them, add their unpacked size to R; Update all keeps each state's house numbers as they are,
+so a phone that has them sees a larger figure. The figure is an upper bound: it counts the old
+routing set although an update of every state replaces it, so it asks for about that set's size
+more than is used (1.3 GB of the 4.8 GB here), and a phone short by less than that is told to free
+space it would not have needed. The sheet, CHECKING and the installer's own check of several folders (6.6
+item 6) use the same bound, so they never disagree.
+
 ## 3. Integrity and safety
 
 ### 3.1 Transport
@@ -744,7 +916,10 @@ Can:
 - Learn the phone's IP address, the time, which state's files are fetched, the fixed User-Agent and
   TLS details. Nothing else is sent (rule N3). On GitHub this reaches two hosts: `github.com`
   answers with a redirect to `release-assets.githubusercontent.com`, which serves the file (probed
-  here, appendix B). The sheet says so in one line (1.1 step 4).
+  here, appendix B). The sheet says so in one line (1.1 step 4). A job of several states (1.3)
+  asks for the files of several states in one visit, so the server learns which states those are,
+  as it would from separate downloads; nothing new is sent, and its sheet says "which states you
+  chose".
 - Without a signature, serve a fake but self-consistent list and files (with hashes it made up):
   those files are then installed if P's installer accepts them (format, names, bounds, checksums
   against their own manifest). That is the risk 3.3 accepts for one HTTPS host owned by the owner.
@@ -766,9 +941,10 @@ Cannot:
   installed for another state is refused (1.4).
 - Put long or odd text on screen: every catalog string has a length limit (2.3), and the app never
   opens the licence URL.
-- Write outside the job folder: local file names never come from URLs; they are
+- Write outside the job's folders: local file names never come from URLs; they are
   `.transfer-<part name>` (part names `[a-z][a-z0-9_]{0,31}`) and the manifest's `file` names,
-  checked with the pack format's plain-file-name rule; the job folder is
+  checked with the pack format's plain-file-name rule; each pack's folder (one, or one per state
+  in a job of several) is
   `<downloads>/<pack_id>-<pack_version>` with `pack_id` checked by its regular expression; before
   any write the canonical path is checked to be inside that folder.
 - Exhaust memory: everything streams through one 256 KiB buffer; no part is ever in memory; a
@@ -1040,7 +1216,7 @@ for long transfers. I follow its other findings (OkHttp, `If-Match`, re-resolvin
   actions send explicit intents `ACTION_PAUSE` and `ACTION_USE_MOBILE_DATA` to the service
   (`PendingIntent.FLAG_IMMUTABLE`); Cancel is only in the app, after its confirmation (1.1 step 5).
   Pause stops the transfer (`PackHttp.cancelAll`) and any unpacking at its next buffer, and keeps
-  the files; Continue goes back to CHECKING; Cancel deletes the job folder. Whenever the job stops
+  the files; Continue goes back to CHECKING; Cancel deletes the job's folders. Whenever the job stops
   short of DONE (a pause of any reason, a failure), the service replaces its ongoing notification
   by a normal low-importance one ("Download paused · 43 %" / "Open Beamline to continue.", or the
   failure's title) before `stopSelf()`. The end of a job (ready, failed) is posted on the channel
@@ -1049,8 +1225,8 @@ for long transfers. I follow its other findings (OkHttp, `If-Match`, re-resolvin
   created once in `AppGraph`); the screen collects it; the service collects it for the
   notification. No broadcast, no IPC.
 - **Process death:** the job record and the bytes on disk are the state (6.5). `recover()` runs
-  once per process, after the packs folder's first scan: a job whose state is already installed at
-  its version (1.4, "Other transitions") becomes DONE; a job that was running becomes
+  once per process, after the packs folder's first scan: a job whose states are all already
+  installed at their versions (1.4, "Other transitions") becomes DONE; a job that was running becomes
   PAUSED(APP_ENDED), whatever ended the process. The exit reason is not consulted:
   `ApplicationExitInfo.REASON_USER_REQUESTED` covers Force stop and a swipe from Recents alike,
   and before Android 14 also an app update (verified, ApplicationExitInfo reference), so it cannot
@@ -1117,7 +1293,12 @@ Round G0 (`python tools/check_contracts.py --write`) and built by Gradle with th
 (`docs/architecture.md` appendix B). Before that, the design's own check had compiled the blocks of
 6.2, 6.3 and 6.8 with the Kotlin 2.4.21 compiler against `:core:api` with the additions of 6.6 (165
 classes, 64 of them G's, no errors or warnings). The `.kt` files carry the `// FILE:` line as their
-first line, as those of `docs/architecture.md` do.
+first line, as those of `docs/architecture.md` do. Updating several states together (1.3) changed
+the blocks of `Catalog.kt` (`CatalogPack.graphBuild`, `MAX_GRAPH_BUILD`), `Job.kt` (`JobPack`,
+`PackChoice`, `DownloadJob.packs` and `waitsFor`, `FailReason.OTHER_ROAD_BUILD`),
+`DownloadEngine.kt` (`startAll`), `PackHandoff.kt` (`several`, `startAll`) and `Space.kt`
+(`estimateAll`, `exactAll`), and added the block of `UpdateRule.kt` (6.3), each in one step with
+its file.
 
 ```kotlin
 // FILE: core/download/src/main/kotlin/io/github/spysyweeb/beamline/download/Catalog.kt
@@ -2131,22 +2312,35 @@ object UpdateRule {
                        BAD_RESPONSE, DAMAGED, CLOCK) ◄── pause(), ENOSPC, onTimeout, wait > 6 h, recover(),
                                                          no byte in 8 attempts, a broken rule, 2nd bad hash, clock
    files gone:  FAILED(NO_LONGER_OFFERED, LIST_MISMATCH, NEEDS_NEWER_APP) ◄── from CHECKING, DOWNLOADING
+                FAILED(OTHER_ROAD_BUILD) ◄── from CHECKING (only manifests fetched) and READY (before the hand-off)
                 cancel() (confirmed) from any phase but READY or INSTALLING (the hand-off has begun;
-                0.1.44, audit F68) ──► (none), folder deleted
-                already installed (recover, CHECKING) ──► DONE, folder deleted
+                0.1.44, audit F68) ──► (none), the job's folders deleted
+                already installed (recover, CHECKING) ──► DONE, the job's folders deleted
 ```
 
-Transitions in words (the engine's tests, 10.1, have one case per line):
+Transitions in words (the engine's tests, 10.1, have one case per line). A job holds one pack
+(`start`) or several (`startAll`, 1.3); one code path serves both, and a job of one pack runs as
+before:
 
 1. `start` → CHECKING, `job.json` written. Refused (no job created) when downloads are off,
-   another job exists, the entry is unusable, or an ADD_OPTIONAL job is not possible.
+   another job exists, the entry is unusable, or an ADD_OPTIONAL job is not possible. `startAll`
+   (packs in download order, each INSTALL or UPDATE with its own house-number choice) → CHECKING,
+   every pack's folder made fresh and ONE `job.json` written in the first pack's folder; refused as
+   `start` is, and NOT_SUPPORTED with fewer than two packs, a state or id named twice, another kind,
+   or a hand-off that cannot take several folders (`PackHandoff.several`).
 2. CHECKING: wait for a network (WAITING NO_NETWORK); if the pack is already installed at the
    job's version or newer with every part the job chose → DONE (folder deleted); GET the manifest
    (404/410 as in 3; a certificate-date failure → PAUSED(CLOCK)); check it against the catalog and
    that its `pack_id` is not installed for another state (FAILED LIST_MISMATCH on a difference);
    `handoff.inspect` (FAILED NEEDS_NEWER_APP when the problems name a newer version, FAILED
    REJECTED for other problems); `Space.exact` against `freeBytes(root)` (PAUSED NO_SPACE when
-   short) → DOWNLOADING.
+   short) → DOWNLOADING. For a job of several packs this is done for EVERY pack, in order (each
+   manifest fetched and checked, rule 4 with the road build included); then the **build check**
+   (also for a job of one pack of kind INSTALL or UPDATE): `UpdateRule.waitsFor` over the packs'
+   road builds (the manifest's `parts.routing.graph_build`, else the entry's), the build of the
+   phone's routing set and the installed states the job does not replace; a non-empty answer →
+   FAILED(OTHER_ROAD_BUILD) with those names in `waits_for`. Then `inspect` per pack and ONE space
+   check for the whole job (`Space.exactAll`). No part is requested before all of this passed.
 3. DOWNLOADING: per part as in 2.4. Metered network without `allowMetered` → WAITING(NOT_UNMETERED);
    no network → WAITING(NO_NETWORK); an IOException, a timeout or a 5xx/429 → WAITING(RETRYING)
    with the next back-off step (reset after any byte gained); `max_attempts_without_progress`
@@ -2154,47 +2348,68 @@ Transitions in words (the engine's tests, 10.1, have one case per line):
    404/410 → re-fetch the catalog: a newer `pack_version` of the same id → a new job for it (old
    folder deleted; kind, `include_optional`, `allow_metered` and `first_run` carried over); the
    list still names this build (same id and `pack_version`) → tried again like a server error,
-   WAITING(RETRYING) with the back-off (0.1.44, audit F68); else FAILED(NO_LONGER_OFFERED). A refused redirect, too many hops, a body longer than declared, a
+   WAITING(RETRYING) with the back-off (0.1.44, audit F68); else FAILED(NO_LONGER_OFFERED). A job
+   of several packs never switches: a newer build listed for one of its packs → FAILED(NO_LONGER_OFFERED).
+   The packs of a job of several download one after another, in order; a pack already installed at
+   its version (an end of the process after the install's commit) is skipped. A refused redirect, too many hops, a body longer than declared, a
    `Content-Encoding` or another 4xx → PAUSED(BAD_RESPONSE). ENOSPC → PAUSED(NO_SPACE). Hash
    mismatch → that part again from 0 once, then PAUSED(DAMAGED) with that part's files deleted and
    the verified parts kept.
 4. UNPACKING (gzip parts, right after their transfer file is verified) → back to DOWNLOADING for
    the next part; output hash mismatch handled like 3. `pause()` stops it at the next buffer and
    deletes the half-written part file (the transfer file stays).
-5. READY: `changesHeldBy != null` → WAITING(TRIP_IN_PROGRESS); `handoff.start` (or
-   `handoff.startAddOptional` for ADD_OPTIONAL) false while `install` is Running →
-   WAITING(INSTALLER_BUSY); true → INSTALLING.
+5. READY: the build check of 2 once more (a state may have been removed or added meanwhile);
+   `changesHeldBy != null` → WAITING(TRIP_IN_PROGRESS); `handoff.start` (or
+   `handoff.startAddOptional` for ADD_OPTIONAL; for a job of several, ONE `handoff.startAll` with
+   every folder not installed yet and its own house-number choice) false while `install` is
+   Running → WAITING(INSTALLER_BUSY); true → INSTALLING.
 6. INSTALLING follows `InstalledData.install`: Running → step and bytes copied into the job;
-   Done → DONE (job folder deleted, `installed.dismissInstallResult()` called, a "show on map"
-   request recorded when `firstRun`); Failed → FAILED(REJECTED) with its message as `detail`, or
+   Done → DONE (the job's folders deleted, `installed.dismissInstallResult()` called, a "show on map"
+   request recorded when `firstRun`); Failed → FAILED(REJECTED) with its message as `detail` (the
+   downloaded files of every pack of the job deleted), or
    PAUSED(NO_SPACE) with files kept when `freeBytes` is below the exact need; Cancelled →
-   PAUSED(USER).
+   PAUSED(USER). The installer answers Done from the routing commit on (6.6 item 6), so Failed
+   means that no pack of the job was installed, except after a commit on disk that the storage
+   cannot apply now: the installer keeps its stagings and the next start of the app finishes every
+   pack, while the job has ended as FAILED(REJECTED) as above.
 7. WAITING(NO_NETWORK) or WAITING(NOT_UNMETERED) longer than `wait_for_network_max_min` →
    PAUSED(SYSTEM_STOPPED).
-8. `recover()` (5.2): already installed → DONE; a job that was running → PAUSED(APP_ENDED), or
-   PAUSED(KEEPS_STOPPING) at `max_deaths_without_progress`. `onAppVisible` resumes APP_ENDED,
-   SYSTEM_STOPPED and SERVER_UNREACHABLE; every other pause waits for Continue.
+8. `recover()` (5.2): already installed (for a job of several: every pack) → DONE; a job that was running → PAUSED(APP_ENDED), or
+   PAUSED(KEEPS_STOPPING) at `max_deaths_without_progress` (the bytes of every pack count as
+   progress). `onAppVisible` resumes APP_ENDED,
+   SYSTEM_STOPPED and SERVER_UNREACHABLE; every other pause waits for Continue. An end of the
+   process during the install costs no download: `recover` waits for the installer's first scan,
+   which has undone a half-done install and moved its parts back into the job's folders (6.6 item
+   6), so the parts are found verified and in place and nothing is requested; the death is counted,
+   and a second end during the install gives PAUSED(KEEPS_STOPPING).
 
 ### 6.5 What is persisted, where
 
 | What | Where | Written |
 |---|---|---|
-| Job record | `<downloads>/<pack_id>-<pack_version>/job.json`, format `beamline-download-job/1`: `catalog_url`, `catalog_serial`, the whole catalog entry (JSON as received), `kind`, `include_optional`, `allow_metered`, `first_run`, `phase`, `wait`, `pause`, `fail`, `detail`, `deaths_without_progress`, `bytes_at_last_death`, per part `{"etag", "transfer_verified", "verified", "hash_failures"}` | Atomically (temporary file, fsync, rename) on every change of phase, reason, ETag, verified flag or death count; never for byte progress |
-| Bytes | `<downloads>/<pack_id>-<pack_version>/.transfer-<part>`, `<file>`, `manifest.json` | Streamed; fsync every `sync_every_bytes` and at the end of each file; the file length is the progress |
+| Job record | `<downloads>/<pack_id>-<pack_version>/job.json` (for a job of several states, in the first pack's folder only), format `beamline-download-job/1`: `catalog_url`, `catalog_serial`, the whole catalog entry (JSON as received, with `graph_build` when the entry has one), `kind`, `include_optional`, `allow_metered`, `first_run`, `phase`, `wait`, `pause`, `fail`, `detail`, `deaths_without_progress`, `bytes_at_last_death`, per part `{"etag", "transfer_verified", "verified", "hash_failures"}`; `others`: the other packs of a job of several, in download order, each `{"entry", "kind", "include_optional", "parts"}`; `waits_for`: with FAILED(OTHER_ROAD_BUILD), the names the job waits for. The two last keys are written by every record (empty for a job of one pack) and are absent in a record of 0.1.44, which reads as a job of one pack, so a paused download survives the app update | Atomically (temporary file, fsync, rename) on every change of phase, reason, ETag, verified flag or death count; never for byte progress. One write covers the whole job |
+| Bytes | `<downloads>/<pack_id>-<pack_version>/.transfer-<part>`, `<file>`, `manifest.json`: one folder per pack of the job (the other packs' folders of a job of several hold no `job.json`) | Streamed; fsync every `sync_every_bytes` and at the end of each file; the file length is the progress |
 | Catalog cache | `<files>/getpacks/catalog.json` (bytes as received), `catalog-meta.json` (`url`, `etag`, `serial`, `checked_ms`) | After every accepted fetch |
 | First-run choice, notification asked, pending "show on map", looked at the map | `<files>/getpacks/ui.json` (`{"first_run_picker_done": true, "notifications_asked": true, "show_on_map": "us-pa", "looked_at_map": true}`) | Choice: on Not now, Download, Use a file, or when the first scan finds any pack; cleared when a first-run download is cancelled or its failure dismissed. Notification: on the permission request. `show_on_map`: when a first-run job is DONE; removed when I reports the camera moved (6.9). Look: on Look at the map while you wait or Back during a first-run download; cleared with the choice (0.1.44, audit F93) |
 
 `<downloads>` = `getExternalFilesDir(null)/downloads` (same volume as `packs/`, so the installer's
-move is a rename; removed with the app). A job folder never outlives its job: DONE and cancelled
-jobs delete it; a FAILED job deletes its downloaded files at once and keeps only `job.json` (a few
-KB) until the user dismisses the message, so the message survives a restart; `recover` deletes
-folders without a readable `job.json`. Only one job folder may exist; a second one found by
-`recover` (a crash between switching versions) is deleted.
+move is a rename; removed with the app). A job's folders never outlive the job: DONE and cancelled
+jobs delete them, the first pack's folder (it holds `job.json`) first, so an end of the process in
+between leaves folders without a record, never a record that names missing folders; a FAILED job
+deletes its downloaded files at once (every other pack's folder whole) and keeps only `job.json`
+(a few KB) until the user dismisses the message, so the message survives a restart. `recover`
+keeps only the folders that the one job's record names (its own and those of `others`) and
+deletes every other folder; when two records are found (a crash between switching versions), the
+newer one is the job, and a record whose `others` cannot be read leaves no job and no folder.
 
 ### 6.6 What track P provides (contract), and the stand-in
 
-**Additions to `:core:api`** (made in Round G0; additive; source-compatible:
-`InstalledLibrary` compiles unchanged because the new members have defaults). In
+**Additions to `:core:api`** (additive; source-compatible: `InstalledLibrary` compiles unchanged
+because the new members have defaults). Round G0 made `PackFolder`, `PackInfo.packVersion`,
+`installsFromFolder` / `startInstallFromFolder`, `changesOptionalParts`, `startAddOptionalParts`,
+`removeOptionalParts` and the `problems` wording; `FolderInstall`, `installsSeveralFolders` and
+`startInstallFromFolders` (the last two excerpts) came later, with updating a phone's states
+together (1.3, item 6 below). In
 `core/api/src/main/kotlin/io/github/spysyweeb/beamline/api/data/InstalledData.kt`:
 
 ```kotlin
@@ -2304,9 +2519,12 @@ The install of several states in one change, and the flag that says an installer
 (The excerpts show the changes. The whole file is the `// FILE:` block of `InstalledData.kt` in
 `docs/architecture.md` 2.2, which carries them, the `problems` KDoc line "Empty when it can be
 installed." included as replaced above; `tools/check_contracts.py` checks each excerpt here as one
-unbroken run of the tree's file, so they cannot drift apart. Round G0 built them with the rest, and
-`:core:api`'s `InstallerHandoffTest` checks that an installer with only Round 0's members compiles
-and answers "not supported" through the defaults, without reaching the archive install.)
+unbroken run of the tree's file, so they cannot drift apart. Round G0 built its members with the
+rest; the two last excerpts, `FolderInstall` and the install of several folders with its flag,
+were added with updating several states together. `:core:api`'s `InstallerHandoffTest` checks that
+an installer with only Round 0's members compiles and answers "not supported" through the
+defaults, `installsSeveralFolders` false and `startInstallFromFolders` false for two folders
+included, without reaching the archive install.)
 
 **P's side during the round** (added to P's deliverables and definition of done, 9.2):
 
@@ -2316,10 +2534,19 @@ and answers "not supported" through the defaults, without reaching the archive i
    archive install, with "copy and hash into `.staging-*`" replaced by "move (rename) each part file
    from the folder into `.staging-*`, then hash it there (read only)"; skipping `addresses` when
    asked (an `addresses` file in the folder is left there); on any failure or cancel before the
-   final rename, the moved files are renamed back into the folder; `install-record.json`
-   `"source": "download"`. A crash between "moved" and "committed" may lose the moved parts (P's
-   `cleanUp` deletes `.staging-*` as today): G's `recover` sees missing files and downloads them
-   again (accepted: rare, costs bandwidth, never a broken pack). A crash after the rename into
+   routing commit, the moved files are renamed back into the folder (from the commit on the
+   change is finished and the result is Done, with item 6's one exception, a commit the storage
+   cannot apply now; item 6 holds for one folder too); `install-record.json`
+   `"source": "download"`. Before the first move into a staging the installer writes the marker
+   `.moved-from` into it (the download folder's path, written as the install record is). A crash
+   between "moved" and "committed" costs no download: the next `cleanUp` undoes that staging and,
+   when the marker's folder still exists and holds the same `manifest.json`, moves the parts that
+   the folder lacks back into it before the staging is deleted, so the downloader's `recover` finds
+   them verified and in place. Without the marker (an archive install, or a staging an older app
+   left), or when the folder is gone or holds another manifest, the staging is deleted and the
+   downloader fetches the missing parts again (rare; costs bandwidth, never a broken pack). The
+   marker never reaches a pack folder (it is deleted before the rename into place) and is never
+   logged. A crash after the rename into
    place and before G's job ended is G's case: `recover` finds the pack installed and ends the job
    without fetching anything (6.4).
 3. `inspect` never lists free space among `problems` (only versions, names, bounds, held changes).
@@ -2335,11 +2562,74 @@ and answers "not supported" through the defaults, without reaching the archive i
    manifest and `addresses.sqlite` (credit gains the address sources, nothing else in the pack
    folder changes), then removed (credit back, file gone), each refused while held; a folder whose
    manifest has another `pack_version` refused.
+6. `installsSeveralFolders = true` and `startInstallFromFolders` (added with updating several states
+   together, 1.3): the folder install of item 2 for several folders in ONE change. One front end
+   serves one folder or several (`startInstallFromFolder` calls it with one), and one finishing
+   half serves every install (the archive install keeps its own front end and hands its one staging
+   to the same half).
+   - Before anything moves: `cleanUp` (which runs the route planner's own repair first); every
+     folder's manifest checked; a state or pack id named twice refused; ONE space check: the
+     routing set now, plus every routing part, plus the routing reserve and the margin once.
+   - No install starts while a change of the routing set is still pending (asked after `cleanUp`
+     and again just before the merge call): the install ends Failed with the storage's sentence
+     ("Reading Ohio and Pennsylvania or writing into the app's storage failed. Try again."), at the
+     first check before any part moves, at the second after every staging is undone; the engine
+     then ends the job as a refused install and deletes its download (1.4). A change stays pending
+     only when the route planner's repair can neither finish nor undo it (the storage refuses it,
+     at start-up or at any later repair); the installed set's issues then say so.
+   - Per folder a staging with its marker `.moved-from`, the parts moved in and hashed (each
+     folder's own house-number choice), the preliminary record and the routing index checks. Then
+     ONE routing merge of every routing part (the routing commit), per staging the final record and
+     the rename into place, and ONE new generation. `InstallStatus.Running` carries the folders'
+     labels joined with ", " and byte counts over all folders; Done the packs' names joined with ", ".
+   - A failure or a cancel before the merge call undoes every staging (the parts go back into their
+     folders): nothing on the phone changed, the result is Failed or Cancelled.
+   - **From the merge call on, the disk decides.** A failure there asks the route planner whether
+     the commit happened (the call returned, or its commit is on disk and its `recover` applies it);
+     it is never guessed from the kind of exception. Not committed: every staging is undone as
+     above, and the result is Failed: in the refusal's own words when the route planner refused the
+     merge (the sentences below), else in the storage's fixed sentence ("Reading Ohio and
+     Pennsylvania or writing into the app's storage failed. Try again.", or "The install stopped
+     because of an unexpected problem (…)." for a fault that is not the storage's). Committed:
+     every pack is finished, at once or, when the storage refuses a step now, by the next start or
+     change (that staging is kept and listed among the installed set's issues), and the result is
+     Done. A commit
+     that is on disk but cannot be applied now: no staging is touched, the result is Failed, the
+     issue list says so, and the next start applies it and finishes every pack. Whenever the commit
+     happened the view is published once (if that fails, the next scan publishes it; the result
+     stays Done). The same holds for one folder.
+   - After a crash the next `cleanUp` decides the same way from the disk: one routing commit covers
+     every pack of the change, so either every staging is committed and finished before the first
+     view is published, or none is and each is undone, its parts going back to the download folders
+     (item 2's marker rule). Never packs of two road builds in the routing set.
+   - The installer's sentences for several packs (a driver reads them only under Details) name the
+     packs of the call as one sentence lists names: "Ohio and Pennsylvania need 1280 MB of free
+     space, the phone has 120 MB"; "Ohio and Pennsylvania were built from another version of the
+     road data than New York on this phone, and the two cannot be mixed. Remove New York first,
+     then install Ohio and Pennsylvania and add New York again."; "Ohio and Pennsylvania were built
+     for another version of Beamline's route planner. Get packs made for this version of
+     Beamline."; "The roads of Ohio and Pennsylvania are damaged in these packs. Get the packs
+     again."; "There is not enough free space to add the roads of Ohio and Pennsylvania to the route
+     planner. Free some space and try again."; "The roads of Ohio and Pennsylvania could not be
+     added to the route planner." For one pack every sentence stays as it was.
+   - A known fault beside this path is item 61 of `docs/next-round.md`: after an update installed
+     while the app runs, the map can show ground it had not yet drawn as empty until the app is
+     restarted (search, house numbers and routing use the new packs at once). Installing several
+     states in one change neither causes nor fixes it.
+   - JVM tests (`InstalledSeveralTest`, on small synthetic packs): several folders in one change,
+     the space check, ends of the process before, during and after the moves and the routing
+     commit, faults of the storage before and after the commit, a refused merge, a pending routing
+     change, the way back of moved parts; `:routing:packs`' `PackRulesTest` gained four cases
+     (several states of a new build in one call; a change of three states ended before its commit
+     leaves all old, after it all new; a fault at the commit point leaves the change pending and
+     `recover` finishes all of it; after every kind of refusal nothing is pending).
 
 **Stand-in until P delivers** (G uses it in its tests and demo; `handoffFor` picks it while
 `installsFromFolder` is false): `ArchiveStreamHandoff` feeds the frozen `startInstall` a tar built
 on the fly by `VirtualTar` from the job folder; `Space` counts the copy. Everything else is the
-same. When P's folder install lands, nothing in G changes.
+same. When P's folder install lands, nothing in G changes. The stand-in (and the demo's installer)
+takes one state at a time (`PackHandoff.several` is false), so with it the app offers what 0.1.44
+offered: every newer pack alone, and a new state alone (1.3).
 
 ### 6.7 How the picker and the States screen are built
 
@@ -2367,6 +2657,25 @@ that reason exists; NOT_AVAILABLE when the catalog is loaded and has none, or on
 or BROKEN entry; LOADING while the first fetch runs with no cached list; UNKNOWN when no list is
 known and none is being fetched (offline, failed). A catalog entry whose state is not in the
 shapes (a later territory) is listed under "Available" without a map shape.
+
+States updated together (1.3). `present` reads ONE offer per screen, `UpdateRule.updates(list,
+installed, together)`, where `together` is the hand-off's `several` (false with the stand-in, so
+every test and the demo keep the old offers). A state has an update on offer only when the offer
+is `Alone` or `Together`; with `Waits` none has (no "Update available", no map mark, no chip). Every
+state of a job of several is IN_PROGRESS (`DownloadJob.members`), not only the first.
+`StatesUi.updateAll` is the card under "On this phone": `Together` with no unfinished job → the
+card with Update all; `Waits` → the waiting card without a button; it is a list entry between the
+heading and the rows, drawn with the existing banner. `SheetKind` gains `UPDATE_ALL` (event
+`UpdateAll`, opened by the card or by a row's Update when the states can only go together; it
+needs no selected state). For a state not on the phone the sheet follows `UpdateRule.adding`:
+alone, with the updates of every state on the phone, or "can't be added this week". Sheets are
+drawn from the offer at every `present`, so a sheet changes with the list under it. What a sheet's
+main button starts is one pure function, `startChoice` (`model/StartChoice.kt`): nothing, one
+state (`DownloadEngine.start`) or several in one job (`DownloadEngine.startAll`), decided from the
+same list and the same offer the sheet is drawn from, so sheet and button cannot disagree;
+`GetPacksCore.download` calls it and stays the only place that starts a job. The job's texts name
+its `members` (1.3), and the ready banner after Update all is written together with its names by
+one function (`ScreenState.ready`), so a later banner never inherits them.
 
 Accessibility (the list is the full path; research, Android and Compose guidance in appendix B):
 rows at least 48 dp, one row per state with `mergeDescendants`, a unique description (the state
@@ -2928,7 +3237,11 @@ P's row of `docs/architecture.md` 5.1 gained the items of 6.6 (`pack_version` in
 `assemble.py`, `PackInfo.packVersion`, `startInstallFromFolder` with its tests, `inspect` without
 space problems, the optional-part install with its tests) and one assertion in its install test:
 the merged set's `valhalla.json` (`RoutingSet.engineConfigFile`) has `mjolnir.tile_url` empty or
-absent (rule N5). `docs/pack-format.md` gains `pack_version` and `"source": "download"`.
+absent (rule N5). `docs/pack-format.md` gains `pack_version` and `"source": "download"`. With
+updating several states together (1.3) the installer gained item 6 of 6.6:
+`installsSeveralFolders = true` and `startInstallFromFolders` (several folders in one change,
+decided from the disk from the merge call on), the marker `.moved-from` that gives an undone staging's parts back to their download
+folder (6.6 item 2), and their tests.
 
 ### 9.3 Round G0: the shared-file changes (done 2026-11-15)
 
@@ -3094,6 +3407,11 @@ and a fake `InstalledData` that records calls and reads the virtual tar.
 | Switch on 404 | A part answers 404 and the re-fetched list has a newer build: the new job has the same kind, `include_optional`, `allow_metered` and `first_run`; the old folder is gone |
 | Unknown format | Manifest `manifest_version` above the maximum or `inspect` problems → FAILED(NEEDS_NEWER_APP) / FAILED(REJECTED) before any part request |
 | Space formulas | A pack with exactly PA's three parts (no manifest bytes, nothing on disk, margin 200,000,000): `estimate` = 1,868,268,314 when moving and 2,902,107,188 when copying with no routing set on the phone; 2,502,697,754 when moving with a routing set of 634,429,440 bytes (6.3's worked example) |
+| Space of several packs (`SpaceAllTest`) | For one pack `estimateAll` and `exactAll` equal `estimate` and `exact` of a moving hand-off (with and without a routing part); two packs count the installer's share once; two states of PA's size need 4,805,395,508 bytes (2.6); each pack is measured with its own `inspect`; an optional part counts only for the pack that chose it |
+| The offer rule (`UpdateRuleTest`) | Every row of the two tables of 1.3 gives the table's answer; the names sorted; a state outside the routing set; a phone state missing from the list; `waitsFor` with one pack and with none |
+| Catalog `graph_build` | Absent → null; a non-blank string of at most 128 characters → the value; blank, too long or not a string → that entry BROKEN, the others usable |
+| Job record (`JobRecordTest`) | A record of 0.1.44 (no `others`, no `waits_for`) reads as a job of one pack; a record of one pack written now carries the two empty keys and reads back the same; the entry keeps its road build |
+| A job of several (`EngineSeveralTest`) | Two packs download one after another and are handed over in ONE `startAll`; the refusals of `startAll`; every manifest is fetched and the builds compared before any part (a list without builds: FAILED(OTHER_ROAD_BUILD) with only manifests in the request log; the states staying on the phone decide the build; an entry whose build is not its manifest's, or a build key that holds no build: LIST_MISMATCH); too little space for all packs pauses before any part; a problem of the second pack ends the job before any part; a kill in the second pack, after the first manifest, between the packs and after the last part costs no request again; a kill during the install costs no download and is counted; bytes of the second pack reset the count of deaths; `recover` deletes every folder the record does not name; Cancel deletes every pack's folder and is refused once the hand-off has begun; a trip holds the hand-off, a busy installer makes it wait; a gone file ends the job without a switch unless the list still names it; the installer's outcomes; states already installed are not fetched again; mobile data waits for consent before any request, also when the connection changes between the packs; a newer list while the job waits to be installed changes nothing; a damaged part of the second pack gets its full tries again after Continue; the builds are compared again just before the hand-off; house numbers alone are not stopped by the road builds; a job that waits for another build still names the states after `recover` |
 
 ### 10.2 JVM tests of `:feature:states` (G)
 
@@ -3107,7 +3425,18 @@ MB", "1.0 GB", "less than 1 MB"), the date format, `UnitFormatter`-made duration
 1.4 "Other transitions" that the presenter decides (another state's sheet during a job, Remove
 disabled during a job, the sheet while LOADING, the None hint); `showFirstRunPicker` false before
 the scan and false when the scan finds a pack in `issues`, true again after a first-run Cancel;
-the installer's words only under Details.
+the installer's words only under Details. States updated together (`UpdateAllTest`, 1.3): one
+state with an update looks as before; two states get the card; the sheet of all on every
+connection; a sheet whose offer went away; what a row's Update opens; a state kept back holds the
+update, and the waiting sentences name every state; three and four states; adding a state with
+the updates it needs (also offline, short of space and without house numbers), one that can't be
+added this week, and one added alone as before; a job of two while it downloads, in every phase,
+and what is greyed beside it; the cancel questions; the ready banners and the end of each kind of
+job; a job that ends on the road build; the map chip reads the offer as the screen does; when the
+cards show. `StartChoiceTest`: what each sheet's button starts (Update all with each state's own
+house numbers, nothing without an offer of all, a state added with updates, alone, or not this
+week, an Update sheet, house numbers added) and the engine call it makes. `ScreenStateTest`: the
+sheet of all, and the ready banner written whole.
 
 ### 10.3 G's device checks (`:demo:states` on `beamline_g`, dev server from `data/r3-g/site`)
 
@@ -3157,6 +3486,22 @@ journeys); how the journeys run there is said after the table.
 | 11 | No address in the build | "Downloads are off in this build. Use a file instead: a state file (.tar) copied to this phone."; no request reaches the server; the file route installs PA |
 | 12 | House numbers later: install Ohio without house numbers, then Add house numbers, then Remove house numbers | The row says "House numbers: not included", then "included" after a download of only the manifest and the house-number part (server log), then "not included" again; a search for a known Ohio house number (taken from the address part) finds it only while included; the map, routing and search keep working throughout |
 
+States updated together (1.3) need packs of two road builds: two pack builds of the same small
+neighbouring states from two map days, served from one site whose list is switched between the
+journeys (lists with and without `graph_build`, one with a state kept back, one with a new state
+behind). Two states on the phone from the first build:
+
+| # | Journey | Pass when (observable) |
+|---|---|---|
+| 13 | A list with newer packs of the second build for both states; Check again | The card "New map data for 2 states · … download" with Update all, under "On this phone" |
+| 14 | Update all, then Update all in its sheet | The sheet of all with both states, the total and the space line; one job; the server log shows both manifests before any part; one install; the banner "… and … are ready." with OK; both rows show the second build's date; a route across the two states plans |
+| 15 | A list in which one state has no pack of the second build; Check again | "The update is waiting for …" with its second sentence; no Update anywhere; the held state's window shows the waiting line; no manifest or part requested |
+| 16 | A list with the second build for every state; tap a third state that is not on the phone | "Add … and update … and …", the total, the box "House numbers for …"; Download installs all three in one change; "… is ready." |
+| 17 | The phone on the second build; a list whose entry for the third state is of the first build; tap it | "… can't be added this week." with its second sentence; only Close; no request |
+| 18 | A simulated drive inside one of the states, then Update all | "… are downloaded" / "They will be installed when your trip ends."; guidance goes on over the old maps; at the trip's end every state installs in one change |
+| 19 | As 18, and while the job waits for the trip's end: the app stopped, then opened (no trip now) | "Continuing the download…" for a moment, then "Installing …"; no part requested; every state on its new pack |
+| 20 | Update all; the app stopped while "Installing …" shows, then opened | Every state either still on its old pack and the install running again with no part request, or on its new pack; never packs of two road builds; a route across the states plans |
+
 On the owner's phone, every session follows rule PV7 of `docs/architecture-saved-places.md`: it
 starts cold with the test extra `--es private_data test` (also after the restart of row 5), before
 any tap, screenshot or UI dump, and the app's data is never cleared and the app never uninstalled,
@@ -3177,7 +3522,7 @@ the PC, 5.2).
 | Left out now | Room left |
 |---|---|
 | Checking for updates in the background, automatic updates | `pack_version` and the catalog serial make a periodic check trivial; it needs the owner's word (rule N4) |
-| Several downloads at once, a queue | One job folder per job already; the engine's single-job rule is the only limit |
+| Several downloads at once, a queue | One job at a time stays the rule. A job of several states (1.3) is not a queue: its states are downloaded together and installed in one change, with one result; unrelated jobs still wait for each other ("One download at a time"). The engine's single-job rule is the only limit |
 | Mirrors, a CDN, other hosts | A format-2 catalog with `mirrors` and a required signature (3.3); paths are relative, so the same files work under any scope |
 | zstd (−9 % transfer) | `encoding` values; an older app lists such an entry as "needs a newer version" |
 | A part larger than 2 GiB on GitHub | A later format can split a transfer file into numbered pieces |

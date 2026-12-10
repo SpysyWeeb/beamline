@@ -499,7 +499,11 @@ The members after `startInstall` with default bodies (`installsFromFolder`,
 `PackFolder` and `PackInfo.packVersion` are the installer hand-off for downloads, added in Round G0
 (`docs/architecture-downloads.md` 6.6): P implements them during the round (5.1); until then the
 defaults say "not supported", the downloader feeds the archive install a tar made on the fly, and
-`:core:api`'s `InstallerHandoffTest` checks the defaults.
+`:core:api`'s `InstallerHandoffTest` checks the defaults. `FolderInstall`, `installsSeveralFolders`
+and `startInstallFromFolders` came later, not in Round G0: with updating a phone's states together
+(`docs/architecture-downloads.md` 1.3 and 6.6 item 6), where several downloaded states of one road
+build are installed in one change. `InstalledLibrary` implements them; their defaults answer "not
+supported" as the others do, and `InstallerHandoffTest` checks those defaults too.
 
 The implementation's constructor (fixed; the integrator codes against it):
 
@@ -560,11 +564,16 @@ class InstalledLibrary(
 
 **When a pack is added or removed while files are open.** Rules P, N and S implement:
 
-1. P never changes a file in place. An install writes a new folder and a new merged
+1. P never changes a file in place. An install writes a new folder per pack and a new merged
    `routing.tar` (`routing.tar.new`, then rename); a removal renames the folder aside, then
-   deletes it. On Android (Linux) an open file stays readable after it is unlinked or replaced,
-   so every handle opened on generation *g* keeps working until it is closed.
-2. P publishes generation *g+1* only after the change is complete on disk.
+   deletes it. An install of one state is one change; an update of several states of a new road
+   build is also ONE change (`startInstallFromFolders`): every state's new folder and one merged
+   `routing.tar` with all of them, so the routing set never holds packs of two road builds
+   (`docs/architecture-downloads.md` 6.6 item 6). On Android (Linux) an open file stays readable
+   after it is unlinked or replaced, so every handle opened on generation *g* keeps working until
+   it is closed.
+2. P publishes generation *g+1* only after the change is complete on disk (one generation for a
+   change of several states).
 3. N and S hold one handle per generation. On *g+1*, the next call opens the new handle; the old
    handle is closed after the call running on it returns (never during a call). Both are
    confined to their single thread, so "after the running call" is simply "next on the thread".
@@ -4796,11 +4805,19 @@ with the new search meta (fingerprint, `ranking_sha256`), announced to S when wr
 gains `pack_version` and `"source": "download"`; `installsFromFolder = true` and
 `startInstallFromFolder` (the archive flow with "copy and hash into `.staging-*`" replaced by "move
 each part file from the folder into `.staging-*`, then hash it there"; `addresses` left in the
-folder when skipped; on any failure or cancel before the final rename the moved files go back;
+folder when skipped; on any failure or cancel before the routing commit the moved files go back;
 `install-record.json` `"source": "download"`); `inspect` never lists free space among `problems`;
 `changesOptionalParts = true`, `startAddOptionalParts` and `removeOptionalParts` (house numbers
 added to or removed from an installed pack: the file moved in or deleted, the install record
-replaced by rename, a generation published).
+replaced by rename, a generation published). Added with updating several states together
+(`docs/architecture-downloads.md` 6.6 item 6): `installsSeveralFolders = true` and
+`startInstallFromFolders` (several download folders in ONE change: one space check, one routing
+merge, one generation; before the routing commit every failure moves the parts back, from it on
+the change is finished and the answer is Done, decided from the disk, except that a commit the
+storage cannot apply now ends Failed with the stagings kept, finished by the next start); the
+marker `.moved-from`, written into a staging before the first move, so that a staging undone after
+a crash gives its parts back to the download folder instead of costing the download; and their JVM
+tests.
 Done when: JVM tests pass for install from the real PA and OH archives (all parts; routing merged
 and the staged tar gone; `routing.json` kept), install without addresses (credit without the
 address sources), update of an installed state, removal (routing uninstalled, the other state still
@@ -5395,9 +5412,9 @@ runs only its own modules' tasks, as above, is not affected.
 | 6.47 | Skipping (downloads) | **Allowed** ("Not now"): the overview map with no state, a chip on the map ("Choose your state", or the download's progress while one exists) | A user with no network and no file must not be trapped; the overview map and the States screen remain reachable (downloads 1.5) |
 | 6.48 | Updates (downloads) | Shown on the States screen when the catalog (fetched only when that screen opens) has a higher `pack_version` for an installed pack; installed by the same flow, atomically replacing the old pack | No background network use (rule N4) |
 | 6.49 | Mobile data (downloads) | Never used without a tap: on a metered network the sheet offers "Download on Wi-Fi only" (default) and "Use mobile data"; no setting (the owner, 2026-11-16, 6.38 question 7) | Polite default for 0.5-1 GB |
-| 6.50 | One job at a time (downloads) | Yes; a second Download waits until the first is done ("One state at a time") | Simple state machine; queueing is later (downloads 11) |
-| 6.51 | What P must add (downloads) | `PackInfo.packVersion`, `PackFolder`, `InstalledData.installsFromFolder` / `startInstallFromFolder` (moves parts), `changesOptionalParts` / `startAddOptionalParts` / `removeOptionalParts` (house numbers later), manifest v3 `pack_version`; until P delivers, G uses a stand-in that feeds the frozen archive install a tar made on the fly, and hides the house-number actions (downloads 6.6) | Track G builds and tests without waiting for P |
-| 6.52 | When downloaded bytes are deleted (downloads) | **Only when they can never be installed** (the build is gone from the server, the installer refused it, the app cannot read it) **or the user cancels** (with a confirmation). Every other stop (no server, a damaged part, a server that breaks the rules, a crash, the system) pauses with the files kept and offers Continue (downloads 1.4, 6.4) | A server that is asleep or a bad part must not cost the user gigabytes already verified |
+| 6.50 | One job at a time (downloads) | Yes; a second Download waits until the first is done ("One state at a time"; "One download at a time. Ohio and Pennsylvania are downloading." beside a job of several states). A job may hold several states: the states on a phone that move to a new road build together are downloaded in ONE job and installed in one change (Update all, downloads 1.3) | Simple state machine; one job with one result is what "nothing is installed until all are downloaded" needs; a queue of unrelated jobs is later (downloads 11) |
+| 6.51 | What P must add (downloads) | `PackInfo.packVersion`, `PackFolder`, `InstalledData.installsFromFolder` / `startInstallFromFolder` (moves parts), `changesOptionalParts` / `startAddOptionalParts` / `removeOptionalParts` (house numbers later), manifest v3 `pack_version`; with updating several states together, `FolderInstall`, `installsSeveralFolders` / `startInstallFromFolders` (several folders in one change) and the marker that gives an undone staging's parts back; until P delivers, G uses a stand-in that feeds the frozen archive install a tar made on the fly, and hides the house-number actions (downloads 6.6) | Track G builds and tests without waiting for P |
+| 6.52 | When downloaded bytes are deleted (downloads) | **Only when they can never be installed** (the build is gone from the server, the installer refused it, the app cannot read it, the packs' road builds do not fit the states on the phone, which is found while only the manifests are on the phone) **or the user cancels** (with a confirmation). Every other stop (no server, a damaged part, a server that breaks the rules, a crash, the system) pauses with the files kept and offers Continue (downloads 1.4, 6.4) | A server that is asleep or a bad part must not cost the user gigabytes already verified |
 | 6.53 | House numbers after install (downloads) | The States row says whether a state has them; **Add house numbers** (fetches only that part) and **Remove house numbers** once P's optional-part install exists (downloads 1.2, 6.6) | The owner's rule "house numbers can be skipped" needs a way back that does not cost a 550 MB re-download |
 | 6.54 | Where is the search bar? (saved places) | A pill at the top of the map, under the status bar, with the Settings button beside it, while no trip exists (IDLE, RESUME_OFFERED). Hidden during route choice and guidance; search is reached there through the route sheet's start row (SET_START) and "Add stop" (ADD_STOP) (rule S8; saved places 1) | Round 0 had `SearchBar` ("the search pill on the map") but no place for it; the lead's statement to the owner |
 | 6.55 | Model (saved places) | A new `SavedPlace` with `SavedKind` (HOME, WORK, OTHER) in `:core:api`; when used it becomes an ordinary `Place` with the new `PlaceSource.SAVED` and the new `Place.savedId` (saved places 5.1) | The map scene (M) and a later car screen need the type and cannot see `:core:search`; the session, sheets, stops and `trip.json` keep using one type, `Place`. Both changes are additive |
