@@ -101,7 +101,8 @@ only):
         {"name": "map", "file": "map.pmtiles", "optional": false, "bytes": 244703514, "sha256": "13a23f6a6bb4…",
          "credit": "© OpenStreetMap contributors",
          "transfer": {"path": "../us-pa-202611152241/map.pmtiles", "encoding": "identity", "bytes": 244703514, "sha256": "13a23f6a6bb4…"}}
-      ]
+      ],
+      "graph_build": "261114-us51-v3.9.1-b1"
     }
   ]
 }
@@ -139,6 +140,7 @@ is added.
 | `bounds` | array | `[west, south, east, north]`, as the manifest. |
 | `manifest` | object | A transfer object for `manifest.json`; encoding always `identity`. |
 | `parts` | array | One object per manifest part, in download order (ascending transfer size). |
+| `graph_build` | string, optional | The road build of the pack's routing part (the manifest's `parts.routing.graph_build`), at most 128 characters. The routing packs on one device must all be of one road build, so a client compares it before downloading. Absent in entries written before the key existed: a client then reads it from the manifest. |
 
 **Per part:** `name` (the manifest's part name, `[a-z][a-z0-9_]{0,31}`), `file` (the manifest's
 `file`, a plain file name as `docs/pack-format.md` defines it), `optional` (true only for parts the
@@ -156,15 +158,16 @@ part's), `bytes`, `sha256` (of the transfer file as served).
    resolved against the catalog's URL (RFC 3986), stays inside the scope (the folder above the
    catalog's folder). One bad path refuses **the whole list**: it means a broken or hostile server.
 3. Per entry (a failure makes only that entry unusable): required fields present and typed;
-   strings within their lengths; `id` equal to `us-` + `state` in lower case; `bytes` from 0 to
-   8 GiB − 1; `sha256` 64 lowercase hex digits; `encoding` known (an unknown one means "needs a newer
-   version"); `manifest_version` within the reader's range; `id`, `state` and part `file` names
-   unique; part names unique; no part `file` named `manifest.json`, `install-record.json` or
-   `job.json`.
+   strings within their lengths; `graph_build`, when present, a string that is not blank; `id`
+   equal to `us-` + `state` in lower case; `bytes` from 0 to 8 GiB − 1; `sha256` 64 lowercase hex
+   digits; `encoding` known (an unknown one means "needs a newer version"); `manifest_version`
+   within the reader's range; `id`, `state` and part `file` names unique; part names unique; no
+   part `file` named `manifest.json`, `install-record.json` or `job.json`.
 4. After downloading `manifest.json` (its own size and hash checked), its `pack_id`, `pack_version`
    (when present), `state`, `osm_snapshot` and every chosen part's `file`, `bytes` and `sha256` must
-   equal the catalog's; otherwise the download fails (the list and the files disagree; nothing but
-   the manifest was fetched).
+   equal the catalog's, and so must the routing part's `graph_build` when the manifest and the entry
+   both have one; otherwise the download fails (the list and the files disagree; nothing but the
+   manifest was fetched).
 
 ## 4. How a client fetches one pack
 

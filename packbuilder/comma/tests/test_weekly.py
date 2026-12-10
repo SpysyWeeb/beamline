@@ -2535,6 +2535,36 @@ class CompareCatalog(WeeklyTest):
         self.assertEqual((code, sorted(line.split(":")[0] for line in out.splitlines())),
                          (1, [".engines[0].bytes", ".engines[0].sha256"]))
 
+    def with_ohio(self, road_build):
+        """This week's catalog.json with Ohio beside Pennsylvania, both naming the road build given (None: no key)."""
+        c = json.loads(json.dumps(self.cat))
+        c["packs"].append(clone(c["packs"][0], "oh", "Ohio", c["packs"][0]["pack_version"]))
+        for e in c["packs"]:
+            e.pop("graph_build", None)
+            if road_build is not None:
+                e["graph_build"] = road_build
+        return c
+
+    def test_another_weeks_road_build_is_the_same_shape(self):
+        code, out, err = self.compare(self.with_ohio("261120-oh-pa-v3.9.1-b1"),
+                                      self.next_week(self.with_ohio("261127-oh-pa-v3.9.1-b2")))
+        self.assertEqual((code, err, len(out.splitlines())), (0, "", 1), out)
+        self.assertIn("same shape", out)
+
+    def test_a_road_build_only_in_new_is_one_line_per_pack(self):
+        code, out, _ = self.compare(self.with_ohio(None), self.next_week(self.with_ohio("261127-oh-pa-v3.9.1-b2")))
+        self.assertEqual((code, sorted(out.splitlines())), (1, [".packs[us-oh].graph_build: only in NEW",
+                                                                ".packs[us-pa].graph_build: only in NEW"]))
+
+    def test_a_road_build_of_another_kind_is_a_difference(self):
+        for value in (261127, "", "   ", None):
+            with self.subTest(value):
+                new = self.next_week(self.with_ohio("261120-oh-pa-v3.9.1-b1"))
+                new["packs"][0]["graph_build"] = value
+                code, out, _ = self.compare(self.with_ohio("261120-oh-pa-v3.9.1-b1"), new)
+                self.assertEqual((code, [line.split(":")[0] for line in out.splitlines()]), (1, [".packs[us-pa].graph_build"]))
+                self.assertIn(f"{json.dumps(value)} in NEW", out)
+
     def test_a_serial_below_olds(self):
         c = self.next_week(self.cat)
         c["serial"] = self.cat["serial"] - 1
