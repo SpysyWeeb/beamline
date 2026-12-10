@@ -431,15 +431,15 @@ class UpdateAllTest {
 
     @Test
     fun aStateThatCantBeAddedThisWeek() {
-        val b8 = SheetUi("OH", "Ohio", listOf("Ohio can't be added this week.",
+        val cantAddSheet = SheetUi("OH", "Ohio", listOf("Ohio can't be added this week.",
             "Its road data is a different version from the one on this phone, and the two can't be mixed. Check the list again in a few days."),
             secondary = Action("Close", StatesEvent.CloseSheet))
         // Pennsylvania has nothing newer of Ohio's build (Ohio is behind, or Pennsylvania is kept back)
         val behind = catalog(oh(), pa(version = old, build = "P"))
-        assertEquals(b8, present(input(behind, phone(paOn), selected = "OH", sheet = true)).sheet)
+        assertEquals(cantAddSheet, present(input(behind, phone(paOn), selected = "OH", sheet = true)).sheet)
         // one state on the phone has a newer pack of another build, or of none named
         for (nyEntry in listOf(ny(build = "Q"), ny(build = null))) {
-            assertEquals(b8, present(input(catalog(oh(), pa(), nyEntry), phone(paOn, nyOn), selected = "OH", sheet = true)).sheet, "$nyEntry")
+            assertEquals(cantAddSheet, present(input(catalog(oh(), pa(), nyEntry), phone(paOn, nyOn), selected = "OH", sheet = true)).sheet, "$nyEntry")
         }
         // the row stays under Available with its size line
         val ui = present(input(behind, phone(paOn)))
@@ -449,7 +449,7 @@ class UpdateAllTest {
         // an add-with-updates sheet drawn again as this one when the list changes under it
         val opened = input(catalog(oh(), pa()), phone(paOn), selected = "OH", sheet = true, sheetPack = oh())
         assertEquals("Add Ohio and update Pennsylvania", present(opened).sheet!!.title)
-        assertEquals(b8, present(opened.copy(catalog = behind)).sheet)
+        assertEquals(cantAddSheet, present(opened.copy(catalog = behind)).sheet)
     }
 
     @Test
