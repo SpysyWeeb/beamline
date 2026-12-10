@@ -2,6 +2,7 @@
 package io.github.spysyweeb.beamline.download
 
 import io.github.spysyweeb.beamline.api.data.ArchiveInfo
+import io.github.spysyweeb.beamline.api.data.FolderInstall
 import io.github.spysyweeb.beamline.api.data.InstalledData
 import io.github.spysyweeb.beamline.api.data.PackArchive
 import io.github.spysyweeb.beamline.api.data.PackFolder
@@ -21,6 +22,12 @@ interface PackHandoff {
 
     /** Adds the optional parts in [folder] to the installed pack (JobKind.ADD_OPTIONAL); false as [start]. */
     fun startAddOptional(folder: File, label: String): Boolean
+
+    /** True: [startAll] gives several folders to the installer in one change (InstalledData.installsSeveralFolders). */
+    val several: Boolean get() = false
+
+    /** Starts ONE install of all [installs] (a job of several states, DownloadEngine.startAll); false as [start]. */
+    fun startAll(installs: List<FolderInstall>): Boolean = false
 }
 
 /** P's folder install (InstalledData.startInstallFromFolder): parts are moved. */
@@ -32,6 +39,8 @@ class FolderHandoff(private val installed: InstalledData) : PackHandoff {
         installed.startInstallFromFolder(PackFolder(label, folder.absolutePath), includeOptional)
     override fun startAddOptional(folder: File, label: String): Boolean =
         installed.startAddOptionalParts(PackFolder(label, folder.absolutePath))
+    override val several: Boolean get() = installed.installsSeveralFolders
+    override fun startAll(installs: List<FolderInstall>): Boolean = installed.startInstallFromFolders(installs)
 }
 
 /**

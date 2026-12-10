@@ -9,11 +9,12 @@ import kotlinx.coroutines.flow.StateFlow
 import java.io.File
 
 /**
- * Downloads one state pack at a time into [root] (`<external files>/downloads/`, the volume of the
- * packs folder) and hands it to the installer through [handoff]. Persists everything it needs to
- * go on after process death in `<root>/<pack_id>-<pack_version>/job.json` (section 6.5); the bytes
- * themselves are the truth for progress. UI-free and Android-free: [network] and [freeBytes] come
- * from the platform; [run] is called by the Android service.
+ * Runs one download job at a time into [root] (`<external files>/downloads/`, the volume of the
+ * packs folder): one state pack, or several that are installed together ([startAll]); hands it to
+ * the installer through [handoff]. Persists everything it needs to go on after process death in
+ * the job.json of the job's first pack folder, `<root>/<pack_id>-<pack_version>/job.json`
+ * (section 6.5); the bytes themselves are the truth for progress. UI-free and Android-free:
+ * [network] and [freeBytes] come from the platform; [run] is called by the Android service.
  */
 class DownloadEngine(
     private val root: File,
@@ -44,10 +45,11 @@ class DownloadEngine(
     /**
      * Once per process, before any other call: waits for the installer's first scan
      * (InstalledSet.scanned), reads job.json files, deletes folders of finished or unreadable jobs
-     * and every folder in [root] that is not a job (a FAILED job keeps its job.json until
-     * [dismiss]). A job whose pack is installed
-     * at its pack_version or newer with every part it chose becomes DONE (folder deleted). A job
-     * that was running gets one more death counted: PAUSED(KEEPS_STOPPING) when the count reaches
+     * and every folder in [root] that the one job's record does not name (the record names its own
+     * folder and, for a job of several states, the folders of its other packs; a FAILED job keeps
+     * its job.json until [dismiss]). A job whose packs are all installed at their pack_version or
+     * newer with every part it chose becomes DONE (folders deleted). A job that was running gets
+     * one more death counted: PAUSED(KEEPS_STOPPING) when the count reaches
      * max_deaths_without_progress, else PAUSED(APP_ENDED). The exit reason is not consulted.
      */
     suspend fun recover(): Unit = core.recover()
@@ -58,6 +60,17 @@ class DownloadEngine(
      * unless the installer adds parts and the installed pack has [pack]'s pack_version.
      */
     fun start(pack: CatalogPack, kind: JobKind, includeOptional: Boolean, allowMetered: Boolean, firstRun: Boolean): StartResult = core.start(pack, kind, includeOptional, allowMetered, firstRun)
+
+    /**
+     * Creates ONE job of several states (phase CHECKING) and persists it: [packs] in download order,
+     * each INSTALL or UPDATE with its own house-number choice; the first is the job's own packId,
+     * name and state ([DownloadJob.packs] has them all). Nothing is installed until every pack is
+     * downloaded and checked; then the installer takes them in one change (PackHandoff.startAll).
+     * Before any part is fetched the packs' road builds are compared (UpdateRule.waitsFor; FAILED
+     * OTHER_ROAD_BUILD). Refused: NOT_SUPPORTED with fewer than two packs, a state twice, a kind
+     * other than INSTALL or UPDATE, or a hand-off that cannot take several; else as [start].
+     */
+    fun startAll(packs: List<PackChoice>, allowMetered: Boolean): StartResult = core.startAll(packs, allowMetered)
 
     /**
      * Works on the job until it is DONE, FAILED or PAUSED, or WAITING for TRIP_IN_PROGRESS or
@@ -79,10 +92,10 @@ class DownloadEngine(
     /** "Use mobile data" for this job (WAITING NOT_UNMETERED goes on at once). */
     fun allowMetered(): Unit = core.allowMetered()
 
-    /** Stops and deletes the job folder; [job] becomes null. The UI confirms first. Not possible while READY or INSTALLING (the hand-off has begun; 0.1.44, audit F68). */
+    /** Stops and deletes the job's folders; [job] becomes null. The UI confirms first. Not possible while READY or INSTALLING (the hand-off has begun; 0.1.44, audit F68). */
     fun cancel(): Unit = core.cancel()
 
-    /** Forgets a DONE or FAILED job ([job] becomes null); a FAILED job's folder (job.json only) is deleted. */
+    /** Forgets a DONE or FAILED job ([job] becomes null); what is left of a FAILED job (its job.json, in the first pack's folder) is deleted. */
     fun dismiss(): Unit = core.dismiss()
 
     /** The service got Service.onTimeout (Android 15+): PAUSED(SYSTEM_STOPPED) within a second. */

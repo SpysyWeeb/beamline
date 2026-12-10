@@ -50,6 +50,11 @@ data class CatalogPack(
     val manifest: TransferFile,
     /** In download order: the manifest's parts, small ones first. */
     val parts: List<CatalogPart>,
+    /**
+     * The road build the pack's routing part was cut from (the manifest's parts.routing.graph_build):
+     * the states of a phone must all be of one. Null when the list does not say (written before the key existed).
+     */
+    val graphBuild: String? = null,
 ) {
     fun chosenParts(includeOptional: Boolean): List<CatalogPart> = parts.filter { includeOptional || !it.optional }
 
@@ -115,6 +120,7 @@ object CatalogFormat {
     const val MAX_LICENCE_URL = 200
     const val MAX_NOTICE = 300
     const val MAX_GENERATED_UTC = 32
+    const val MAX_GRAPH_BUILD = 128
 
     /**
      * Parses and checks a catalog (rules in section 2.3 of docs/architecture-downloads.md). Entries this app

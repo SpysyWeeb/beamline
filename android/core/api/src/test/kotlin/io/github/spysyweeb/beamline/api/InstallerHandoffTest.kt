@@ -1,6 +1,7 @@
 package io.github.spysyweeb.beamline.api
 
 import io.github.spysyweeb.beamline.api.data.ArchiveInfo
+import io.github.spysyweeb.beamline.api.data.FolderInstall
 import io.github.spysyweeb.beamline.api.data.InstallStatus
 import io.github.spysyweeb.beamline.api.data.InstalledData
 import io.github.spysyweeb.beamline.api.data.InstalledSet
@@ -62,6 +63,9 @@ class InstallerHandoffTest {
         assertFalse(installer.changesOptionalParts)
         assertFalse(installer.startAddOptionalParts(folder))
         assertEquals("This version of Beamline can't remove house numbers.", runBlocking { installer.removeOptionalParts("us-pa") })
+        assertFalse(installer.installsSeveralFolders)
+        val ohio = PackFolder("Ohio", "/downloads/us-oh-202611152241")
+        assertFalse(installer.startInstallFromFolders(listOf(FolderInstall(folder, includeAddresses = true), FolderInstall(ohio, includeAddresses = false))))
         assertTrue(installer.calls.isEmpty(), "the defaults must not reach the archive install: ${installer.calls}")
     }
 

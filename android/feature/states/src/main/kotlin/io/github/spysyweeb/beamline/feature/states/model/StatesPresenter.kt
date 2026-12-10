@@ -818,7 +818,7 @@ object StatesPresenter {
                 FailReason.LIST_MISMATCH -> JobUi(Texts.DOWNLOAD_FAILED, Texts.disagree(name), null, null, listOf(Action(Texts.CHECK_AGAIN, StatesEvent.CheckAgain), Action(Texts.OK, StatesEvent.Dismiss)))
                 FailReason.REJECTED -> JobUi(Texts.cantInstall(name), Texts.NOTHING_CHANGED, null, null,
                     listOfNotNull(job.detail?.let { Action(Texts.DETAILS, StatesEvent.Details(DetailsOf.JOB)) }, Action(Texts.OK, StatesEvent.Dismiss)))
-                FailReason.NEEDS_NEWER_APP, null -> JobUi(Texts.DOWNLOAD_FAILED, Texts.NEEDS_NEWER_SHEET, null, null, listOf(Action(Texts.USE_FILE, StatesEvent.UseFile), Action(Texts.OK, StatesEvent.Dismiss)))
+                FailReason.NEEDS_NEWER_APP, FailReason.OTHER_ROAD_BUILD, null -> JobUi(Texts.DOWNLOAD_FAILED, Texts.NEEDS_NEWER_SHEET, null, null, listOf(Action(Texts.USE_FILE, StatesEvent.UseFile), Action(Texts.OK, StatesEvent.Dismiss)))
             }.copy(bar = false)
             JobPhase.DONE -> JobUi(Texts.ready(name), "", null, 1f, emptyList())
         }

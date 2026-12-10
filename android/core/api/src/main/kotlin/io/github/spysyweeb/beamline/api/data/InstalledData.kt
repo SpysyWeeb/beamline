@@ -96,6 +96,9 @@ class PackArchive(val label: String, val open: () -> InputStream)
  */
 class PackFolder(val label: String, val dir: String)
 
+/** One folder of [InstalledData.startInstallFromFolders], with its own house-number choice. */
+class FolderInstall(val folder: PackFolder, val includeAddresses: Boolean)
+
 /** What an archive holds, read from its manifest only (nothing copied). */
 data class ArchiveInfo(
     val packId: String,
@@ -170,6 +173,27 @@ interface InstalledData {
      * Returns null when removed, else why not (plain words); refused while changes are held.
      */
     suspend fun removeOptionalParts(packId: String): String? = "This version of Beamline can't remove house numbers."
+
+    /** True when [startInstallFromFolders] is implemented. */
+    val installsSeveralFolders: Boolean get() = false
+
+    /**
+     * Installs several states in ONE change: every folder as [startInstallFromFolder] takes one (its
+     * part files moved in and checked, its own house-number choice), then one routing merge with all
+     * of them and one new generation, so that states of a newer road build replace the states on the
+     * device together. All or nothing, decided by the commit of the routing merge. Before it, a
+     * failure or a cancel moves the files back into their folders and nothing has changed (Failed,
+     * Cancelled). From it on every pack is finished and the result is Done; what the device's
+     * storage does not let finish at once is finished by a later [refresh] (the result is Failed
+     * only when even the committed merge could not be applied yet). After a process end the next
+     * [refresh] does either: it finishes a committed change, or undoes the other and gives the
+     * moved files back to the folders that are still there. The free-space check counts all the
+     * folders at once. Progress and result in [install]: the label is the folders' labels joined
+     * with ", ", the byte counts cover every folder, and Done carries the packs' names joined with
+     * ", ", the first folder's osmSnapshot and every skipped part. False when an install is running,
+     * changes are held, [installs] is empty, or [installsSeveralFolders] is false.
+     */
+    fun startInstallFromFolders(installs: List<FolderInstall>): Boolean = false
 
     fun cancelInstall()
     fun dismissInstallResult()

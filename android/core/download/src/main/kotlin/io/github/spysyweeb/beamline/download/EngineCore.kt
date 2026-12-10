@@ -204,6 +204,8 @@ internal class EngineCore(
         }
     }
 
+    fun startAll(packs: List<PackChoice>, allowMetered: Boolean): StartResult = StartResult.Refused(StartRefusal.NOT_SUPPORTED)
+
     /** A fresh job folder and record (CHECKING); null when the folder cannot be made safely. */
     private fun newActive(pack: CatalogPack, kind: JobKind, includeOptional: Boolean, allowMetered: Boolean, firstRun: Boolean): Active? {
         val folder = File(root, folderName(pack))

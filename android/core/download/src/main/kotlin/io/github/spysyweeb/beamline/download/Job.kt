@@ -12,11 +12,11 @@ enum class JobPhase {
     WAITING,
     /** Inflating a gzip part into its file. */
     UNPACKING,
-    /** Every chosen part is in the job folder and verified; the installer has not taken it yet. */
+    /** Every chosen part of every pack of the job is in its folder and verified; the installer has not taken it yet. */
     READY,
     /** The installer is working on it (its InstallStatus.Running). */
     INSTALLING,
-    /** Installed; the job folder is gone. */
+    /** Installed; the job's folders are gone. */
     DONE,
     /** Stopped with its files kept; see [DownloadJob.pause]. Continued by a tap, or by itself for some reasons (section 5.2). */
     PAUSED,
@@ -69,7 +69,7 @@ enum class PauseReason {
 }
 
 enum class FailReason {
-    /** The server no longer offers this pack and has no newer one of the same id. */
+    /** The server no longer offers this pack and has no newer one of the same id. A job of several states also ends this way when a newer one is listed: it does not switch builds. */
     NO_LONGER_OFFERED,
     /** The pack's manifest.json disagrees with the catalog entry, or its pack_id is installed for another state (found at CHECKING). */
     LIST_MISMATCH,
@@ -77,18 +77,33 @@ enum class FailReason {
     REJECTED,
     /** The pack's manifest version, a part's encoding or a format is newer than this app reads. */
     NEEDS_NEWER_APP,
+    /** The pack's road build is not the build of the states that would stay beside it (found at CHECKING, before any part is fetched, or just before the hand-off): see [DownloadJob.waitsFor]. */
+    OTHER_ROAD_BUILD,
 }
 
 data class JobProgress(
-    /** Bytes of the chosen transfer files on disk now. */
+    /** Bytes of the chosen transfer files on disk now, of every pack of the job. */
     val doneBytes: Long,
-    /** CatalogPack.downloadBytes(includeOptional). */
+    /** CatalogPack.downloadBytes(includeOptional), summed over every pack of the job. */
     val totalBytes: Long,
     /** The part being fetched or unpacked; null between parts. */
     val part: String?,
     /** Average over the last speed_window_s; null while unknown or not moving. */
     val bytesPerSecond: Long?,
 )
+
+/** One state of a job ([DownloadJob.members]). */
+data class JobPack(
+    val packId: String,
+    val name: String,
+    /** USPS code. */
+    val state: String,
+    /** INSTALL for a state the job adds, UPDATE for one it replaces (a job of one state: the job's own kind). */
+    val kind: JobKind,
+)
+
+/** One state for DownloadEngine.startAll: its catalog entry, INSTALL or UPDATE, and its own house-number choice. */
+data class PackChoice(val pack: CatalogPack, val kind: JobKind, val includeOptional: Boolean)
 
 data class DownloadJob(
     val packId: String,
@@ -118,7 +133,19 @@ data class DownloadJob(
     val installStep: InstallStep? = null,
     val installDoneBytes: Long = 0,
     val installTotalBytes: Long = 0,
-)
+    /**
+     * A job of several states (DownloadEngine.startAll): every one, in download order; the first is
+     * this job's own packId, name, state and kind. Empty for a job of one state. [progress] and the
+     * install byte counts cover all of them.
+     */
+    val packs: List<JobPack> = emptyList(),
+    /** With FAILED(OTHER_ROAD_BUILD): the names of the states the job would have to wait for, sorted; may be empty. */
+    val waitsFor: List<String> = emptyList(),
+) {
+    /** Every state of the job: [packs], or this job's own one. */
+    val members: List<JobPack>
+        get() = packs.ifEmpty { listOf(JobPack(packId, name, state, kind)) }
+}
 
 enum class StartRefusal {
     /** No catalog address in this build. */
@@ -127,7 +154,7 @@ enum class StartRefusal {
     ANOTHER_JOB,
     /** The entry is in Catalog.unusable. */
     NEEDS_NEWER_APP,
-    /** ADD_OPTIONAL while the installer cannot add parts, or the installed build differs from the entry. */
+    /** ADD_OPTIONAL while the installer cannot add parts, or the installed build differs from the entry. startAll: fewer than two packs, a state twice, a kind other than INSTALL or UPDATE, or a hand-off that cannot take several. */
     NOT_SUPPORTED,
 }
 

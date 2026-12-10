@@ -40,6 +40,36 @@ object Space {
         return need(r, largestGzip(parts), onDiskBytes, marginBytes, install)
     }
 
+    /**
+     * [estimate] for a job of several packs (the parts are moved): every pack's parts beside the old
+     * packs until the switch, and one new routing set as large as the one on the phone plus every
+     * new routing part (an upper bound, as for one update).
+     */
+    fun estimateAll(packs: List<PackChoice>, routingSetBytes: Long, onDiskBytes: Long, marginBytes: Long): Long {
+        val parts = packs.map { parts(it.pack, it.kind, it.includeOptional) }
+        val r = packs.sumOf { it.pack.manifest.bytes } + parts.sumOf { p -> p.sumOf { it.bytes } }
+        val routing = parts.sumOf { p -> p.filter { it.name == "routing" }.sumOf { it.bytes } }
+        // as [estimate]: a new routing set is written only when a routing part is fetched
+        val newRoutingSet = if (routing > 0) routingSetBytes + routing else 0
+        return need(r, parts.maxOfOrNull { largestGzip(it) } ?: 0, onDiskBytes, marginBytes, newRoutingSet + marginBytes)
+    }
+
+    /**
+     * [exact] for a job of several packs: [infos] in the order of [packs]. What the installer needs
+     * beyond one pack's own parts and routing part (the set on the phone, its reserves, its margin)
+     * is the same for every pack and is counted once.
+     */
+    fun exactAll(packs: List<PackChoice>, onDiskBytes: Long, marginBytes: Long, infos: List<ArchiveInfo>): Long {
+        val parts = packs.map { parts(it.pack, it.kind, it.includeOptional) }
+        val each = packs.indices.map { i -> packs[i].pack.manifest.bytes + parts[i].sumOf { it.bytes } }
+        val routing = parts.map { p -> p.filter { it.name == "routing" }.sumOf { it.bytes } }
+        val beyond = packs.indices.maxOfOrNull { i ->
+            val installerNeed = infos[i].neededBytes - if (packs[i].includeOptional) 0 else (infos[i].addressesBytes ?: 0)
+            maxOf(0, installerNeed - each[i] - routing[i])
+        } ?: 0
+        return need(each.sum(), parts.maxOfOrNull { largestGzip(it) } ?: 0, onDiskBytes, marginBytes, beyond + routing.sum())
+    }
+
     private fun largestGzip(parts: List<CatalogPart>): Long =
         parts.filter { it.transfer.encoding == "gzip" }.maxOfOrNull { it.transfer.bytes } ?: 0
 

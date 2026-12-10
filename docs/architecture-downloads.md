@@ -1172,6 +1172,11 @@ data class CatalogPack(
     val manifest: TransferFile,
     /** In download order: the manifest's parts, small ones first. */
     val parts: List<CatalogPart>,
+    /**
+     * The road build the pack's routing part was cut from (the manifest's parts.routing.graph_build):
+     * the states of a phone must all be of one. Null when the list does not say (written before the key existed).
+     */
+    val graphBuild: String? = null,
 ) {
     fun chosenParts(includeOptional: Boolean): List<CatalogPart> = parts.filter { includeOptional || !it.optional }
 
@@ -1237,6 +1242,7 @@ object CatalogFormat {
     const val MAX_LICENCE_URL = 200
     const val MAX_NOTICE = 300
     const val MAX_GENERATED_UTC = 32
+    const val MAX_GRAPH_BUILD = 128
 
     /**
      * Parses and checks a catalog (rules in section 2.3 of docs/architecture-downloads.md). Entries this app
@@ -1575,11 +1581,11 @@ enum class JobPhase {
     WAITING,
     /** Inflating a gzip part into its file. */
     UNPACKING,
-    /** Every chosen part is in the job folder and verified; the installer has not taken it yet. */
+    /** Every chosen part of every pack of the job is in its folder and verified; the installer has not taken it yet. */
     READY,
     /** The installer is working on it (its InstallStatus.Running). */
     INSTALLING,
-    /** Installed; the job folder is gone. */
+    /** Installed; the job's folders are gone. */
     DONE,
     /** Stopped with its files kept; see [DownloadJob.pause]. Continued by a tap, or by itself for some reasons (section 5.2). */
     PAUSED,
@@ -1632,7 +1638,7 @@ enum class PauseReason {
 }
 
 enum class FailReason {
-    /** The server no longer offers this pack and has no newer one of the same id. */
+    /** The server no longer offers this pack and has no newer one of the same id. A job of several states also ends this way when a newer one is listed: it does not switch builds. */
     NO_LONGER_OFFERED,
     /** The pack's manifest.json disagrees with the catalog entry, or its pack_id is installed for another state (found at CHECKING). */
     LIST_MISMATCH,
@@ -1640,18 +1646,33 @@ enum class FailReason {
     REJECTED,
     /** The pack's manifest version, a part's encoding or a format is newer than this app reads. */
     NEEDS_NEWER_APP,
+    /** The pack's road build is not the build of the states that would stay beside it (found at CHECKING, before any part is fetched, or just before the hand-off): see [DownloadJob.waitsFor]. */
+    OTHER_ROAD_BUILD,
 }
 
 data class JobProgress(
-    /** Bytes of the chosen transfer files on disk now. */
+    /** Bytes of the chosen transfer files on disk now, of every pack of the job. */
     val doneBytes: Long,
-    /** CatalogPack.downloadBytes(includeOptional). */
+    /** CatalogPack.downloadBytes(includeOptional), summed over every pack of the job. */
     val totalBytes: Long,
     /** The part being fetched or unpacked; null between parts. */
     val part: String?,
     /** Average over the last speed_window_s; null while unknown or not moving. */
     val bytesPerSecond: Long?,
 )
+
+/** One state of a job ([DownloadJob.members]). */
+data class JobPack(
+    val packId: String,
+    val name: String,
+    /** USPS code. */
+    val state: String,
+    /** INSTALL for a state the job adds, UPDATE for one it replaces (a job of one state: the job's own kind). */
+    val kind: JobKind,
+)
+
+/** One state for DownloadEngine.startAll: its catalog entry, INSTALL or UPDATE, and its own house-number choice. */
+data class PackChoice(val pack: CatalogPack, val kind: JobKind, val includeOptional: Boolean)
 
 data class DownloadJob(
     val packId: String,
@@ -1681,7 +1702,19 @@ data class DownloadJob(
     val installStep: InstallStep? = null,
     val installDoneBytes: Long = 0,
     val installTotalBytes: Long = 0,
-)
+    /**
+     * A job of several states (DownloadEngine.startAll): every one, in download order; the first is
+     * this job's own packId, name, state and kind. Empty for a job of one state. [progress] and the
+     * install byte counts cover all of them.
+     */
+    val packs: List<JobPack> = emptyList(),
+    /** With FAILED(OTHER_ROAD_BUILD): the names of the states the job would have to wait for, sorted; may be empty. */
+    val waitsFor: List<String> = emptyList(),
+) {
+    /** Every state of the job: [packs], or this job's own one. */
+    val members: List<JobPack>
+        get() = packs.ifEmpty { listOf(JobPack(packId, name, state, kind)) }
+}
 
 enum class StartRefusal {
     /** No catalog address in this build. */
@@ -1690,7 +1723,7 @@ enum class StartRefusal {
     ANOTHER_JOB,
     /** The entry is in Catalog.unusable. */
     NEEDS_NEWER_APP,
-    /** ADD_OPTIONAL while the installer cannot add parts, or the installed build differs from the entry. */
+    /** ADD_OPTIONAL while the installer cannot add parts, or the installed build differs from the entry. startAll: fewer than two packs, a state twice, a kind other than INSTALL or UPDATE, or a hand-off that cannot take several. */
     NOT_SUPPORTED,
 }
 
@@ -1712,11 +1745,12 @@ import kotlinx.coroutines.flow.StateFlow
 import java.io.File
 
 /**
- * Downloads one state pack at a time into [root] (`<external files>/downloads/`, the volume of the
- * packs folder) and hands it to the installer through [handoff]. Persists everything it needs to
- * go on after process death in `<root>/<pack_id>-<pack_version>/job.json` (section 6.5); the bytes
- * themselves are the truth for progress. UI-free and Android-free: [network] and [freeBytes] come
- * from the platform; [run] is called by the Android service.
+ * Runs one download job at a time into [root] (`<external files>/downloads/`, the volume of the
+ * packs folder): one state pack, or several that are installed together ([startAll]); hands it to
+ * the installer through [handoff]. Persists everything it needs to go on after process death in
+ * the job.json of the job's first pack folder, `<root>/<pack_id>-<pack_version>/job.json`
+ * (section 6.5); the bytes themselves are the truth for progress. UI-free and Android-free:
+ * [network] and [freeBytes] come from the platform; [run] is called by the Android service.
  */
 class DownloadEngine(
     private val root: File,
@@ -1744,10 +1778,11 @@ class DownloadEngine(
     /**
      * Once per process, before any other call: waits for the installer's first scan
      * (InstalledSet.scanned), reads job.json files, deletes folders of finished or unreadable jobs
-     * and every folder in [root] that is not a job (a FAILED job keeps its job.json until
-     * [dismiss]). A job whose pack is installed
-     * at its pack_version or newer with every part it chose becomes DONE (folder deleted). A job
-     * that was running gets one more death counted: PAUSED(KEEPS_STOPPING) when the count reaches
+     * and every folder in [root] that the one job's record does not name (the record names its own
+     * folder and, for a job of several states, the folders of its other packs; a FAILED job keeps
+     * its job.json until [dismiss]). A job whose packs are all installed at their pack_version or
+     * newer with every part it chose becomes DONE (folders deleted). A job that was running gets
+     * one more death counted: PAUSED(KEEPS_STOPPING) when the count reaches
      * max_deaths_without_progress, else PAUSED(APP_ENDED). The exit reason is not consulted.
      */
     suspend fun recover(): Unit = TODO("track G")
@@ -1758,6 +1793,17 @@ class DownloadEngine(
      * unless the installer adds parts and the installed pack has [pack]'s pack_version.
      */
     fun start(pack: CatalogPack, kind: JobKind, includeOptional: Boolean, allowMetered: Boolean, firstRun: Boolean): StartResult = TODO("track G")
+
+    /**
+     * Creates ONE job of several states (phase CHECKING) and persists it: [packs] in download order,
+     * each INSTALL or UPDATE with its own house-number choice; the first is the job's own packId,
+     * name and state ([DownloadJob.packs] has them all). Nothing is installed until every pack is
+     * downloaded and checked; then the installer takes them in one change (PackHandoff.startAll).
+     * Before any part is fetched the packs' road builds are compared (UpdateRule.waitsFor; FAILED
+     * OTHER_ROAD_BUILD). Refused: NOT_SUPPORTED with fewer than two packs, a state twice, a kind
+     * other than INSTALL or UPDATE, or a hand-off that cannot take several; else as [start].
+     */
+    fun startAll(packs: List<PackChoice>, allowMetered: Boolean): StartResult = TODO("track G")
 
     /**
      * Works on the job until it is DONE, FAILED or PAUSED, or WAITING for TRIP_IN_PROGRESS or
@@ -1779,10 +1825,10 @@ class DownloadEngine(
     /** "Use mobile data" for this job (WAITING NOT_UNMETERED goes on at once). */
     fun allowMetered(): Unit = TODO("track G")
 
-    /** Stops and deletes the job folder; [job] becomes null. The UI confirms first. Not possible while READY or INSTALLING (the hand-off has begun; 0.1.44, audit F68). */
+    /** Stops and deletes the job's folders; [job] becomes null. The UI confirms first. Not possible while READY or INSTALLING (the hand-off has begun; 0.1.44, audit F68). */
     fun cancel(): Unit = TODO("track G")
 
-    /** Forgets a DONE or FAILED job ([job] becomes null); a FAILED job's folder (job.json only) is deleted. */
+    /** Forgets a DONE or FAILED job ([job] becomes null); what is left of a FAILED job (its job.json, in the first pack's folder) is deleted. */
     fun dismiss(): Unit = TODO("track G")
 
     /** The service got Service.onTimeout (Android 15+): PAUSED(SYSTEM_STOPPED) within a second. */
@@ -1795,6 +1841,7 @@ class DownloadEngine(
 package io.github.spysyweeb.beamline.download
 
 import io.github.spysyweeb.beamline.api.data.ArchiveInfo
+import io.github.spysyweeb.beamline.api.data.FolderInstall
 import io.github.spysyweeb.beamline.api.data.InstalledData
 import io.github.spysyweeb.beamline.api.data.PackArchive
 import io.github.spysyweeb.beamline.api.data.PackFolder
@@ -1814,6 +1861,12 @@ interface PackHandoff {
 
     /** Adds the optional parts in [folder] to the installed pack (JobKind.ADD_OPTIONAL); false as [start]. */
     fun startAddOptional(folder: File, label: String): Boolean
+
+    /** True: [startAll] gives several folders to the installer in one change (InstalledData.installsSeveralFolders). */
+    val several: Boolean get() = false
+
+    /** Starts ONE install of all [installs] (a job of several states, DownloadEngine.startAll); false as [start]. */
+    fun startAll(installs: List<FolderInstall>): Boolean = false
 }
 
 /** P's folder install (InstalledData.startInstallFromFolder): parts are moved. */
@@ -1825,6 +1878,8 @@ class FolderHandoff(private val installed: InstalledData) : PackHandoff {
         installed.startInstallFromFolder(PackFolder(label, folder.absolutePath), includeOptional)
     override fun startAddOptional(folder: File, label: String): Boolean =
         installed.startAddOptionalParts(PackFolder(label, folder.absolutePath))
+    override val several: Boolean get() = installed.installsSeveralFolders
+    override fun startAll(installs: List<FolderInstall>): Boolean = installed.startInstallFromFolders(installs)
 }
 
 /**
@@ -1902,6 +1957,36 @@ object Space {
         return need(r, largestGzip(parts), onDiskBytes, marginBytes, install)
     }
 
+    /**
+     * [estimate] for a job of several packs (the parts are moved): every pack's parts beside the old
+     * packs until the switch, and one new routing set as large as the one on the phone plus every
+     * new routing part (an upper bound, as for one update).
+     */
+    fun estimateAll(packs: List<PackChoice>, routingSetBytes: Long, onDiskBytes: Long, marginBytes: Long): Long {
+        val parts = packs.map { parts(it.pack, it.kind, it.includeOptional) }
+        val r = packs.sumOf { it.pack.manifest.bytes } + parts.sumOf { p -> p.sumOf { it.bytes } }
+        val routing = parts.sumOf { p -> p.filter { it.name == "routing" }.sumOf { it.bytes } }
+        // as [estimate]: a new routing set is written only when a routing part is fetched
+        val newRoutingSet = if (routing > 0) routingSetBytes + routing else 0
+        return need(r, parts.maxOfOrNull { largestGzip(it) } ?: 0, onDiskBytes, marginBytes, newRoutingSet + marginBytes)
+    }
+
+    /**
+     * [exact] for a job of several packs: [infos] in the order of [packs]. What the installer needs
+     * beyond one pack's own parts and routing part (the set on the phone, its reserves, its margin)
+     * is the same for every pack and is counted once.
+     */
+    fun exactAll(packs: List<PackChoice>, onDiskBytes: Long, marginBytes: Long, infos: List<ArchiveInfo>): Long {
+        val parts = packs.map { parts(it.pack, it.kind, it.includeOptional) }
+        val each = packs.indices.map { i -> packs[i].pack.manifest.bytes + parts[i].sumOf { it.bytes } }
+        val routing = parts.map { p -> p.filter { it.name == "routing" }.sumOf { it.bytes } }
+        val beyond = packs.indices.maxOfOrNull { i ->
+            val installerNeed = infos[i].neededBytes - if (packs[i].includeOptional) 0 else (infos[i].addressesBytes ?: 0)
+            maxOf(0, installerNeed - each[i] - routing[i])
+        } ?: 0
+        return need(each.sum(), parts.maxOfOrNull { largestGzip(it) } ?: 0, onDiskBytes, marginBytes, beyond + routing.sum())
+    }
+
     private fun largestGzip(parts: List<CatalogPart>): Long =
         parts.filter { it.transfer.encoding == "gzip" }.maxOfOrNull { it.transfer.bytes } ?: 0
 
@@ -1916,6 +2001,121 @@ need = 1,033.8 + max(440.4, 834.4) = **1.87 GB** free before starting ("Needs ab
 free"). With the stand-in (copies) it would be 1,033.8 + 1,033.8 + 634.4 + 200 = 2.90 GB. The same
 pack added when a merged tile set of 634.4 MB is already on the phone: I = 634.4 + 634.4 + 200 =
 1,468.9 MB, need = **2.50 GB**.
+
+```kotlin
+// FILE: core/download/src/main/kotlin/io/github/spysyweeb/beamline/download/UpdateRule.kt
+package io.github.spysyweeb.beamline.download
+
+import io.github.spysyweeb.beamline.api.data.InstalledSet
+import io.github.spysyweeb.beamline.api.data.PackInfo
+
+/** An installed pack and the newer entry of the list. */
+data class PackUpdate(val pack: PackInfo, val entry: CatalogPack)
+
+/** What the list offers the states on this phone (section 1.3). */
+sealed interface UpdateOffer {
+    /** Nothing newer. */
+    data object None : UpdateOffer
+
+    /** Each of [updates] alone, by the Update sheet of 1.3: one state has a newer pack, or the installer takes one folder at a time. */
+    data class Alone(val updates: List<PackUpdate>) : UpdateOffer
+
+    /**
+     * Two or more states with a newer pack, updated in one job (DownloadEngine.startAll); sorted by name.
+     * [alsoAlone]: the newer packs are of the phone's own road build, so each state can still be updated
+     * alone, as before; false: only together (another road build, or the list names none).
+     */
+    data class Together(val updates: List<PackUpdate>, val alsoAlone: Boolean) : UpdateOffer
+
+    /** Newer packs exist ([held]) but none is offered: [waitsFor] (sorted by name) have no pack of the others' road build yet. */
+    data class Waits(val waitsFor: List<PackInfo>, val held: List<PackUpdate>) : UpdateOffer
+}
+
+/** What Download starts for a state that is not on this phone. */
+sealed interface AddOffer {
+    /** The state alone, as before. */
+    data object Alone : AddOffer
+
+    /** The state and, in the same job, the newer pack of every state on this phone (sorted by name). */
+    data class WithUpdates(val updates: List<PackUpdate>) : AddOffer
+
+    /** Its road build is not the phone's, and the phone's states cannot move to it now: no download. */
+    data object NotThisWeek : AddOffer
+}
+
+/** One pack of a job for [UpdateRule.waitsFor]; [build] is null when neither its manifest.json nor its entry names one. */
+data class MemberBuild(val name: String, val packVersion: Long, val build: String?)
+
+/**
+ * Which states are updated, alone or together, and what adding a state takes: one rule for the States
+ * screen and the engine. The routing set of a phone holds packs of one road build (graph_build), so a
+ * state moves to another build only together with every other state in the set. A build is unknown
+ * when a list entry does not carry graph_build (a list written before the key existed).
+ */
+object UpdateRule {
+    /** A catalog entry newer than the installed pack (1.3): a higher pack_version; for a pack without one, a later osm_snapshot. */
+    fun isNewer(entry: CatalogPack, pack: PackInfo): Boolean =
+        pack.packVersion?.let { entry.packVersion > it } ?: (entry.osmSnapshot > pack.osmSnapshot)
+
+    /**
+     * [packs]: the list's usable entries. [together]: the installer takes several folders in one change
+     * (PackHandoff.several); false gives what the app did before, every newer pack alone.
+     */
+    fun updates(packs: List<CatalogPack>, installed: InstalledSet, together: Boolean): UpdateOffer {
+        val newer = installed.packs.mapNotNull { p ->
+            packs.firstOrNull { it.state == p.state && it.id == p.packId }?.takeIf { isNewer(it, p) }?.let { PackUpdate(p, it) }
+        }.sortedBy { it.pack.name }
+        if (newer.isEmpty()) return UpdateOffer.None
+        if (!together) return UpdateOffer.Alone(newer)
+        // the build the phone would move to: that of the newest entry that names one
+        val target = newer.filter { it.entry.graphBuild != null }.maxByOrNull { it.entry.packVersion }?.entry?.graphBuild
+        val phone = installed.routing?.graphBuild
+        val waits = if (target == null) emptyList() else installed.packs.filter { p ->
+            val u = newer.firstOrNull { it.pack.packId == p.packId }
+            // a newer pack of another build, or of none named beside one that is: not the others' build;
+            // nothing newer: what it has must be the target already
+            if (u != null) u.entry.graphBuild != target else p.inRoutingSet && phone != null && phone != target
+        }.sortedBy { it.name }
+        return when {
+            waits.isNotEmpty() -> UpdateOffer.Waits(waits, newer)
+            newer.size == 1 -> UpdateOffer.Alone(newer)
+            // no state waits, so every newer entry names the target: on the phone's own build each could go alone
+            else -> UpdateOffer.Together(newer, alsoAlone = target != null && target == phone)
+        }
+    }
+
+    /**
+     * [entry]: the list's entry of a state that is not on this phone. An unknown build is offered alone,
+     * and so is every state when [together] is false (what the app did before): the engine looks at
+     * CHECKING and refuses a mixed build before any part is fetched.
+     */
+    fun adding(entry: CatalogPack, packs: List<CatalogPack>, installed: InstalledSet, together: Boolean): AddOffer {
+        val phone = installed.routing?.graphBuild
+        val build = entry.graphBuild
+        val beside = installed.packs.filter { it.inRoutingSet }
+        if (!together || beside.isEmpty() || phone == null || build == null || build == phone) return AddOffer.Alone
+        val updates = beside.map { p ->
+            packs.firstOrNull { it.state == p.state && it.id == p.packId && it.graphBuild == build && isNewer(it, p) }?.let { PackUpdate(p, it) }
+        }
+        return if (updates.all { it != null }) AddOffer.WithUpdates(updates.filterNotNull().sortedBy { it.pack.name }) else AddOffer.NotThisWeek
+    }
+
+    /**
+     * The engine's check at CHECKING, before any part is fetched, and again before the hand-off.
+     * [members]: the job's packs; [phone]: the road build of the installed routing set, null without one;
+     * [rest]: the names of the installed states in that set that the job does not replace. Returns the
+     * names the job would have to wait for, sorted; empty when the builds allow the install (a pack
+     * of unknown build is let through: the installer decides, as before).
+     */
+    fun waitsFor(members: List<MemberBuild>, phone: String?, rest: List<String>): List<String> {
+        val known = members.filter { it.build != null }
+        val target = known.maxByOrNull { it.packVersion }?.build ?: return emptyList()
+        val behind = known.filter { it.build != target }.map { it.name }
+        if (behind.isNotEmpty()) return behind.sorted()
+        return if (phone != null && phone != target) rest.sorted() else emptyList()
+    }
+}
+```
 
 ### 6.4 The download state machine
 
@@ -2065,6 +2265,40 @@ class PackFolder(val label: String, val dir: String)
      * Returns null when removed, else why not (plain words); refused while changes are held.
      */
     suspend fun removeOptionalParts(packId: String): String? = "This version of Beamline can't remove house numbers."
+```
+
+One folder of an install of several states, with its own house-number choice:
+
+```kotlin
+// EXCERPT: core/api/src/main/kotlin/io/github/spysyweeb/beamline/api/data/InstalledData.kt
+/** One folder of [InstalledData.startInstallFromFolders], with its own house-number choice. */
+class FolderInstall(val folder: PackFolder, val includeAddresses: Boolean)
+```
+
+The install of several states in one change, and the flag that says an installer has it:
+
+```kotlin
+// EXCERPT: core/api/src/main/kotlin/io/github/spysyweeb/beamline/api/data/InstalledData.kt
+    /** True when [startInstallFromFolders] is implemented. */
+    val installsSeveralFolders: Boolean get() = false
+
+    /**
+     * Installs several states in ONE change: every folder as [startInstallFromFolder] takes one (its
+     * part files moved in and checked, its own house-number choice), then one routing merge with all
+     * of them and one new generation, so that states of a newer road build replace the states on the
+     * device together. All or nothing, decided by the commit of the routing merge. Before it, a
+     * failure or a cancel moves the files back into their folders and nothing has changed (Failed,
+     * Cancelled). From it on every pack is finished and the result is Done; what the device's
+     * storage does not let finish at once is finished by a later [refresh] (the result is Failed
+     * only when even the committed merge could not be applied yet). After a process end the next
+     * [refresh] does either: it finishes a committed change, or undoes the other and gives the
+     * moved files back to the folders that are still there. The free-space check counts all the
+     * folders at once. Progress and result in [install]: the label is the folders' labels joined
+     * with ", ", the byte counts cover every folder, and Done carries the packs' names joined with
+     * ", ", the first folder's osmSnapshot and every skipped part. False when an install is running,
+     * changes are held, [installs] is empty, or [installsSeveralFolders] is false.
+     */
+    fun startInstallFromFolders(installs: List<FolderInstall>): Boolean = false
 ```
 
 (The excerpts show the changes. The whole file is the `// FILE:` block of `InstalledData.kt` in
