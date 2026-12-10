@@ -1150,8 +1150,17 @@ not break across two lines in the banner; the results view shows at most the 20 
     far under the 2 GB a release file may have. The publish machine had 123 GB free and fetched about
     30 GB. 48 states planned all five of their generated routes; Michigan, Utah and Idaho four, each
     because one of the places lies more than 500 m from a road. So the second stage is done: each of
-    the 51 states passes a whole build, alone and all together, that publishes nothing. Not tried
-    yet: a real publish.
+    the 51 states passes a whole build, alone and all together, that publishes nothing. (12)
+    Publishing step 1, 2026-12-10, on the owner's yes of 2026-12-07: the new build went onto `main`
+    here and in the packs repository, and one run published Pennsylvania alone through the new
+    publish job. Every job passed in 39 minutes (the extract fetched at the first try, the road graph
+    6 minutes, the state job 17, the publish under half a minute for its 17 commands). The pack is
+    1,290 MB on a phone and 677 MB to download, as the week before; the newest two builds stay
+    published. The phone catalog and the comma catalog before and after have the same shape: only
+    the week's values differ (serial, time, version, day, sizes, hashes). On an emulator the app
+    found the update, downloaded and installed it, and search, house numbers and a route work with
+    the new pack. The same check showed an older fault of the app (item 61). The scheduled run of
+    Monday 2026-12-14 is the first weekly run of the new build.
     *The owner's answers of 2026-12-04, on the questions the build left open:* one road graph for
     all states, if it fits (above); an app item to update all of a phone's states in one step
     (item 60); when a state fails, the other states are still published that week; house numbers
@@ -1574,8 +1583,27 @@ not break across two lines in the banner; the results view shows at most the 20 
     again. In a week in which one of the two states kept last week's pack, even that leaves the phone
     with one state. Wanted: one action that updates every installed state together, and that keeps
     what works, saying why, when the catalog does not offer all of them in one road build. It matters
-    from the day a second state is published. Not designed, not built; the design goes to the owner
-    first.
+    from the day a second state is published. The owner agreed to its behaviour on 2026-12-07: one
+    "Update all" with the total size, and a phone with one state sees what it sees today; all states
+    are downloaded first and switched in one step, the maps on the phone work until then and the
+    switch waits for a trip's end; in a week in which one of the phone's states got no new build, no
+    update is offered and the screen names the state it waits for; adding a state while the phone's
+    states are a build behind updates them in the same step, and a new state that is itself behind
+    is refused before any download; the catalog says which road build each pack comes from, so
+    nothing is downloaded in vain; the new packs lie beside the old ones until the switch and the
+    app says first how much space that takes. Being built, for the app version before a second
+    state is published.
+
+61. **After a state is updated, the map reads the new file wrongly until the app is restarted**
+    (found 2026-12-10 by the emulator check of the first pack from the new weekly build; the fault
+    is the app's and is older than that build). When an update is installed while the app is
+    running, the map keeps what it had already drawn, but every map tile it reads afterwards fails
+    to draw, so ground not yet seen stays empty or coarse; search, house numbers and routing use the
+    new pack at once. Restarting the app cures it. Seen on 0.1.44 and on a build before it. Why, as
+    far as read: a state's map file keeps its place and name through an update, the app skips a
+    map style that reads the same as the one shown, and nothing tells the map that the file behind
+    it is a new one. Not fixed yet. It lies on the path of item 60, which switches several states at
+    once.
 
 ## Later (not the next round)
 
