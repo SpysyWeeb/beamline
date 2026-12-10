@@ -252,6 +252,47 @@ object Texts {
     fun keepsWorking(name: String) = "Your $name keeps working until the update is installed."
     const val HOUSE_NUMBERS_DASH = "House numbers — "
 
+    // --- the states of a phone updated together
+    /** "Ohio", "Ohio and Pennsylvania", "Ohio, Pennsylvania and New York": every name. */
+    fun list(names: List<String>): String =
+        if (names.size <= 1) names.firstOrNull() ?: "" else names.dropLast(1).joinToString(", ") + " and " + names.last()
+    /** [list] up to three names, else "4 states". */
+    fun states(names: List<String>): String = if (names.size <= 3) list(names) else "${names.size} states"
+    const val UPDATE_ALL = "Update all"
+    fun updatesTogether(count: Int, download: Long) = "New map data for $count states · ${size(download)} download"
+    const val UPDATED_TOGETHER = "The states on this phone are updated together."
+    fun updateEach(name: String, snapshot: String, download: Long) = "$name · data from ${date(snapshot)} · ${size(download)}"
+    const val KEEP_WORKING_ALL = "Your states keep working until the update is installed."
+    fun spaceForAll(need: Long, free: Long) = "Needs about ${space(need)} free. Free now: ${space(free)}."
+    const val PRIVACY_ALL = "Downloading tells the download server your IP address and which states you chose. Nothing else is sent."
+    /** The "waiting for" sentences name every state ([list]), however many. */
+    fun updateWaits(names: List<String>) = "The update is waiting for ${list(names)}."
+    fun updateWaitsWhy(names: List<String>) = "States on this phone are updated together, and new map data for ${list(names)} isn't out yet."
+    /** The card's and the notification's title. */
+    fun updateWaitsTitle(names: List<String>) = "The update is waiting for ${list(names)}"
+    const val UPDATE_WAITS_TITLE = "The update has to wait"
+    const val UPDATE_WAITS_WHY = "States on this phone are updated together, and new map data isn't out yet for all of them."
+    fun addAndUpdate(name: String, updated: List<String>) = "Add $name and update ${states(updated)}"
+    fun olderRoadData(updated: List<String>) = when {
+        updated.size == 1 -> "${updated[0]} on this phone has older road data, so it is updated in the same step."
+        updated.size <= 3 -> "${list(updated)} on this phone have older road data, so they are updated in the same step."
+        else -> "The ${states(updated)} on this phone have older road data, so they are updated in the same step."
+    }
+    fun houseNumbersFor(name: String) = "House numbers for $name"
+    fun cantAddThisWeek(name: String) = "$name can't be added this week."
+    /** The card's and the notification's title. */
+    fun cantAddTitle(name: String) = "$name can't be added this week"
+    const val OTHER_ROAD_DATA = "Its road data is a different version from the one on this phone, and the two can't be mixed. Check the list again in a few days."
+    fun downloadedAll(names: String) = "$names are downloaded"
+    const val AFTER_TRIP_ALL = "They will be installed when your trip ends."
+    const val AFTER_OTHER_INSTALL_ALL = "They will be installed when the other install has finished."
+    fun needFree(names: String, need: Long, free: Long) = "$names need ${space(need)} free. This phone has ${space(free)} free."
+    fun stayAsTheyAre(names: String) = "$names stay on this phone as they are."
+    fun readyAll(names: String) = "$names are ready."
+    fun readyNotificationAll(names: String) = "$names are ready"
+    fun chipFailedAll(names: String) = "$names weren't installed"
+    fun othersDownloading(names: String) = "One download at a time. $names are downloading."
+
     // --- 1.4 using a file
     fun fromFile(file: String, snapshot: String) = "From $file, OpenStreetMap data of ${date(snapshot)}."
     fun fileNeeds(need: Long, free: Long) = "Needs ${space(need)} free. Free now: ${space(free)}."

@@ -251,12 +251,13 @@ internal fun StatesScreenImpl(getPacks: GetPacks, mode: StatesMode, onClose: () 
             StatesEvent.CloseDialog -> core.screen.update { it.copy(dialog = null, chooser = null) }
             is StatesEvent.ShowOnMap -> {
                 core.showOnMapRequest(e.packId)
-                core.screen.update { it.copy(readyPackId = null) }
+                core.screen.update { it.ready(null) }
                 onClose()
             }
             is StatesEvent.CloseBanner -> core.screen.update { it.closeBanner(e.ready) }
             StatesEvent.InstallFile -> core.installFile(firstRun = mode == StatesMode.FIRST_RUN)
             StatesEvent.DismissFileProblem -> core.fileProblemDismissed()
+            StatesEvent.UpdateAll -> core.openUpdateAll()
             // P13: the top bar's Back arrow closes the screen as system Back does
             StatesEvent.Back -> onClose()
         }

@@ -83,6 +83,19 @@ class ListEntriesTest {
         assertEquals(listOf("RI", "CT", "MA", "NY").sorted(), ui.notAvailable.map { it.code }.sorted())
     }
 
+    /** The card of the states updated together sits under "On this phone", before its rows; nothing above it moves. */
+    @Test
+    fun theUpdateAllCardSitsBetweenTheTitleAndTheRows() {
+        val ui = ui().copy(updateAll = BannerUi("New map data for 2 states · 1.1 GB download", action = Action("Update all", StatesEvent.UpdateAll)))
+        val entries = listEntries(ui, withMap = true)
+        assertEquals(
+            listOf("map", "search", "no-match", "title-On this phone", "update-all", "row-on-phone-PA", "title-Add a state"),
+            entries.map { it.key }.take(7),
+        )
+        assertEquals(ui.updateAll, (entries.single { it.key == "update-all" } as ListEntry.Banner).banner)
+        assertEquals(8, rowIndex(entries, "OH"))
+    }
+
     @Test
     fun aSearchThatMatchesNothingPutsItsLineUnderTheField() {
         val keys = listEntries(ui("zz"), withMap = true).map { it.key }

@@ -1,18 +1,29 @@
 package io.github.spysyweeb.beamline.feature.states
 
+import android.content.res.Configuration
+import android.view.ContextThemeWrapper
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasScrollToIndexAction
@@ -25,16 +36,29 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.spysyweeb.beamline.api.data.InstalledSet
+import io.github.spysyweeb.beamline.download.CatalogState
 import io.github.spysyweeb.beamline.feature.states.StatesTestInputs.downloading
+import io.github.spysyweeb.beamline.feature.states.StatesTestInputs.fourInstalled
+import io.github.spysyweeb.beamline.feature.states.StatesTestInputs.newer
+import io.github.spysyweeb.beamline.feature.states.StatesTestInputs.newerFour
 import io.github.spysyweeb.beamline.feature.states.StatesTestInputs.paInstalled
 import io.github.spysyweeb.beamline.feature.states.StatesTestInputs.shapes
+import io.github.spysyweeb.beamline.feature.states.StatesTestInputs.twoInstalled
 import io.github.spysyweeb.beamline.feature.states.StatesTestInputs.ui
+import io.github.spysyweeb.beamline.feature.states.model.SheetKind
+import io.github.spysyweeb.beamline.feature.states.model.SheetUi
 import io.github.spysyweeb.beamline.feature.states.model.StatesEvent
 import io.github.spysyweeb.beamline.feature.states.model.StatesUi
 import io.github.spysyweeb.beamline.feature.states.model.Texts
@@ -274,8 +298,132 @@ class StatesScreenLayoutTest {
         assertTrue("Remove at $remove, Remove house numbers at $houseNumbers", remove.top >= houseNumbers.bottom)
     }
 
+    /**
+     * The card of the states updated together, under "On this phone": its text and its Update all button show whole
+     * (no parent clips them) at the large font the other screens' layout tests use ([LARGE_FONT]).
+     */
+    @Test
+    fun theUpdateAllCardShowsWholeAtALargeFont() {
+        val events = ArrayList<StatesEvent>()
+        val ui = ui(StatesMode.MANAGE, installed = twoInstalled(), list = newer, together = true)
+        val text = ui.updateAll!!.text
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, LARGE_FONT)) {
+                BeamlineTheme(night = false) { StatesBody(ui, shapes, on = { events += it }, onMapTap = {}, landscape = false, imeVisible = false) }
+            }
+        }
+        compose.waitForIdle()
+        // the search field at the top: the card comes under it, not under the pinned field
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(1)
+        compose.waitForIdle()
+        for (label in listOf(text, Texts.UPDATE_ALL)) {
+            val node = compose.onNodeWithText(label).assertIsDisplayed()
+            assertEquals("$label is shown whole", node.getUnclippedBoundsInRoot(), node.getBoundsInRoot())
+        }
+        val field = compose.onNode(hasSetTextAction()).getBoundsInRoot()
+        val card = compose.onNodeWithText(text).getBoundsInRoot()
+        val button = compose.onNodeWithText(Texts.UPDATE_ALL).getBoundsInRoot()
+        assertTrue("the field ends at ${field.bottom}, the card's text starts at ${card.top}", card.top >= field.bottom)
+        assertTrue("the text ends at ${card.bottom}, the button starts at ${button.top}", button.top >= card.bottom)
+        compose.onNodeWithText(Texts.UPDATE_ALL).performSemanticsAction(SemanticsActions.OnClick)
+        compose.runOnIdle { assertEquals(listOf<StatesEvent>(StatesEvent.UpdateAll), events) }
+    }
+
+    /**
+     * [content] in a view of its own whose resources have [fontScale] as the system's font size. The sheet is a
+     * window of its own that takes its density from its context, not from the caller's [LocalDensity], so only
+     * this way does it show at that font.
+     */
+    @Composable
+    private fun AtFontScale(fontScale: Float, content: @Composable () -> Unit) {
+        AndroidView(factory = { context ->
+            val scaled = ContextThemeWrapper(context, context.theme).apply { applyOverrideConfiguration(Configuration().apply { this.fontScale = fontScale }) }
+            ComposeView(scaled).apply { setContent(content) }
+        })
+    }
+
+    /**
+     * Shows [sheet] at [fontScale] and returns where the navigation bar starts on the screen (px), after checking
+     * that the font reached the sheet's context and that the window has a navigation bar (else every "above the
+     * bar" would hold).
+     */
+    private fun showSheet(sheet: SheetUi, fontScale: Float): Int {
+        var view: android.view.View? = null
+        var scale = 0f
+        compose.setContent {
+            view = LocalView.current
+            AtFontScale(fontScale) {
+                scale = LocalDensity.current.fontScale
+                BeamlineTheme(night = false) { SheetView(sheet, on = {}) }
+            }
+        }
+        compose.waitForIdle()
+        assertEquals("the sheet's font scale", fontScale, scale, 0.001f)
+        var bar = 0
+        var barTop = 0
+        compose.runOnIdle {
+            val root = view!!.rootView
+            bar = ViewCompat.getRootWindowInsets(root)!!.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
+            val at = IntArray(2).also { root.getLocationOnScreen(it) }
+            barTop = at[1] + root.height - bar
+        }
+        assertTrue("the window has a navigation bar (its inset: $bar px)", bar > 0)
+        return barTop
+    }
+
+    /** The button [label] is shown whole, and ends above the navigation bar starting at [barTop]. */
+    private fun assertAboveTheBar(label: String, barTop: Int) {
+        val button = compose.onNodeWithText(label).assertIsDisplayed()
+        assertEquals("$label is shown whole", button.getUnclippedBoundsInRoot(), button.getBoundsInRoot())
+        val node = button.fetchSemanticsNode()
+        val bottom = node.positionOnScreen.y + node.size.height
+        assertTrue("$label ends at $bottom px, the navigation bar starts at $barTop px", bottom <= barTop + 0.5f)
+    }
+
+    private fun updateAllSheet(installed: InstalledSet, list: CatalogState): SheetUi =
+        ui(StatesMode.MANAGE, installed = installed, list = list, together = true, sheetOpen = true, sheetKind = SheetKind.UPDATE_ALL).sheet!!
+
+    /** The sheet of all the updates: its main button (Update all) is above the navigation bar. */
+    @Test
+    fun theUpdateAllSheetShowsItsButtonAboveTheNavigationBar() {
+        val sheet = updateAllSheet(twoInstalled(), newer)
+        assertEquals(Texts.UPDATE_ALL, sheet.primary!!.label)
+        assertAboveTheBar(Texts.UPDATE_ALL, showSheet(sheet, 1f))
+    }
+
+    /** The same at the large font. */
+    @Test
+    fun theUpdateAllSheetShowsItsButtonAboveTheNavigationBarAtALargeFont() {
+        val sheet = updateAllSheet(twoInstalled(), newer)
+        assertAboveTheBar(Texts.UPDATE_ALL, showSheet(sheet, LARGE_FONT))
+    }
+
+    /**
+     * A sheet of four states at the largest font: it is taller than the window and scrolls; at its end both buttons
+     * are shown whole above the navigation bar.
+     */
+    @Test
+    fun aSheetOfFourStatesScrollsToItsButtons() {
+        val sheet = updateAllSheet(fourInstalled(), newerFour)
+        assertEquals("Update 4 states", sheet.title)
+        assertEquals(4, sheet.lines.count { it.contains(" · data from ") })
+        val barTop = showSheet(sheet, LARGEST_FONT)
+        val scroller = compose.onNode(hasScrollAction() and hasAnyDescendant(hasText(Texts.UPDATE_ALL)))
+        val range = scroller.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+        assertTrue("the sheet scrolls (its range: ${range.maxValue()} px)", range.maxValue() > 0f)
+        scroller.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, range.maxValue()) }
+        compose.waitForIdle()
+        for (label in listOf(Texts.UPDATE_ALL, Texts.NOT_NOW)) assertAboveTheBar(label, barTop)
+    }
+
     private companion object {
         /** Just under the top bar (states.md: 120 dp; the status bar and the 56 dp top bar are above it). */
         val FIELD_AT_TOP = 120.dp
+
+        /** The large font of the layout tests (the drive and search screens' font scale). */
+        const val LARGE_FONT = 1.3f
+
+        /** The largest font size Android's settings offer. */
+        const val LARGEST_FONT = 2f
     }
 }

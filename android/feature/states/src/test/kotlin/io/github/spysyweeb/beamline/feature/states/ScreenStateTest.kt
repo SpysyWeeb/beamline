@@ -81,4 +81,37 @@ class ScreenStateTest {
         assertEquals("us-pa" to "files are in use", afterReady.removeProblem)
         assertNull(afterReady.closeBanner(ready = false).removeProblem)
     }
+
+    /** Update all opens the sheet of all; the selection stays as it was made, the rest of an earlier sheet goes. */
+    @Test
+    fun updateAllOpensTheSheetOfAll() {
+        val before = ScreenState(selected = "PA", selectedOnMap = true, selectedSeq = 3, sheetAddresses = false, startProblem = "x", chooser = listOf("OH"), mapHint = true)
+        val s = before.openUpdateAll()
+        assertTrue(s.sheetOpen)
+        assertEquals(SheetKind.UPDATE_ALL, s.sheetKind)
+        assertEquals("PA", s.selected)
+        assertTrue(s.selectedOnMap)
+        assertEquals(3, s.selectedSeq)
+        assertNull(s.sheetPack)
+        assertNull(s.sheetAddresses)
+        assertNull(s.startProblem)
+        assertNull(s.chooser)
+        assertFalse(s.mapHint)
+    }
+
+    /** The ready banner's two fields are written together: a later banner of one state never keeps an earlier banner's names. */
+    @Test
+    fun theReadyBannerIsWrittenWhole() {
+        val all = ScreenState().ready("us-oh", listOf("Ohio", "Pennsylvania"))
+        assertEquals("us-oh", all.readyPackId)
+        assertEquals(listOf("Ohio", "Pennsylvania"), all.readyNames)
+        // a file install's end after an Update-all banner that was not closed
+        val file = all.ready("us-de")
+        assertEquals("us-de", file.readyPackId)
+        assertEquals(emptyList<String>(), file.readyNames)
+        for (closed in listOf(all.closeBanner(ready = true), all.ready(null), all.ready(null, listOf("Ohio")))) {
+            assertNull(closed.readyPackId)
+            assertEquals(emptyList<String>(), closed.readyNames)
+        }
+    }
 }

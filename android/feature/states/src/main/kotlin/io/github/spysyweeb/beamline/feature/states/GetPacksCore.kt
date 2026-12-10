@@ -5,6 +5,7 @@ import android.os.SystemClock
 import android.util.Log
 import io.github.spysyweeb.beamline.api.data.InstallStatus
 import io.github.spysyweeb.beamline.api.data.InstalledData
+import io.github.spysyweeb.beamline.api.data.InstalledSet
 import io.github.spysyweeb.beamline.api.data.PackArchive
 import io.github.spysyweeb.beamline.api.data.PackInfo
 import io.github.spysyweeb.beamline.download.CatalogPack
@@ -13,7 +14,6 @@ import io.github.spysyweeb.beamline.download.CatalogState
 import io.github.spysyweeb.beamline.download.DownloadEngine
 import io.github.spysyweeb.beamline.download.DownloadJob
 import io.github.spysyweeb.beamline.download.DownloadRules
-import io.github.spysyweeb.beamline.download.JobKind
 import io.github.spysyweeb.beamline.download.JobPhase
 import io.github.spysyweeb.beamline.download.NetworkState
 import io.github.spysyweeb.beamline.download.StartResult
@@ -35,6 +35,8 @@ import io.github.spysyweeb.beamline.feature.states.model.StatesInput
 import io.github.spysyweeb.beamline.feature.states.model.StatesPresenter
 import io.github.spysyweeb.beamline.feature.states.model.StatesUi
 import io.github.spysyweeb.beamline.feature.states.model.Texts
+import io.github.spysyweeb.beamline.feature.states.model.startCall
+import io.github.spysyweeb.beamline.feature.states.model.startChoice
 import io.github.spysyweeb.beamline.settings.SettingsStore
 import io.github.spysyweeb.beamline.units.UnitFormatter
 import kotlinx.coroutines.CoroutineDispatcher
@@ -70,7 +72,9 @@ internal data class ScreenState(
     val chooser: List<String>? = null,
     val dialog: Dialog? = null,
     val mapHint: Boolean = false,
+    /** Written with [readyNames] by [ready] only. */
     val readyPackId: String? = null,
+    val readyNames: List<String> = emptyList(),
     val removeProblem: Pair<String, String>? = null,
     val file: FileChoice? = null,
     val fileArchive: PackArchive? = null,
@@ -171,9 +175,7 @@ internal class GetPacksCore(
     }.stateIn(scope, SharingStarted.Eagerly, false)
 
     val mapChip: StateFlow<MapChip?> = combine(job, installed.installed, catalog, ui.state) { j, set, c, choices ->
-        // a download or the first-run choice first; else an installed state's newer map data (item 40)
-        (StatesPresenter.chip(j, set) ?: StatesPresenter.updateChip(StatesPresenter.updates(c, set, choices.updatesSeen)))
-            ?.let { MapChip(it.first, it.second) }
+        mapChipOf(j, set, c, choices.updatesSeen, handoff.several)
     }.stateIn(scope, SharingStarted.Eagerly, null)
 
     val showOnMap: StateFlow<PackInfo?> = combine(ui.state, installed.installed) { c, set ->
@@ -192,7 +194,7 @@ internal class GetPacksCore(
                 val f = fileInstall.value ?: return@collect
                 when (st) {
                     is InstallStatus.Done -> {
-                        if (f.firstRun) ui.update { it.copy(showOnMap = f.packId) } else screen.update { it.copy(readyPackId = f.packId) }
+                        if (f.firstRun) ui.update { it.copy(showOnMap = f.packId) } else screen.update { it.ready(f.packId) }
                         fileInstall.value = null
                         installed.dismissInstallResult()
                     }
@@ -214,7 +216,7 @@ internal class GetPacksCore(
                 if (j == null) return@collect
                 if (j.phase == JobPhase.DONE) {
                     if (j.firstRun) ui.update { it.copy(showOnMap = j.packId, firstRunPickerDone = true) }
-                    screen.update { it.copy(readyPackId = j.packId) }
+                    screen.update { it.readyAfter(j) }
                     flags.value = RunFlags()
                 }
                 // "Continuing the download…" (1.1 step 7, 1.4): until bytes move again, then 3 s more (model/Continuing.kt).
@@ -287,7 +289,7 @@ internal class GetPacksCore(
     }
 
     private fun markUpdatesSeen() {
-        val shown = StatesPresenter.updates(catalog.value, installed.installed.value, emptyMap())
+        val shown = StatesPresenter.updates(catalog.value, installed.installed.value, emptyMap(), handoff.several)
         if (shown.isEmpty()) return
         ui.update { c -> c.copy(updatesSeen = c.updatesSeen + shown.associate { (pack, entry) -> pack.packId to entry.packVersion }) }
     }
@@ -346,7 +348,8 @@ internal class GetPacksCore(
             continuing = f.continuing, switched = f.switched, serviceRefused = f.serviceRefused, readyPackId = if (mode == StatesMode.MANAGE) sc.readyPackId else null,
             removeProblem = sc.removeProblem, changesOptionalParts = installed.changesOptionalParts, debug = debug, file = sc.file,
             fileInstallName = fi?.name, fileProblem = sc.fileProblem, startProblem = sc.startProblem, selectedOnMap = sc.selectedOnMap,
-            selectedSeq = sc.selectedSeq, sheetAddresses = sc.sheetAddresses,
+            selectedSeq = sc.selectedSeq, sheetAddresses = sc.sheetAddresses, together = handoff.several,
+            readyNames = if (mode == StatesMode.MANAGE) sc.readyNames else emptyList(),
         )
     }
 
@@ -411,7 +414,8 @@ internal class GetPacksCore(
     }
 
     /**
-     * Download (or Update, or Add house numbers) from the open sheet. The engine's start (it writes
+     * Download (or Update, Update all, or Add house numbers) from the open sheet. What it starts is
+     * decided as the sheet was drawn ([startChoice], from the same list); the engine's start (it writes
      * job.json) runs on [actions]; [then] gets the result on the main thread (the screen asks for the
      * notification permission after a start).
      */
@@ -420,22 +424,13 @@ internal class GetPacksCore(
         val sc = screen.value
         // audit F8: a sheet opened while the list was still loading has no entry of its own; the sheet
         // shows the list's entry once it came (StatesPresenter), and Download uses the same one
-        val entry = sc.sheetPack ?: sc.selected?.let { code ->
-            (catalog.value as? CatalogState.Ready)?.view?.catalog?.packs?.firstOrNull { it.state == code }
-        } ?: return then(null)
-        val inst = installed.installed.value.packs.firstOrNull { it.packId == entry.id }
-        val kind = when (sc.sheetKind) {
-            SheetKind.ADD_HOUSE_NUMBERS -> JobKind.ADD_OPTIONAL
-            SheetKind.UPDATE -> JobKind.UPDATE
-            SheetKind.STATE -> if (inst != null) JobKind.UPDATE else JobKind.INSTALL
-        }
-        val include = when (kind) {
-            JobKind.ADD_OPTIONAL -> true
-            JobKind.UPDATE -> sc.sheetAddresses ?: (inst?.addressesFile != null) // F70: as the state has them, or this sheet's box
-            JobKind.INSTALL -> settings.settings.value.includeAddresses
-        }
+        val choice = startChoice(
+            sc.sheetKind, sc.selected, sc.sheetPack, sc.sheetAddresses, StatesPresenter.listed(catalog.value), installed.installed.value,
+            handoff.several, settings.settings.value.includeAddresses,
+        )
+        val call = startCall(choice, allowMetered, firstRun, e::start, e::startAll) ?: return then(null)
         scope.launch(actions) {
-            val result = e.start(entry, kind, include, allowMetered, firstRun)
+            val result = call()
             if (result == StartResult.Started) {
                 ui.applyNow { FirstRun.started(it, firstRun) }
                 closeSheet()
@@ -446,6 +441,11 @@ internal class GetPacksCore(
             }
             withContext(Dispatchers.Main.immediate) { then(result) }
         }
+    }
+
+    /** Update all, or a row's Update that can only go with the others: the sheet of all. */
+    fun openUpdateAll() {
+        screen.update { it.openUpdateAll() }
     }
 
     fun pause() {
@@ -625,7 +625,30 @@ internal fun ScreenState.houseNumbers(on: Boolean, update: Boolean): Pair<Screen
     if (update) copy(sheetAddresses = on) to false else this to true
 
 /** OK on a banner (F68): "... is ready." ([ready]) or a refused removal closes that one only; the other then shows. */
-internal fun ScreenState.closeBanner(ready: Boolean): ScreenState = if (ready) copy(readyPackId = null) else copy(removeProblem = null)
+internal fun ScreenState.closeBanner(ready: Boolean): ScreenState = if (ready) ready(null) else copy(removeProblem = null)
+
+/**
+ * The "… is ready." banner: [packId] alone for one state, with [names] after Update all; null takes the banner away.
+ * The one writer of both fields, so no banner keeps the names of an earlier one.
+ */
+internal fun ScreenState.ready(packId: String?, names: List<String> = emptyList()): ScreenState =
+    copy(readyPackId = packId, readyNames = if (packId == null) emptyList() else names)
+
+/** The banner after [job] finished: every state's name after Update all ([StatesPresenter.readyNames]); the job's own state for any other. */
+internal fun ScreenState.readyAfter(job: DownloadJob): ScreenState = ready(job.packId, StatesPresenter.readyNames(job))
+
+/**
+ * The map chip: a download's or the first run's first; else the updates on offer above [seen] (item 40).
+ * [together]: PackHandoff.several, as the States screen reads the offer.
+ */
+internal fun mapChipOf(job: DownloadJob?, set: InstalledSet, catalog: CatalogState, seen: Map<String, Long>, together: Boolean): MapChip? =
+    (StatesPresenter.chip(job, set) ?: StatesPresenter.updateChip(StatesPresenter.updates(catalog, set, seen, together)))
+        ?.let { MapChip(it.first, it.second) }
+
+/** Opens the sheet of all the updates: the selection stays as it was made (as [select] keeps it), the rest of an earlier sheet goes. */
+internal fun ScreenState.openUpdateAll(): ScreenState = copy(
+    sheetOpen = true, sheetPack = null, sheetKind = SheetKind.UPDATE_ALL, sheetAddresses = null, chooser = null, mapHint = false, startProblem = null,
+)
 
 /** A list of states last fetched at [checkedAtMs] is to be fetched again: none yet, [maxAgeMs] old or more, or from the future (a clock moved back). */
 internal fun listIsStale(checkedAtMs: Long?, nowMs: Long, maxAgeMs: Long): Boolean =

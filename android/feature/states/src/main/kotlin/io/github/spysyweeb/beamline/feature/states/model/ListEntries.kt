@@ -35,6 +35,8 @@ fun listEntries(ui: StatesUi, withMap: Boolean): List<ListEntry> = buildList {
     }
     val sub = ui.addTitle != null
     ui.onPhoneTitle?.let { add(ListEntry.Title(it, top = true)) }
+    // the states updated together: before the rows it is about
+    ui.updateAll?.let { add(ListEntry.Banner("update-all", it)) }
     ui.onPhone.forEach { add(ListEntry.Row("on-phone", it)) }
     ui.addTitle?.let { add(ListEntry.Title(it, top = true)) }
     ui.availableTitle?.let { add(ListEntry.Title(it, top = !sub)) }

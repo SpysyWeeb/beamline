@@ -7,6 +7,7 @@ import io.github.spysyweeb.beamline.api.data.InstalledData
 import io.github.spysyweeb.beamline.api.data.InstalledSet
 import io.github.spysyweeb.beamline.api.data.PackArchive
 import io.github.spysyweeb.beamline.api.data.PackInfo
+import io.github.spysyweeb.beamline.api.data.RoutingSet
 import io.github.spysyweeb.beamline.api.model.Bounds
 import io.github.spysyweeb.beamline.download.Catalog
 import io.github.spysyweeb.beamline.download.CatalogLicence
@@ -21,6 +22,7 @@ import io.github.spysyweeb.beamline.download.JobProgress
 import io.github.spysyweeb.beamline.download.NetworkState
 import io.github.spysyweeb.beamline.download.TransferFile
 import io.github.spysyweeb.beamline.feature.states.map.StateShapes
+import io.github.spysyweeb.beamline.feature.states.model.SheetKind
 import io.github.spysyweeb.beamline.feature.states.model.StatesInput
 import io.github.spysyweeb.beamline.feature.states.model.StatesPresenter
 import io.github.spysyweeb.beamline.feature.states.model.StatesUi
@@ -73,6 +75,50 @@ internal object StatesTestInputs {
         ),
     )
 
+    /**
+     * Pennsylvania and Ohio on this phone, both of road build "P" (the routing set says so), and [newer]: the list a
+     * week later, with both of Dec 1, 2026 on build "T", so they can only be updated together.
+     */
+    fun twoInstalled(): InstalledSet = InstalledSet(
+        scanned = true,
+        packs = paInstalled().packs + PackInfo(
+            "us-oh", "Ohio", "OH", "2026-11-14", Bounds(-84.8, 38.4, -80.5, 42.3), "© OpenStreetMap contributors", "/p/us-oh", "/p/us-oh/map.pmtiles",
+            0, 14, "/p/us-oh/search.sqlite", null, false, null, null, true, true, 1_033_800_000, 202611160419,
+        ),
+        routing = RoutingSet("/p/routing/valhalla.json", "P", "3.5.1", listOf("OH", "PA"), emptySet()),
+    )
+    val newer = CatalogState.Ready(
+        CatalogView(
+            catalog.view.catalog.copy(
+                serial = 2,
+                packs = listOf(
+                    pa.copy(packVersion = 202612020300, osmSnapshot = "2026-12-01", graphBuild = "T"),
+                    pa.copy(id = "us-oh", state = "OH", name = "Ohio", packVersion = 202612020300, osmSnapshot = "2026-12-01", graphBuild = "T"),
+                ),
+            ),
+            NOW, fromCache = false,
+        ),
+    )
+
+    /** Pennsylvania's pack on this phone, copied for another state. */
+    private fun installedAs(id: String, name: String, code: String): PackInfo =
+        paInstalled().packs.single().copy(packId = id, name = name, state = code, folder = "/p/$id", mapFile = "/p/$id/map.pmtiles", searchFile = "/p/$id/search.sqlite")
+
+    /** [pa] a week later for another state: Dec 1, 2026, road build "T". */
+    private fun newerAs(id: String, name: String, code: String): CatalogPack =
+        pa.copy(id = id, state = code, name = name, packVersion = 202612020300, osmSnapshot = "2026-12-01", graphBuild = "T")
+
+    /** [twoInstalled] with New York and Connecticut, all four of road build "P"; [newerFour]: all four of build "T". */
+    fun fourInstalled(): InstalledSet = twoInstalled().let { two ->
+        two.copy(
+            packs = two.packs + installedAs("us-ny", "New York", "NY") + installedAs("us-ct", "Connecticut", "CT"),
+            routing = two.routing!!.copy(states = listOf("CT", "NY", "OH", "PA")),
+        )
+    }
+    val newerFour = CatalogState.Ready(
+        newer.view.copy(catalog = newer.view.catalog.copy(packs = newer.view.catalog.packs + newerAs("us-ny", "New York", "NY") + newerAs("us-ct", "Connecticut", "CT"))),
+    )
+
     val downloading = DownloadJob(
         "us-pa", 202611160419, "Pennsylvania", "PA", "2026-11-14", JobKind.INSTALL, false, false, true, JobPhase.DOWNLOADING,
         JobProgress(238_000_000, 548_481_239, "routing", 1_900_000),
@@ -86,12 +132,15 @@ internal object StatesTestInputs {
         selected: String? = null,
         sheetOpen: Boolean = false,
         changesOptionalParts: Boolean = false,
+        list: CatalogState = catalog,
+        together: Boolean = false,
+        sheetKind: SheetKind = SheetKind.STATE,
     ): StatesInput = StatesInput(
         mode = mode, names = shapes.states.associate { it.code to it.name }, neighbours = shapes.states.associate { it.code to it.neighbours },
-        catalog = catalog, installed = installed, job = job, network = NetworkState(connected = true, unmetered = true),
+        catalog = list, installed = installed, job = job, network = NetworkState(connected = true, unmetered = true),
         units = UnitFormatter(UnitRules.bundled(), UnitSystem.IMPERIAL), nowMs = NOW, zone = ZoneId.of("America/New_York"),
         freeBytes = 9_900_000_000, moves = true, query = query, selected = selected, sheetOpen = sheetOpen,
-        changesOptionalParts = changesOptionalParts,
+        changesOptionalParts = changesOptionalParts, together = together, sheetKind = sheetKind,
     )
 
     /** The presenter's screen for these inputs. */
@@ -103,7 +152,10 @@ internal object StatesTestInputs {
         selected: String? = null,
         sheetOpen: Boolean = false,
         changesOptionalParts: Boolean = false,
-    ): StatesUi = StatesPresenter.present(input(mode, job, installed, query, selected, sheetOpen, changesOptionalParts))
+        list: CatalogState = catalog,
+        together: Boolean = false,
+        sheetKind: SheetKind = SheetKind.STATE,
+    ): StatesUi = StatesPresenter.present(input(mode, job, installed, query, selected, sheetOpen, changesOptionalParts, list, together, sheetKind))
 }
 
 /** An InstalledData that holds [set] and does nothing else (no files, no installer). */

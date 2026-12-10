@@ -4,6 +4,7 @@ import io.github.spysyweeb.beamline.api.data.InstallStatus
 import io.github.spysyweeb.beamline.api.data.InstallStep
 import io.github.spysyweeb.beamline.api.data.InstalledSet
 import io.github.spysyweeb.beamline.api.data.PackInfo
+import io.github.spysyweeb.beamline.download.AddOffer
 import io.github.spysyweeb.beamline.download.CatalogPack
 import io.github.spysyweeb.beamline.download.CatalogProblem
 import io.github.spysyweeb.beamline.download.CatalogState
@@ -13,9 +14,13 @@ import io.github.spysyweeb.beamline.download.FailReason
 import io.github.spysyweeb.beamline.download.JobKind
 import io.github.spysyweeb.beamline.download.JobPhase
 import io.github.spysyweeb.beamline.download.NetworkState
+import io.github.spysyweeb.beamline.download.PackChoice
+import io.github.spysyweeb.beamline.download.PackUpdate
 import io.github.spysyweeb.beamline.download.PauseReason
 import io.github.spysyweeb.beamline.download.Space
 import io.github.spysyweeb.beamline.download.Unusable
+import io.github.spysyweeb.beamline.download.UpdateOffer
+import io.github.spysyweeb.beamline.download.UpdateRule
 import io.github.spysyweeb.beamline.download.WaitReason
 import io.github.spysyweeb.beamline.feature.states.StatesMode
 import io.github.spysyweeb.beamline.units.UnitFormatter
@@ -62,6 +67,8 @@ sealed interface StatesEvent {
     data object InstallFile : StatesEvent
     /** OK on a file install the installer refused. */
     data object DismissFileProblem : StatesEvent
+    /** "Update all" on the card above the states on this phone, or Update on a row that can only go with the others: the sheet of all. */
+    data object UpdateAll : StatesEvent
     /** P13: the top bar's Back arrow. */
     data object Back : StatesEvent
 }
@@ -72,8 +79,8 @@ enum class DetailsOf { JOB, REMOVAL, FILE }
 /** [destructive] (P62): Remove, Delete: drawn in red, apart from the other actions. */
 data class Action(val label: String, val event: StatesEvent, val enabled: Boolean = true, val destructive: Boolean = false)
 
-/** What kind of sheet is open. */
-enum class SheetKind { STATE, UPDATE, ADD_HOUSE_NUMBERS }
+/** What kind of sheet is open; UPDATE_ALL: every state on this phone that has an update, in one job. */
+enum class SheetKind { STATE, UPDATE, ADD_HOUSE_NUMBERS, UPDATE_ALL }
 
 /** A dialog the screen shows over everything. */
 sealed interface Dialog {
@@ -143,6 +150,10 @@ data class StatesInput(
     val selectedSeq: Int = 0,
     /** F70: the open Update sheet's own house-number choice; null: as the installed pack has them. */
     val sheetAddresses: Boolean? = null,
+    /** The installer takes several states in one change (PackHandoff.several): the states on this phone are updated together. */
+    val together: Boolean = false,
+    /** With [readyPackId]: the states an Update all installed ("Ohio and Pennsylvania are ready."); empty for one state. */
+    val readyNames: List<String> = emptyList(),
 )
 
 data class StateRowUi(
@@ -243,6 +254,8 @@ data class StatesUi(
     val selectedOnMap: Boolean = false,
     /** F66: a new value for each selection, the same state again included: the list and the map follow it each time. */
     val selectedSeq: Int = 0,
+    /** Under "On this phone", before its rows: "New map data for 2 states · …" with Update all, or "The update is waiting for Ohio."; null for none. */
+    val updateAll: BannerUi? = null,
 )
 
 /** Pure: every text of section 1 from the state of the world (6.7). */
@@ -294,17 +307,32 @@ object StatesPresenter {
         else -> null
     }
 
-    /**
-     * Item 40: the installed packs whose catalog entry is newer (1.3) and above what the user has seen
-     * on the States screen ([seen]: pack_id to pack_version), each with that entry; none without a list.
-     */
-    fun updates(catalog: CatalogState, installed: InstalledSet, seen: Map<String, Long>): List<Pair<PackInfo, CatalogPack>> {
-        val v = view(catalog) ?: return emptyList()
-        return installed.packs.mapNotNull { pack ->
-            val entry = v.catalog.packs.firstOrNull { it.state == pack.state && it.id == pack.packId } ?: return@mapNotNull null
-            if (isNewer(entry, pack) && entry.packVersion > (seen[pack.packId] ?: Long.MIN_VALUE)) pack to entry else null
-        }
+    /** The list's entries the screen is drawn from (a fetched list, else the cached one); none without a list. The open sheet's button starts from the same. */
+    internal fun listed(c: CatalogState): List<CatalogPack> = view(c)?.catalog?.packs ?: emptyList()
+
+    /** What the list offers the states on this phone; [together]: PackHandoff.several. */
+    private fun offer(input: StatesInput): UpdateOffer = UpdateRule.updates(listed(input.catalog), input.installed, input.together)
+
+    /** The updates on offer: each alone or all together; none while one state is kept back ([UpdateOffer.Waits]). */
+    private fun onOffer(offer: UpdateOffer): List<PackUpdate> = when (offer) {
+        is UpdateOffer.Alone -> offer.updates
+        is UpdateOffer.Together -> offer.updates
+        else -> emptyList()
     }
+
+    /** The newer pack of [pack] kept back by [offer] ([UpdateOffer.Waits]), and the states it waits for; null when it is not. */
+    private fun keptBack(offer: UpdateOffer, pack: PackInfo): UpdateOffer.Waits? =
+        (offer as? UpdateOffer.Waits)?.takeIf { w -> w.held.any { it.pack.packId == pack.packId } }
+
+    /**
+     * Item 40: the installed packs with an update on offer (1.3) above what the user has seen on the
+     * States screen ([seen]: pack_id to pack_version), each with that entry; none without a list.
+     * [together]: PackHandoff.several.
+     */
+    fun updates(catalog: CatalogState, installed: InstalledSet, seen: Map<String, Long>, together: Boolean = false): List<Pair<PackInfo, CatalogPack>> =
+        onOffer(UpdateRule.updates(listed(catalog), installed, together))
+            .filter { it.entry.packVersion > (seen[it.pack.packId] ?: Long.MIN_VALUE) }
+            .map { it.pack to it.entry }
 
     /** Item 40: the map's chip for [updates] when no download or first-run chip shows; null for none. */
     fun updateChip(updates: List<Pair<PackInfo, CatalogPack>>): Pair<String, String>? {
@@ -313,18 +341,15 @@ object StatesPresenter {
         return text to Texts.chipDescription(text)
     }
 
-    /** A catalog entry newer than the installed pack (1.3). */
-    fun isNewer(entry: CatalogPack, pack: PackInfo): Boolean =
-        pack.packVersion?.let { entry.packVersion > it } ?: (entry.osmSnapshot > pack.osmSnapshot)
+    fun status(code: String, input: StatesInput): StateStatus = status(code, input, offer(input))
 
-    fun status(code: String, input: StatesInput): StateStatus {
-        val job = input.job
-        // F70: a failed job (its card stays until OK) leaves the state as it is
-        if (job != null && job.state == code && job.phase != JobPhase.DONE && job.phase != JobPhase.FAILED) return StateStatus.IN_PROGRESS
+    private fun status(code: String, input: StatesInput, offer: UpdateOffer): StateStatus {
+        // every state of the job; F70: a failed job (its card stays until OK) leaves the states as they are
+        if (unfinished(input)?.members?.any { it.state == code } == true) return StateStatus.IN_PROGRESS
         val v = view(input.catalog)
         val pack = input.installed.packs.firstOrNull { it.state == code }
         val entry = v?.catalog?.packs?.firstOrNull { it.state == code }
-        if (pack != null) return if (entry != null && entry.id == pack.packId && isNewer(entry, pack)) StateStatus.UPDATE_AVAILABLE else StateStatus.INSTALLED
+        if (pack != null) return if (onOffer(offer).any { it.pack.packId == pack.packId }) StateStatus.UPDATE_AVAILABLE else StateStatus.INSTALLED
         if (v == null) return if (input.catalog is CatalogState.Loading) StateStatus.LOADING else StateStatus.UNKNOWN
         if (entry != null) return StateStatus.AVAILABLE
         val unusable = v.catalog.unusable.firstOrNull { it.state == code }
@@ -347,7 +372,8 @@ object StatesPresenter {
         val codes = (input.names.keys + (v?.catalog?.packs?.map { it.state } ?: emptyList()) + input.installed.packs.map { it.state }).toSortedSet()
         fun name(code: String) = input.names[code] ?: v?.catalog?.packs?.firstOrNull { it.state == code }?.name
             ?: input.installed.packs.firstOrNull { it.state == code }?.name ?: code
-        val statuses = codes.associateWith { status(it, input) }
+        val offer = offer(input)
+        val statuses = codes.associateWith { status(it, input, offer) }
         val q = input.query.trim()
         fun matches(code: String) = matches(code, name(code), input.query)
 
@@ -359,7 +385,7 @@ object StatesPresenter {
 
         // rows
         // P12: the search lists the states on this phone too (before: Pennsylvania stayed whatever was typed)
-        val onPhone = if (input.mode == StatesMode.MANAGE) input.installed.packs.filter { matches(it.state) }.sortedBy { it.name }.map { installedRow(it, input, v) } else emptyList()
+        val onPhone = if (input.mode == StatesMode.MANAGE) input.installed.packs.filter { matches(it.state) }.sortedBy { it.name }.map { installedRow(it, input, v, offer) } else emptyList()
         val installedCodes = input.installed.packs.map { it.state }.toSet()
         val addCodes = codes.filter { it !in installedCodes || input.mode == StatesMode.FIRST_RUN }.filter(::matches).sortedBy { name(it) }
         fun row(code: String): StateRowUi {
@@ -411,7 +437,10 @@ object StatesPresenter {
         }
         val readyBanner = input.readyPackId?.let { id ->
             input.installed.packs.firstOrNull { it.packId == id }?.let {
-                BannerUi(Texts.ready(it.name), action = Action(Texts.SHOW_ON_MAP, StatesEvent.ShowOnMap(id)), secondary = Action(Texts.OK, StatesEvent.CloseBanner(ready = true)))
+                val ok = Action(Texts.OK, StatesEvent.CloseBanner(ready = true))
+                // after Update all: every state, and OK only
+                if (input.readyNames.isNotEmpty()) BannerUi(Texts.readyAll(Texts.states(input.readyNames)), secondary = ok)
+                else BannerUi(Texts.ready(it.name), action = Action(Texts.SHOW_ON_MAP, StatesEvent.ShowOnMap(id)), secondary = ok)
             }
         } ?: input.removeProblem?.let { (id, _) ->
             val n = input.installed.packs.firstOrNull { it.packId == id }?.name ?: id
@@ -439,8 +468,13 @@ object StatesPresenter {
             needsNewer = needsNewer,
             mapStatus = statuses,
             selected = input.selected,
-            sheet = if (input.sheetOpen && input.selected != null) sheet(input.selected, input, v, statuses.getValue(input.selected))
-                .let { s -> input.startProblem?.let { s.copy(lines = s.lines + it) } ?: s } else null,
+            sheet = when {
+                !input.sheetOpen -> null
+                // it needs no selected state; one left from before does not change it
+                input.sheetKind == SheetKind.UPDATE_ALL -> updateAllSheet(input, v, offer)
+                input.selected != null -> sheet(input.selected, input, v, statuses.getValue(input.selected), offer)
+                else -> null
+            }?.let { s -> input.startProblem?.let { s.copy(lines = s.lines + it) } ?: s },
             dialog = dialog(input),
             chooser = input.chooser?.let { c -> ChooserUi(Texts.WHICH_ONE, c.map { it to name(it) }) },
             query = input.query,
@@ -458,8 +492,24 @@ object StatesPresenter {
             noMatch = noMatch,
             selectedOnMap = input.selectedOnMap,
             selectedSeq = input.selectedSeq,
+            updateAll = if (input.mode == StatesMode.MANAGE && q.isEmpty()) updateAllCard(input, offer) else null,
         )
     }
+
+    /**
+     * The card under "On this phone": the updates of all with Update all (not while a job is
+     * unfinished), or the state the update waits for, without a button.
+     */
+    private fun updateAllCard(input: StatesInput, offer: UpdateOffer): BannerUi? = when (offer) {
+        is UpdateOffer.Together -> if (unfinished(input) != null) null else updateAllChoices(offer.updates).let {
+            BannerUi(Texts.updatesTogether(it.size, downloadOf(it)), action = Action(Texts.UPDATE_ALL, StatesEvent.UpdateAll))
+        }
+        is UpdateOffer.Waits -> offer.waitsFor.map { it.name }.let { BannerUi(Texts.updateWaits(it), detail = Texts.updateWaitsWhy(it)) }
+        else -> null
+    }
+
+    /** What [choices] download in all. */
+    private fun downloadOf(choices: List<PackChoice>): Long = choices.sumOf { it.pack.downloadBytes(it.includeOptional) }
 
     /** The installer's progress for a file install (1.4 "Using a file"), with the keep-open line of docs/architecture.md 4. */
     private fun fileProgress(input: StatesInput): JobUi? {
@@ -512,15 +562,17 @@ object StatesPresenter {
     private fun installedLines(pack: PackInfo): List<String> =
         listOfNotNull(Texts.installedLine(pack.osmSnapshot, pack.bytesOnDisk), pack.packVersion?.let { Texts.builtLine(it) })
 
-    private fun installedRow(pack: PackInfo, input: StatesInput, v: CatalogView?): StateRowUi {
+    private fun installedRow(pack: PackInfo, input: StatesInput, v: CatalogView?, offer: UpdateOffer): StateRowUi {
         val entry = v?.catalog?.packs?.firstOrNull { it.id == pack.packId }
-        // F70: a failed update leaves a normal installed row (its card stays until OK)
-        val job = input.job?.takeIf { it.packId == pack.packId && it.phase != JobPhase.DONE && it.phase != JobPhase.FAILED }
+        // the unfinished job this state is one of; F70: a failed update leaves a normal installed row (its card stays until OK)
+        val running = unfinished(input)
+        val job = running?.takeIf { j -> j.members.any { it.packId == pack.packId } }
         val held = input.installed.changesHeldBy != null
-        val update = entry != null && isNewer(entry, pack)
+        val offered = onOffer(offer).firstOrNull { it.pack.packId == pack.packId }
+        val update = offered != null
         val line = when {
             job != null -> progressLine(job)
-            update -> Texts.updateLine(entry!!.osmSnapshot, entry.downloadBytes(pack.addressesFile != null))
+            offered != null -> Texts.updateLine(offered.entry.osmSnapshot, offered.entry.downloadBytes(pack.addressesFile != null))
             // P63: under the heading "On this phone", which the line does not repeat
             else -> Texts.installedRowLine(pack.osmSnapshot, pack.bytesOnDisk)
         }
@@ -537,8 +589,9 @@ object StatesPresenter {
         if (hasPart && pack.addressesFile == null && job == null) {
             val same = entry != null && entry.packVersion == pack.packVersion && entry.parts.any { it.optional }
             when {
-                same && input.changesOptionalParts -> hnAction = Action(Texts.addHouseNumbers(entry.optionalDownloadBytes()), StatesEvent.AddHouseNumbers(pack.packId), enabled = unfinished(input) == null)
-                update -> Unit // the Update sheet's box does both
+                same && input.changesOptionalParts -> hnAction = Action(Texts.addHouseNumbers(entry.optionalDownloadBytes()), StatesEvent.AddHouseNumbers(pack.packId), enabled = running == null)
+                // the Update sheet's box does both; a newer pack kept back comes with the next update
+                update || keptBack(offer, pack) != null -> Unit
                 else -> note = Texts.removeAndDownloadAgain(pack.name)
             }
         }
@@ -552,12 +605,14 @@ object StatesPresenter {
             else -> null
         }
         val actions = buildList {
-            if (update && job == null) add(Action(Texts.UPDATE, StatesEvent.Update(pack.packId), enabled = unfinished(input) == null))
+            // a state that can only go with the others opens the sheet of all
+            val opens = if (offer is UpdateOffer.Together && !offer.alsoAlone) StatesEvent.UpdateAll else StatesEvent.Update(pack.packId)
+            if (update && job == null) add(Action(Texts.UPDATE, opens, enabled = running == null))
             add(Action(Texts.REMOVE, StatesEvent.Remove(pack.packId), enabled = removeBlock == null, destructive = true))
         }
-        // F71: a greyed Update or "Add house numbers" says why, in the sheets' words
-        val other = unfinished(input)?.takeIf { it.packId != pack.packId }
-        val oneAtATime = if (other != null && (actions.any { it.event is StatesEvent.Update } || hnAction?.event is StatesEvent.AddHouseNumbers)) Texts.oneAtATime(other.name) else null
+        // F71: a greyed Update or "Add house numbers" says why, in the sheets' words; never about the row's own job
+        val other = running?.takeIf { j -> j.members.none { it.packId == pack.packId } }
+        val oneAtATime = if (other != null && (actions.any { it.event is StatesEvent.Update || it.event == StatesEvent.UpdateAll } || hnAction?.event is StatesEvent.AddHouseNumbers)) oneAtATime(other) else null
         return StateRowUi(
             code = pack.state, name = pack.name, status = if (job != null) StateStatus.IN_PROGRESS else if (update) StateStatus.UPDATE_AVAILABLE else StateStatus.INSTALLED,
             line = line, builtLine = built, houseNumbersLine = hn, houseNumbersAction = hnAction, note = listOfNotNull(note, removeBlock, oneAtATime).joinToString("\n").ifEmpty { null },
@@ -574,11 +629,26 @@ object StatesPresenter {
      */
     private fun unfinished(input: StatesInput): DownloadJob? = input.job?.takeIf { it.phase != JobPhase.DONE && it.phase != JobPhase.FAILED }
 
-    private fun sheet(code: String, input: StatesInput, v: CatalogView?, status: StateStatus): SheetUi {
+    /** A job of several states (DownloadEngine.startAll). */
+    private fun several(job: DownloadJob): Boolean = job.members.size > 1
+
+    /**
+     * The states an Update all installs, named together when it is ready (banner, notification); empty for any
+     * other job: one state's, or a state added with the updates it needs (that one is the added state's).
+     */
+    fun readyNames(job: DownloadJob): List<String> = if (job.kind == JobKind.UPDATE && several(job)) job.members.map { it.name } else emptyList()
+
+    /** The states of [job] as its texts name them: its own name, or every member in the job's order ([Texts.states]). */
+    private fun jobName(job: DownloadJob): String = if (several(job)) Texts.states(job.members.map { it.name }) else job.name
+
+    /** 1.4 "Other transitions": why nothing else starts while [job] runs. */
+    private fun oneAtATime(job: DownloadJob): String = if (several(job)) Texts.othersDownloading(jobName(job)) else Texts.oneAtATime(job.name)
+
+    private fun sheet(code: String, input: StatesInput, v: CatalogView?, status: StateStatus, offer: UpdateOffer): SheetUi {
         val name = input.names[code] ?: input.sheetPack?.name ?: input.installed.packs.firstOrNull { it.state == code }?.name ?: code
         val installed = input.installed.packs.firstOrNull { it.state == code }
         // P14: a state on this phone opens with what its row shows and the row's actions (any list state, downloads off too)
-        if (installed != null && input.sheetKind == SheetKind.STATE && input.mode == StatesMode.MANAGE) return installedSheet(installed, input, v)
+        if (installed != null && input.sheetKind == SheetKind.STATE && input.mode == StatesMode.MANAGE) return installedSheet(installed, input, v, offer)
         val close = Action(Texts.CLOSE, StatesEvent.CloseSheet)
         val useFile = Action(Texts.USE_FILE, StatesEvent.UseFile)
         val retry = Action(Texts.TRY_AGAIN, StatesEvent.CheckAgain)
@@ -601,13 +671,23 @@ object StatesPresenter {
             return SheetUi(code, name, listOfNotNull(Texts.noDownload(name), near.takeIf { it.isNotEmpty() }?.let { Texts.nearby(it) }, Texts.FILE_HINT),
                 actions = listOf(useFile), secondary = close)
         }
-        if (installed != null && input.sheetKind == SheetKind.STATE && !isNewer(pack, installed)) {
+        if (installed != null && input.sheetKind == SheetKind.STATE && !UpdateRule.isNewer(pack, installed)) {
             return SheetUi(code, name, installedLines(installed), secondary = close)
         }
         val kind = when (input.sheetKind) {
             SheetKind.ADD_HOUSE_NUMBERS -> JobKind.ADD_OPTIONAL
             SheetKind.UPDATE -> JobKind.UPDATE
             SheetKind.STATE -> if (installed != null) JobKind.UPDATE else JobKind.INSTALL
+            SheetKind.UPDATE_ALL -> JobKind.UPDATE // not reached: present draws the sheet of all itself
+        }
+        // the offer drawn at every present: a state that can no longer go alone, or a new state that now needs the others
+        if (kind == JobKind.UPDATE && !updatesAlone(offer)) return listChanged(code, Texts.updateTitle(pack.name))
+        if (kind == JobKind.INSTALL) {
+            when (val add = UpdateRule.adding(pack, listed(input.catalog), input.installed, input.together)) {
+                AddOffer.Alone -> Unit
+                is AddOffer.WithUpdates -> return addWithUpdatesSheet(code, pack, add.updates, input, v)
+                AddOffer.NotThisWeek -> return SheetUi(code, pack.name, listOf(Texts.cantAddThisWeek(pack.name), Texts.OTHER_ROAD_DATA), secondary = close)
+            }
         }
         // F70: an update starts with house numbers as the state has them, and its box is that update's alone
         val include = when (kind) {
@@ -619,7 +699,6 @@ object StatesPresenter {
         val download = pack.manifest.bytes + parts.sumOf { it.transfer.bytes }
         val unpacked = pack.manifest.bytes + parts.sumOf { it.bytes }
         val need = Space.estimate(pack, kind, include, input.moves, input.routingSetBytes, 0, input.marginBytes)
-        val short = need > input.freeBytes
         val optional = pack.parts.any { it.optional }
         val lines = mutableListOf<String>()
         val title: String
@@ -653,14 +732,28 @@ object StatesPresenter {
                 secondary = Action(Texts.CANCEL, StatesEvent.CloseSheet)
             }
         }
-        val spaceLine = if (short) Texts.needsSpace(need, input.freeBytes) else if (kind == JobKind.INSTALL) Texts.onPhoneLine(unpacked, input.freeBytes) else null
-        val other = input.job?.takeIf { it.phase != JobPhase.DONE && it.phase != JobPhase.FAILED }
+        return downloadSheet(
+            code, title, lines, houseNumbers, need, download, if (kind == JobKind.INSTALL) Texts.onPhoneLine(unpacked, input.freeBytes) else null,
+            primaryLabel, secondary, Texts.PRIVACY, input, v,
+        )
+    }
+
+    /**
+     * The end of every download sheet (1.1 step 4): the space line ([room] when there is room), and the main
+     * button by the job that runs, the space, the connection; [download] is what the connection line counts.
+     */
+    private fun downloadSheet(
+        code: String, title: String, lines: List<String>, houseNumbers: HouseNumbersUi?, need: Long, download: Long, room: String?,
+        primaryLabel: String, secondary: Action, privacy: String, input: StatesInput, v: CatalogView?,
+    ): SheetUi {
+        val short = need > input.freeBytes
+        val other = unfinished(input)
         val connection: String?
-        var primary: Action
+        val primary: Action
         var second: Action = secondary
         when {
             other != null -> {
-                connection = Texts.oneAtATime(other.name)
+                connection = oneAtATime(other)
                 primary = Action(primaryLabel, StatesEvent.Download(false), enabled = false)
             }
             short -> {
@@ -683,22 +776,70 @@ object StatesPresenter {
             }
         }
         return SheetUi(
-            code = code, title = title, lines = lines, houseNumbers = houseNumbers, connectionLine = connection, spaceLine = spaceLine,
-            primary = primary, secondary = second, creditLine = v?.catalog?.licence?.notice, privacyLine = Texts.PRIVACY,
+            code = code, title = title, lines = lines, houseNumbers = houseNumbers, connectionLine = connection,
+            spaceLine = if (short) Texts.needsSpace(need, input.freeBytes) else room,
+            primary = primary, secondary = second, creditLine = v?.catalog?.licence?.notice, privacyLine = privacy,
+        )
+    }
+
+    /**
+     * An offer gone while its sheet was open (the sheet of all, or a state's Update sheet that can no longer go alone):
+     * nothing to start, under the sheet's own [title] (nothing was downloaded).
+     */
+    private fun listChanged(code: String, title: String) = SheetUi(code, title, listOf(Texts.LIST_CHANGED), secondary = Action(Texts.CLOSE, StatesEvent.CloseSheet))
+
+    /** The sheet of all the updates, without a house-number box (each state keeps them as it has them). */
+    private fun updateAllSheet(input: StatesInput, v: CatalogView?, offer: UpdateOffer): SheetUi {
+        val together = offer as? UpdateOffer.Together ?: return listChanged("", Texts.UPDATE_ALL)
+        val choices = updateAllChoices(together.updates)
+        val download = downloadOf(choices)
+        val need = Space.estimateAll(choices, input.routingSetBytes, 0, input.marginBytes)
+        val lines = listOf(Texts.UPDATED_TOGETHER) +
+            choices.map { Texts.updateEach(it.pack.name, it.pack.osmSnapshot, it.pack.downloadBytes(it.includeOptional)) } +
+            listOf(Texts.downloadLine(download), Texts.KEEP_WORKING_ALL)
+        return downloadSheet(
+            "", Texts.updateTitle(Texts.states(choices.map { it.pack.name })), lines, null, need, download,
+            Texts.spaceForAll(need, input.freeBytes), Texts.UPDATE_ALL, Action(Texts.NOT_NOW, StatesEvent.CloseSheet), Texts.PRIVACY_ALL, input, v,
+        )
+    }
+
+    /** A state whose road build is ahead of the phone's, added together with the update of every state on the phone. */
+    private fun addWithUpdatesSheet(code: String, pack: CatalogPack, updates: List<PackUpdate>, input: StatesInput, v: CatalogView?): SheetUi {
+        val choices = addChoices(pack, input.includeAddresses, updates)
+        val download = downloadOf(choices)
+        val need = Space.estimateAll(choices, input.routingSetBytes, 0, input.marginBytes)
+        val updated = updates.map { it.pack.name }
+        val lines = listOf(
+            Texts.sheetIntro(pack.name, pack.osmSnapshot),
+            Texts.olderRoadData(updated),
+            Texts.downloadLine(download),
+            if (updated.size == 1) Texts.keepsWorking(updated[0]) else Texts.KEEP_WORKING_ALL,
+        )
+        val box = if (pack.parts.any { it.optional }) {
+            HouseNumbersUi(input.includeAddresses, Texts.houseNumbersFor(pack.name), Texts.houseNumbersHint(pack.optionalDownloadBytes()), optionalCredit(pack)?.let { Texts.sources(it) })
+        } else null
+        return downloadSheet(
+            code, Texts.addAndUpdate(pack.name, updated), lines, box, need, download, Texts.spaceForAll(need, input.freeBytes),
+            Texts.DOWNLOAD, Action(Texts.CANCEL, StatesEvent.CloseSheet), Texts.PRIVACY_ALL, input, v,
         )
     }
 
     /**
      * P14: the window of a state on this phone: the row's lines (the first keeps "On this phone", which the
-     * row leaves to its heading, P63), "Up to date. List checked ..." when the fetched list has nothing newer,
-     * the house-number line with its action beside it, and the row's actions. Laid out as the row is (P62):
-     * Remove apart from the others. Before: the first line, the build date and Close.
+     * row leaves to its heading, P63), "Up to date. List checked ..." when the fetched list has nothing newer
+     * ("The update is waiting for Ohio." when its newer pack is kept back), the house-number line with its
+     * action beside it, and the row's actions. Laid out as the row is (P62): Remove apart from the others.
+     * Before: the first line, the build date and Close.
      */
-    private fun installedSheet(pack: PackInfo, input: StatesInput, v: CatalogView?): SheetUi {
-        val row = installedRow(pack, input, v)
+    private fun installedSheet(pack: PackInfo, input: StatesInput, v: CatalogView?, offer: UpdateOffer): SheetUi {
+        val row = installedRow(pack, input, v, offer)
         val ready = input.catalog as? CatalogState.Ready
-        val upToDate = if (row.status == StateStatus.INSTALLED && ready != null && ready.view.catalog.packs.any { it.id == pack.packId })
-            Texts.upToDate(Texts.date(ready.view.checkedAtMs, input.zone)) else null
+        val waits = keptBack(offer, pack)
+        val upToDate = when {
+            waits != null -> Texts.updateWaits(waits.waitsFor.map { it.name })
+            row.status == StateStatus.INSTALLED && ready != null && ready.view.catalog.packs.any { it.id == pack.packId } -> Texts.upToDate(Texts.date(ready.view.checkedAtMs, input.zone))
+            else -> null
+        }
         val lines = listOfNotNull(
             Texts.installedLine(pack.osmSnapshot, pack.bytesOnDisk),
             row.line.takeIf { row.status != StateStatus.INSTALLED }, // "Update available · ..." or the job's "Downloading · 43 %"
@@ -709,12 +850,12 @@ object StatesPresenter {
     }
 
     private fun fileSheet(f: FileChoice, input: StatesInput): SheetUi {
-        val other = input.job?.takeIf { it.phase != JobPhase.DONE && it.phase != JobPhase.FAILED }
+        val other = unfinished(input)
         return SheetUi(
             code = "", title = f.name,
             lines = listOf(Texts.fromFile(f.fileName, f.snapshot), Texts.fileNeeds(f.neededBytes - if (input.includeAddresses) 0 else (f.addressesBytes ?: 0), input.freeBytes)) + f.problems,
             houseNumbers = f.addressesBytes?.let { HouseNumbersUi(input.includeAddresses, Texts.HOUSE_NUMBERS, Texts.houseNumbersHint(it), null) },
-            connectionLine = other?.let { Texts.oneAtATime(it.name) },
+            connectionLine = other?.let { oneAtATime(it) },
             primary = Action(Texts.INSTALL, StatesEvent.InstallFile, enabled = f.problems.isEmpty() && other == null && input.install !is InstallStatus.Running),
             secondary = Action(Texts.CANCEL, StatesEvent.CloseSheet),
         )
@@ -725,12 +866,17 @@ object StatesPresenter {
         return when (val d = input.dialog) {
             null -> null
             // F68: the question goes when the job can no longer be cancelled (it finished behind it)
-            Dialog.CancelJob -> input.job?.takeIf { cancellable(it.phase) }?.let {
-                // F70: cancelling an update (or added house numbers) keeps the state as it is
-                val update = it.kind == JobKind.UPDATE || it.kind == JobKind.ADD_OPTIONAL
+            Dialog.CancelJob -> input.job?.takeIf { cancellable(it.phase) }?.let { j ->
+                // F70: cancelling an update (or added house numbers) keeps those states as they are
+                val kept = j.members.filter { it.kind == JobKind.UPDATE || it.kind == JobKind.ADD_OPTIONAL }.map { it.name }
+                val stays = when (kept.size) {
+                    0 -> ""
+                    1 -> " " + Texts.staysAsItIs(kept[0])
+                    else -> " " + Texts.stayAsTheyAre(Texts.states(kept))
+                }
                 DialogUi(
-                    if (update) Texts.stopUpdating(it.name) else Texts.stopDownloading(it.name),
-                    Texts.deletedSoFar(it.progress.doneBytes) + if (update) " " + Texts.staysAsItIs(it.name) else "",
+                    if (kept.size == j.members.size) Texts.stopUpdating(jobName(j)) else Texts.stopDownloading(jobName(j)),
+                    Texts.deletedSoFar(j.progress.doneBytes) + stays,
                     Action(Texts.STOP_AND_DELETE, StatesEvent.ConfirmCancel, destructive = true), Action(Texts.KEEP_DOWNLOADING, StatesEvent.CloseDialog),
                 )
             }
@@ -751,7 +897,7 @@ object StatesPresenter {
 
     /** The progress view (1.1 step 5) and the texts of 1.4 in it. */
     fun jobUi(job: DownloadJob, input: StatesInput): JobUi {
-        val name = job.name
+        val name = jobName(job)
         val done = job.progress.doneBytes
         val total = job.progress.totalBytes
         val pause = Action(Texts.PAUSE, StatesEvent.Pause)
@@ -798,11 +944,14 @@ object StatesPresenter {
                     listOf(Action(Texts.USE_MOBILE_DATA, StatesEvent.UseMobileData), cancel), notif, notifAction, keepOpen, message)
                 WaitReason.NO_NETWORK -> JobUi(Texts.WAITING_CONNECTION, Texts.waitingConnectionLine(done, total), null, fraction(job), listOf(pause, cancel), notif, notifAction, keepOpen, message)
                 WaitReason.RETRYING -> JobUi(Texts.CONNECTION_LOST, Texts.TRYING_AGAIN, null, fraction(job), listOf(pause, cancel), notif, notifAction, keepOpen, message)
-                WaitReason.TRIP_IN_PROGRESS -> JobUi(Texts.downloaded(name), Texts.AFTER_TRIP, null, 1f, listOf(cancel), notif, notifAction, keepOpen, message)
-                WaitReason.INSTALLER_BUSY, null -> JobUi(Texts.downloaded(name), Texts.AFTER_OTHER_INSTALL, null, 1f, listOf(cancel), notif, notifAction, keepOpen, message)
+                WaitReason.TRIP_IN_PROGRESS, WaitReason.INSTALLER_BUSY, null -> downloaded(job).let { (t, line) ->
+                    JobUi(t, line, null, 1f, listOf(cancel), notif, notifAction, keepOpen, message)
+                }
             }
             JobPhase.PAUSED -> when (job.pause) {
-                PauseReason.NO_SPACE -> JobUi(Texts.NOT_ENOUGH_SPACE, Texts.needsFree(name, job.needBytes ?: 0, job.freeBytes ?: input.freeBytes), null, fraction(job),
+                PauseReason.NO_SPACE -> JobUi(Texts.NOT_ENOUGH_SPACE,
+                    (job.needBytes ?: 0).let { need -> (job.freeBytes ?: input.freeBytes).let { free -> if (several(job)) Texts.needFree(name, need, free) else Texts.needsFree(name, need, free) } },
+                    null, fraction(job),
                     listOf(Action(Texts.FREE_UP_SPACE, StatesEvent.FreeUpSpace(job.needBytes ?: 0L)), cont, cancel))
                 PauseReason.SERVER_UNREACHABLE -> JobUi(Texts.UNREACHABLE, Texts.progressKept(done, total), null, fraction(job), listOf(cont, cancel))
                 PauseReason.CLOCK -> JobUi(Texts.DOWNLOAD_PAUSED, Texts.CLOCK_DOWNLOAD, null, fraction(job), listOf(cont, cancel))
@@ -813,27 +962,62 @@ object StatesPresenter {
                 else -> JobUi(Texts.DOWNLOAD_PAUSED, Texts.progressKept(done, total), null, fraction(job), listOf(cont, cancel), notif, notifAction)
             }
             // A failed job shows no progress bar (an empty progress was drawn as a moving, indeterminate bar).
-            JobPhase.FAILED -> when (job.fail) {
-                FailReason.NO_LONGER_OFFERED -> JobUi(Texts.noLongerOffered(name), Texts.LIST_CHANGED, null, null, listOf(Action(Texts.CHECK_AGAIN, StatesEvent.CheckAgain), Action(Texts.OK, StatesEvent.Dismiss)))
-                FailReason.LIST_MISMATCH -> JobUi(Texts.DOWNLOAD_FAILED, Texts.disagree(name), null, null, listOf(Action(Texts.CHECK_AGAIN, StatesEvent.CheckAgain), Action(Texts.OK, StatesEvent.Dismiss)))
-                FailReason.REJECTED -> JobUi(Texts.cantInstall(name), Texts.NOTHING_CHANGED, null, null,
-                    listOfNotNull(job.detail?.let { Action(Texts.DETAILS, StatesEvent.Details(DetailsOf.JOB)) }, Action(Texts.OK, StatesEvent.Dismiss)))
-                FailReason.NEEDS_NEWER_APP, FailReason.OTHER_ROAD_BUILD, null -> JobUi(Texts.DOWNLOAD_FAILED, Texts.NEEDS_NEWER_SHEET, null, null, listOf(Action(Texts.USE_FILE, StatesEvent.UseFile), Action(Texts.OK, StatesEvent.Dismiss)))
-            }.copy(bar = false)
-            JobPhase.DONE -> JobUi(Texts.ready(name), "", null, 1f, emptyList())
+            JobPhase.FAILED -> {
+                val (t, line) = failed(job)
+                val ok = Action(Texts.OK, StatesEvent.Dismiss)
+                val actions = when (job.fail) {
+                    FailReason.REJECTED -> listOfNotNull(job.detail?.let { Action(Texts.DETAILS, StatesEvent.Details(DetailsOf.JOB)) }, ok)
+                    FailReason.NEEDS_NEWER_APP, null -> listOf(Action(Texts.USE_FILE, StatesEvent.UseFile), ok)
+                    FailReason.NO_LONGER_OFFERED, FailReason.LIST_MISMATCH, FailReason.OTHER_ROAD_BUILD -> listOf(Action(Texts.CHECK_AGAIN, StatesEvent.CheckAgain), ok)
+                }
+                JobUi(t, line, null, null, actions, bar = false)
+            }
+            JobPhase.DONE -> JobUi(if (readyNames(job).isNotEmpty()) Texts.readyAll(name) else Texts.ready(job.name), "", null, 1f, emptyList())
+        }
+    }
+
+    /** A downloaded job held by a trip or another install (WAITING): title and line, for the card and the notification. */
+    private fun downloaded(job: DownloadJob): Pair<String, String> {
+        val trip = job.wait == WaitReason.TRIP_IN_PROGRESS
+        return if (several(job)) Texts.downloadedAll(jobName(job)) to (if (trip) Texts.AFTER_TRIP_ALL else Texts.AFTER_OTHER_INSTALL_ALL)
+        else Texts.downloaded(job.name) to (if (trip) Texts.AFTER_TRIP else Texts.AFTER_OTHER_INSTALL)
+    }
+
+    /**
+     * A failed job's title and line (1.4); the notification's title is the card's. A job
+     * that ended on the road build goes by its kind: one that adds a state cannot be added this week ([DownloadJob.waitsFor]
+     * then names the phone's own states); an update waits for the states it names.
+     */
+    private fun failed(job: DownloadJob): Pair<String, String> {
+        val name = jobName(job)
+        return when (job.fail) {
+            FailReason.NO_LONGER_OFFERED -> (if (several(job)) Texts.DOWNLOAD_FAILED else Texts.noLongerOffered(name)) to Texts.LIST_CHANGED
+            FailReason.LIST_MISMATCH -> Texts.DOWNLOAD_FAILED to Texts.disagree(name)
+            FailReason.REJECTED -> Texts.cantInstall(name) to Texts.NOTHING_CHANGED
+            FailReason.OTHER_ROAD_BUILD -> when {
+                job.kind == JobKind.INSTALL -> Texts.cantAddTitle(job.name) to Texts.OTHER_ROAD_DATA
+                job.waitsFor.isNotEmpty() -> Texts.updateWaitsTitle(job.waitsFor) to Texts.updateWaitsWhy(job.waitsFor)
+                else -> Texts.UPDATE_WAITS_TITLE to Texts.UPDATE_WAITS_WHY
+            }
+            FailReason.NEEDS_NEWER_APP, null -> Texts.DOWNLOAD_FAILED to Texts.NEEDS_NEWER_SHEET
         }
     }
 
     /** The map chip (1.5); null with a state installed and no job. */
     fun chip(job: DownloadJob?, installed: InstalledSet): Pair<String, String>? {
-        val text = when {
-            job == null || job.phase == JobPhase.DONE -> if (installed.packs.isEmpty()) Texts.CHIP_CHOOSE else null
-            job.phase == JobPhase.FAILED -> Texts.chipFailed(job.name)
-            job.phase == JobPhase.INSTALLING || job.phase == JobPhase.READY -> Texts.chipInstalling(job.name)
-            job.phase == JobPhase.PAUSED && job.pause != PauseReason.APP_ENDED -> Texts.chipPaused(job.name)
-            job.phase == JobPhase.WAITING && job.wait == WaitReason.NOT_UNMETERED -> Texts.chipWaitingWifi(job.name)
-            job.phase == JobPhase.WAITING && (job.wait == WaitReason.TRIP_IN_PROGRESS || job.wait == WaitReason.INSTALLER_BUSY) -> Texts.chipInstalling(job.name)
-            else -> Texts.chipDownloading(job.name, Texts.percent(job.progress.doneBytes, job.progress.totalBytes))
+        val text = if (job == null || job.phase == JobPhase.DONE) {
+            if (installed.packs.isEmpty()) Texts.CHIP_CHOOSE else null
+        } else {
+            val name = jobName(job)
+            when {
+                // a job that ended on the road build: its card's title
+                job.phase == JobPhase.FAILED -> if (job.fail == FailReason.OTHER_ROAD_BUILD) failed(job).first else if (several(job)) Texts.chipFailedAll(name) else Texts.chipFailed(name)
+                job.phase == JobPhase.INSTALLING || job.phase == JobPhase.READY -> Texts.chipInstalling(name)
+                job.phase == JobPhase.PAUSED && job.pause != PauseReason.APP_ENDED -> Texts.chipPaused(name)
+                job.phase == JobPhase.WAITING && job.wait == WaitReason.NOT_UNMETERED -> Texts.chipWaitingWifi(name)
+                job.phase == JobPhase.WAITING && (job.wait == WaitReason.TRIP_IN_PROGRESS || job.wait == WaitReason.INSTALLER_BUSY) -> Texts.chipInstalling(name)
+                else -> Texts.chipDownloading(name, Texts.percent(job.progress.doneBytes, job.progress.totalBytes))
+            }
         } ?: return null
         return text to Texts.chipDescription(text)
     }
@@ -842,7 +1026,7 @@ object StatesPresenter {
     data class NotificationUi(val title: String, val text: String, val progress: Int?, val ongoing: Boolean, val pause: Boolean, val useMobileData: Boolean, val opensMap: Boolean)
 
     fun notification(job: DownloadJob): NotificationUi {
-        val name = job.name
+        val name = jobName(job)
         val p = Texts.percent(job.progress.doneBytes, job.progress.totalBytes)
         val ofTotal = Texts.ofTotal(job.progress.doneBytes, job.progress.totalBytes)
         return when (job.phase) {
@@ -853,8 +1037,9 @@ object StatesPresenter {
                 WaitReason.NOT_UNMETERED -> NotificationUi(Texts.WAITING_WIFI, Texts.waitingWifiLine(job.progress.doneBytes, job.progress.totalBytes), p, true, pause = true, useMobileData = true, opensMap = false)
                 WaitReason.NO_NETWORK -> NotificationUi(Texts.WAITING_CONNECTION, Texts.waitingConnectionLine(job.progress.doneBytes, job.progress.totalBytes), p, true, pause = true, useMobileData = false, opensMap = false)
                 WaitReason.RETRYING -> NotificationUi(Texts.CONNECTION_LOST, Texts.TRYING_AGAIN, p, true, pause = true, useMobileData = false, opensMap = false)
-                WaitReason.TRIP_IN_PROGRESS -> NotificationUi(Texts.downloaded(name), Texts.AFTER_TRIP, null, false, pause = false, useMobileData = false, opensMap = false)
-                WaitReason.INSTALLER_BUSY, null -> NotificationUi(Texts.downloaded(name), Texts.AFTER_OTHER_INSTALL, null, false, pause = false, useMobileData = false, opensMap = false)
+                WaitReason.TRIP_IN_PROGRESS, WaitReason.INSTALLER_BUSY, null -> downloaded(job).let { (t, line) ->
+                    NotificationUi(t, line, null, false, pause = false, useMobileData = false, opensMap = false)
+                }
             }
             JobPhase.PAUSED -> NotificationUi(
                 Texts.DOWNLOAD_PAUSED.takeIf { job.pause == PauseReason.NO_SPACE || job.pause == PauseReason.SERVER_UNREACHABLE || job.pause == PauseReason.SYSTEM_STOPPED } ?: Texts.pausedPercent(p),
@@ -865,15 +1050,10 @@ object StatesPresenter {
                 },
                 null, false, pause = false, useMobileData = false, opensMap = false,
             )
-            JobPhase.FAILED -> {
-                val t = when (job.fail) {
-                    FailReason.NO_LONGER_OFFERED -> Texts.noLongerOffered(name)
-                    FailReason.REJECTED -> Texts.cantInstall(name)
-                    else -> Texts.DOWNLOAD_FAILED
-                }
-                NotificationUi(t, Texts.OPEN_TO_SEE, null, false, pause = false, useMobileData = false, opensMap = false) // F71: nothing to continue
-            }
-            JobPhase.DONE -> NotificationUi(Texts.readyNotification(name), Texts.TAP_TO_OPEN_MAP, null, false, pause = false, useMobileData = false, opensMap = true)
+            // F71: nothing to continue
+            JobPhase.FAILED -> NotificationUi(failed(job).first, Texts.OPEN_TO_SEE, null, false, pause = false, useMobileData = false, opensMap = false)
+            JobPhase.DONE -> NotificationUi(if (readyNames(job).isNotEmpty()) Texts.readyNotificationAll(name) else Texts.readyNotification(job.name), Texts.TAP_TO_OPEN_MAP, null, false,
+                pause = false, useMobileData = false, opensMap = true)
         }
     }
 }

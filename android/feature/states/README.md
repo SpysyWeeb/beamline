@@ -48,6 +48,7 @@ must be main-safe themselves.
 | `GetPacksCore.kt` | the catalog source, the engine, `ui.json`, the first-run rule, the chip, show-on-map, the screens' actions, the in-process watcher (a download held by a trip or a busy installer is installed when that ends) |
 | `model/StatesPresenter.kt`, `model/Texts.kt` | pure: every text of section 1, the per-state status, the chip, the notification texts |
 | `model/ListEntries.kt` | pure: what the screen's one scrolling list holds, in order, and a selected row's index in it |
+| `model/StartChoice.kt` | pure: what a sheet's main button starts (one state, several states in one job, or nothing), from the same list and the same offer (`UpdateRule`) the sheet is drawn from |
 | `model/FirstRun.kt` | pure: `showFirstRunPicker` and the changes of the remembered choice |
 | `model/JobSwitch.kt` | pure: when the engine switched the job to a newer build after a 404 ("A newer Pennsylvania was published. Downloading that one.") |
 | `model/Continuing.kt` | pure: how long "Continuing the download…" shows (until bytes move again, then 3 s) |
@@ -67,15 +68,21 @@ sh tools/round/gradle.sh g :feature:states:testDebugUnitTest
 sh tools/round/gradle.sh g :feature:states:connectedDebugAndroidTest     # emulator beamline_g up (sh tools/round/emulator.sh g start)
 ```
 
-JVM tests of 10.2 (55): `StateShapesTest` (the real asset, the taps at a 393 dp card, the inside
+JVM tests of 10.2 (112): `StateShapesTest` (the real asset, the taps at a 393 dp card, the inside
 rule and each of its differences from 6.8), `StatesPresenterTest` (the texts of section 1 by
 status, phase and reason; sheets, the window of a state on this phone; the search, its X "Clear
-text" and "No state matches"; destructive actions; the chip; notifications; the file route), `ListEntriesTest` (the
-list's order), `MapBoundsTest` (the clamp and the zoom about a point), `ScreenStateTest` (a search
-that hides the selection clears it), `FirstRunTest` (`showFirstRunPicker`), `JobSwitchTest`,
-`ContinuingTest`, `UiStoreTest` (no file work on the caller's thread), `ListIsStaleTest`.
+text" and "No state matches"; destructive actions; the chip; notifications; the file route),
+`UpdateAllTest` (states updated together: the card, the sheet of all on every connection, what a
+row's Update opens, a state kept back, a state added with updates or not this week, a job of
+several states in every phase, wait, pause and failure, the ready banners and what each kind of job
+ends with, the map chip; one state as before), `StartChoiceTest` (what a sheet's button starts and
+the engine call it makes), `ListEntriesTest` (the list's order),
+`MapBoundsTest` (the clamp and the zoom about a point), `ScreenStateTest` (a search that hides the
+selection clears it, the sheet of all, the ready banner written whole), `FirstRunTest`
+(`showFirstRunPicker`), `JobSwitchTest`, `ContinuingTest`, `UiStoreTest` (no file work on the
+caller's thread), `ListIsStaleTest`.
 
-Device tests (`src/androidTest`, 24; inputs shared in `StatesTestInputs.kt`): `ReadingOrderTest`
+Device tests (`src/androidTest`, 36; inputs shared in `StatesTestInputs.kt`): `ReadingOrderTest`
 turns on a do-nothing accessibility service from the test APK (so Compose computes the traversal
 links it gives a screen reader), shows `StatesBody` with the presenter's texts and follows
 `AccessibilityNodeInfo.traversalBefore` from the title (on the States screen from Back) through
@@ -86,7 +93,9 @@ house-number box is one stop with its name. The orders are logged under the tag
 `BeamlineReadingOrder`. The test restores the two accessibility settings it changes. TalkBack itself
 is not on the round's emulator image. `StatesScreenLayoutTest` (the one list in a short window, a
 drag on the map scrolls it, the search going to the top, landscape with the keyboard up, Back, "No
-state matches", the installed state's window, Remove apart), `StatesMapTapTest` (taps zoomed in, a
+state matches", the installed state's window, Remove apart, the Update-all card whole at a large font,
+the Update-all sheet's button above the navigation bar, also at a large font, a sheet of four
+states that scrolls to its buttons at the largest font), `StatesMapTapTest` (taps zoomed in, a
 1x drag does not move the map, double tap about the finger, a map tap does not zoom, the clamp, back
 to the whole country), `StatesVisitTest` (a second visit starts fresh, through a real `GetPacks`
 with downloads off).
@@ -110,3 +119,20 @@ The other device checks of 10.3 run in `:demo:states`.
 - A failed job's row says "Download failed" (1.4's title; section 1 has no row line for it) and its
   progress view has no bar. Update and Add house numbers are off only while a job is unfinished
   (a DONE or FAILED job stays the engine's current one until the next start).
+- States updated together (`UpdateRule` of `:core:download`, read once per screen). When the
+  installer takes several states in one change and two or more states have a newer pack, a card
+  under "On this phone", before its rows, says "New map data for 2 states · 1.1 GB download" with
+  Update all (not while a job is unfinished or search text is typed). Update all opens the sheet of
+  all: one line per state, the total, the space for the whole job, Update all and Not now; it starts
+  ONE job, each state keeping house numbers as it has them. A row's Update opens that sheet when the
+  states can only go together (another road build, or a list that names none), and the state's own
+  Update sheet when the newer packs are of the phone's road build. When a state has no pack of the
+  others' build yet, the card says "The update is waiting for Ohio." with its reason, no row offers
+  Update, and the held state's window says so. Adding a state whose road build is ahead of the
+  phone's takes the updates of every state on the phone in the same job ("Add Ohio and update
+  Pennsylvania"); when it cannot, the state's sheet says "Ohio can't be added this week." with Close
+  only. A sheet whose offer went away while it was open keeps its title ("Update all", "Update
+  Pennsylvania") over "The list of states changed. Check the list again." with Close. A job of several states names them all (from
+  four on "4 states") on its card, rows, chip, notification and cancel question; after Update all
+  the banner is "Ohio and Pennsylvania are ready." with OK only; a state added with updates ends as
+  a state added alone ("Ohio is ready." with Show on map, and its notification).
