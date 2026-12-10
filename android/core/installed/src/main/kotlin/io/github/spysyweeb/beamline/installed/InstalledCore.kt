@@ -1,6 +1,7 @@
 package io.github.spysyweeb.beamline.installed
 
 import io.github.spysyweeb.beamline.api.data.ArchiveInfo
+import io.github.spysyweeb.beamline.api.data.FolderInstall
 import io.github.spysyweeb.beamline.api.data.InstallStatus
 import io.github.spysyweeb.beamline.api.data.InstallStep
 import io.github.spysyweeb.beamline.api.data.InstalledSet
@@ -59,18 +60,25 @@ internal class SimulatedCrash(val point: String) : Error("simulated crash at $po
  * thread-safe), so a refresh waits for a running install. The hold and the busy flag are guarded by
  * [lock], so "refused while held" and "holdChanges is null while an install runs" are exact.
  *
- * Crash safety. An install stages every part in `.staging-<id>-<n>` and verifies it (SHA-256), then
- * writes a preliminary install record (routing_merged false), merges the routing tiles (the
- * routing commit), deletes the staged routing.tar, writes the final record and renames the folder
- * into place. [cleanUp] (every refresh and before every change) rolls a staged folder forward when
- * its routing commit happened (its routing.json is the routing set's manifest of that state), else
- * deletes it; it restores a pack moved aside for an update when nothing replaced it; it finishes a
- * removal (`.removing-*`: routing uninstalled, folder deleted); and it uninstalls routing states no
- * installed pack (or staged install being rolled forward) owns. So the merged set's states are
- * always the installed packs whose record says routing_merged (docs/architecture.md 2.11), once
- * every repair is done. A roll forward that fails keeps its staging folder (it owns its routing
- * state) and is tried again by the next [cleanUp]; what could not be repaired is listed in
- * [InstalledSet.issues].
+ * Crash safety. An install of one pack or of several stages every part of each pack in a
+ * `.staging-<id>-<n>` of its own and verifies it (SHA-256); a download folder's staging first gets
+ * [MOVED_FROM], the folder's path. Then a preliminary install record (routing_merged false) in each
+ * staging, ONE merge of all their routing tiles (the routing commit), and per staging: the staged
+ * routing.tar and the marker deleted, the final record, the rename into place. Undoing a staging
+ * ([undo]) gives its moved parts back to the download folder its marker names when that folder
+ * still holds the same manifest, and deletes it. A failure before the merge call undoes every
+ * staging; a failure from the merge call on undoes them too unless the routing manager says its
+ * commit happened (the merge returned, or [RoutingPackManager.recover] applied a commit on disk);
+ * then, and after a kill, the disk decides ([settle]): a staging whose routing commit happened (its
+ * routing.json is the routing set's manifest of that state) is rolled forward; any other is
+ * undone; while a change of the routing set is still pending nothing is touched.
+ * [cleanUp] (every refresh and before every change) settles every staging that way; it restores a
+ * pack moved aside for an update when nothing replaced it; it finishes a removal (`.removing-*`:
+ * routing uninstalled, folder deleted); and it uninstalls routing states no installed pack (or
+ * staged install being rolled forward) owns. So the merged set's states are always the installed
+ * packs whose record says routing_merged (docs/architecture.md 2.11), once every repair is done. A
+ * roll forward that fails keeps its staging folder (it owns its routing state) and is tried again
+ * by the next [cleanUp]; what could not be repaired is listed in [InstalledSet.issues].
  *
  * While changes are held (a trip, 2.2 rule 4) nothing changes under the trip: a [refresh] changes no
  * file and publishes no new generation (only the very first scan is published); a repair it found
@@ -100,6 +108,9 @@ internal class InstalledCore(
     /** A rescan or repair found while changes were held waits for the last hold's release. Under [lock]. */
     private var afterHold = false
 
+    /** A change whose view could not be published ([publishCommitted]): the next scan publishes one. Under [lock]. */
+    private var unpublished = false
+
     /** What the last [cleanUp] could not repair: folder (or "routing/<state>") -> reason. Under [files]. */
     private val repairIssues = LinkedHashMap<String, String>()
 
@@ -107,8 +118,10 @@ internal class InstalledCore(
     val install = MutableStateFlow<InstallStatus>(InstallStatus.Idle)
 
     /**
-     * Tests: called at "staged", "routing-committed", "before-rename", "removal-aside" and
-     * "roll-forward" (in [cleanUp], before a staged install is renamed into place).
+     * Tests: called at "before-move" (before each part of a download folder is moved, the way back
+     * written), "staged", "routing-committed", "before-rename", "between-renames" (after the first
+     * rename of several), "removal-aside" and "roll-forward" (when [settle] finishes a staged
+     * install, before it is renamed into place).
      */
     @Volatile
     var faultHook: (String) -> Unit = initialFaultHook
@@ -223,13 +236,14 @@ internal class InstalledCore(
         val (packs, routingSet, issues) = view()
         synchronized(lock) {
             val cur = installed.value
-            val differs = changed || !cur.scanned || cur.packs != packs || cur.routing != routingSet || cur.issues != issues
+            val differs = changed || unpublished || !cur.scanned || cur.packs != packs || cur.routing != routingSet || cur.issues != issues
             if (!differs) return
             if (!changed && cur.scanned && holds.isNotEmpty()) {
                 afterHold = true
                 return
             }
             installed.value = InstalledSet(cur.generation + 1, true, packs, routingSet, issues, holds.values.firstOrNull())
+            unpublished = false
         }
     }
 
@@ -347,26 +361,7 @@ internal class InstalledCore(
     private fun cleanUp() {
         packsDir.mkdirs()
         repairIssues.clear()
-        try {
-            routing.recover()
-        } catch (e: Exception) {
-            repairIssues[ROUTING_ISSUE] = "a change of the route planner's files could not be finished (${e::class.simpleName})"
-        }
-        val hidden = packsDir.listFiles { f -> f.isDirectory && f.name.startsWith(".") }.orEmpty().sortedBy { it.name }
-        for (f in hidden.filter { it.name.startsWith(STAGING) }) {
-            val staged = committedStage(f)
-            if (staged == null) {
-                // cut short before its routing commit: undone (moved download parts are lost, 6.6 item 2)
-                f.deleteRecursively()
-                continue
-            }
-            try {
-                rollForward(f, staged.first, staged.second)
-            } catch (e: Exception) {
-                // Kept: its tiles are in the merged set and it owns that state; tried again next time.
-                repairIssues[f.name] = "the install of ${staged.first.name} could not be finished (${failureWords(e)}); Beamline tries again later"
-            }
-        }
+        settle(packsDir.listFiles { f -> f.isDirectory && f.name.startsWith(STAGING) }.orEmpty().sortedBy { it.name })
         for (f in packsDir.listFiles { x -> x.isDirectory && x.name.startsWith(OLD) }.orEmpty()) {
             val folder = f.name.removePrefix(OLD).substringBeforeLast('-')
             val target = File(packsDir, folder)
@@ -386,6 +381,66 @@ internal class InstalledCore(
         val rm = routingIndexOf(f, m) ?: return null
         val inSet = runCatching { routing.installed()[rm.state] }.getOrNull() ?: return null
         return if (inSet.text == rm.text) m to record else null
+    }
+
+    /**
+     * Settles staging folders whose change may have reached its routing commit: the stagings of the
+     * running install after a failure once its commit happened, and every staging at the next start
+     * ([cleanUp]). First the routing set's own repair ([RoutingPackManager.recover]: a commit on disk
+     * is applied, any other change dropped). While a change of the routing set is still pending
+     * after it, nothing is touched (a staging undone now could be one whose tiles become the set at
+     * the next try) and the issues say so. Else a staging whose routing commit happened is rolled
+     * forward, or kept and listed when that fails; any other is undone ([undo]). Returns how many of
+     * [stagings] count as committed, or null while a routing change is pending. Never throws an
+     * exception. Call under [files].
+     */
+    private fun settle(stagings: List<File>): Int? {
+        try {
+            routing.recover()
+            // a change the storage could neither apply nor drop is still on disk
+            if (routing.hasPendingChange()) throw IOException("a change of the route planner's files is still pending")
+        } catch (e: Exception) {
+            repairIssues[ROUTING_ISSUE] = "a change of the route planner's files could not be finished (${e::class.simpleName})"
+            return null
+        }
+        var committed = 0
+        for (f in stagings) {
+            val staged = committedStage(f)
+            if (staged == null) {
+                undo(f)
+                continue
+            }
+            committed++
+            try {
+                rollForward(f, staged.first, staged.second)
+            } catch (e: Exception) {
+                // Kept: its tiles are in the merged set and it owns that state; tried again next time.
+                repairIssues[f.name] = "the install of ${staged.first.name} could not be finished (${failureWords(e)}); Beamline tries again later"
+            }
+        }
+        return committed
+    }
+
+    /**
+     * Undoes a staging whose routing commit did not happen, in the running install (a failure or a
+     * cancel) as after a kill. A download folder's staging gives the download back: when the folder
+     * its [MOVED_FROM] names still holds the same manifest.json, every part file of that manifest
+     * that is in the staging and not in the folder is moved back. Then the staging is deleted (one
+     * without the marker, as an archive's, or without a way back, as it is).
+     */
+    private fun undo(staging: File) {
+        runCatching {
+            val from = File(File(staging, MOVED_FROM).readText(Charsets.UTF_8))
+            val text = File(staging, PackManifest.FILE_NAME).readText(Charsets.UTF_8)
+            if (File(from, PackManifest.FILE_NAME).readText(Charsets.UTF_8) == text) {
+                for (part in PackManifest.parse(text).allParts.values) {
+                    val f = File(staging, part.file)
+                    val back = File(from, part.file)
+                    if (f.isFile && !back.exists()) runCatching { Files.move(f.toPath(), back.toPath(), StandardCopyOption.ATOMIC_MOVE) }
+                }
+            }
+        }
+        staging.deleteRecursively()
     }
 
     /**
@@ -433,11 +488,15 @@ internal class InstalledCore(
         return left
     }
 
-    /** Completes an install whose routing commit happened: staged tar gone, final record, renamed in. */
-    private fun rollForward(staging: File, m: PackManifest, record: InstallRecord) {
+    /**
+     * Completes an install whose routing commit happened: the marker and the staged tar gone, the
+     * final record, renamed in. The running install passes its own [hook] point.
+     */
+    private fun rollForward(staging: File, m: PackManifest, record: InstallRecord, hook: String = "roll-forward") {
+        File(staging, MOVED_FROM).delete()
         m.routing?.let { File(staging, it.file).delete() }
         if (!record.routingMerged) writeRecord(staging, record.copy(routingMerged = true))
-        faultHook("roll-forward")
+        faultHook(hook)
         moveIntoPlace(staging, m)
     }
 
@@ -446,9 +505,12 @@ internal class InstalledCore(
     fun neededBytes(m: PackManifest, skipped: Collection<String>, notCopied: Collection<String> = emptyList()): Long {
         val copied = m.allParts.filterKeys { it !in skipped && it !in notCopied }.values.sumOf { it.bytes }
         val manifest = if (notCopied.isEmpty()) MANIFEST_RESERVE else 0L
-        val mergedSet = (routing.tileSet.takeIf { it.isFile }?.length() ?: 0L) + (m.routing?.bytes ?: 0L)
-        return copied + manifest + mergedSet + ROUTING_RESERVE + rules.freeSpaceMarginBytes
+        return copied + manifest + mergeBytes(listOf(m))
     }
+
+    /** The routing merge's peak for [ms]: the merged set now beside every new routing part, plus the reserve and the margin once. */
+    private fun mergeBytes(ms: List<PackManifest>): Long =
+        (routing.tileSet.takeIf { it.isFile }?.length() ?: 0L) + ms.sumOf { it.routing?.bytes ?: 0L } + ROUTING_RESERVE + rules.freeSpaceMarginBytes
 
     suspend fun inspect(archive: PackArchive): ArchiveInfo = withContext(io) {
         val text = try {
@@ -496,9 +558,10 @@ internal class InstalledCore(
 
     /**
      * Runs [work] as the one change (busy until it ends); progress and the result in [install].
-     * False when changes are held or one runs.
+     * [label] is the status's own; [words] name what was read in the sentence of an unexpected
+     * failure ("Ohio and Pennsylvania"). False when changes are held or one runs.
      */
-    private fun start(label: String, work: (cancelled: () -> Boolean) -> InstallStatus): Boolean {
+    private fun start(label: String, words: String = label, work: (cancelled: () -> Boolean) -> InstallStatus): Boolean {
         if (!takeBusy()) return false
         install.value = InstallStatus.Running(label, InstallStep.CHECKING, 0, 0, null)
         job = scope.launch {
@@ -521,7 +584,7 @@ internal class InstalledCore(
                 InstallStatus.Failed(label, e.message ?: "crash")
             } catch (e: Exception) {
                 // Never the exception's own text (engineer wording, maybe a path): a fixed sentence.
-                InstallStatus.Failed(label, unexpectedFailure(label, e))
+                InstallStatus.Failed(label, unexpectedFailure(words, e))
             } catch (e: Error) {
                 // an error of the runtime (out of memory, ...): the change is over, the flag must go
                 dropBusy()
@@ -568,9 +631,9 @@ internal class InstalledCore(
             val text = readFirstEntry(tar, archive.label)
             val m = checkManifest(text, archive.label)
             val skipped = skippedFor(m, includeAddresses)
-            checkSpace(m, skipped)
+            checkSpace(neededBytes(m, skipped), listOf(m.name))
             val staging = newStaging(m, text)
-            val stage = Stage(staging, archive.label, m, skipped)
+            val stage = Stage(staging, archive.label, m, skipped, Progress(archive.label, m.bytesWithout(skipped)))
             try {
                 val byFile = m.allParts.entries.associate { (name, part) -> part.file to (name to part) }
                 val done = mutableSetOf<String>()
@@ -588,35 +651,76 @@ internal class InstalledCore(
                 }
                 val missing = m.allParts.filterKeys { it !in skipped }.values.map { it.file } - done
                 if (missing.isNotEmpty()) throw InstallFailure("${archive.label} lacks ${missing.sorted().joinToString()}")
-                finishStaged(stage, InstallRecord.SOURCE_ARCHIVE, cancelled)
             } catch (e: Exception) {
-                stage.abandon()
+                undo(staging)
                 throw e
             }
+            finishStaged(listOf(stage), InstallRecord.SOURCE_ARCHIVE, cancelled)
         }
     }
 
-    fun startInstallFromFolder(folder: PackFolder, includeAddresses: Boolean): Boolean = start(folder.label) { cancelled ->
+    fun startInstallFromFolder(folder: PackFolder, includeAddresses: Boolean): Boolean =
+        startInstallFromFolders(listOf(FolderInstall(folder, includeAddresses)))
+
+    /**
+     * Installs download folders in one change, one folder as several: each folder's parts moved
+     * into a staging of its own and checked there, then one routing merge of all of them and one
+     * generation. False for an empty list, while changes are held or while a change runs.
+     */
+    fun startInstallFromFolders(installs: List<FolderInstall>): Boolean {
+        if (installs.isEmpty()) return false
+        val labels = installs.map { it.folder.label }
+        val label = labels.joinToString(", ")
+        return start(label, joinNames(labels)) { cancelled -> installFolders(installs, label, cancelled) }
+    }
+
+    /** One download folder of a change, read and checked; nothing moved yet. */
+    private class CheckedFolder(val label: String, val dir: File, val text: String, val m: PackManifest, val skipped: List<String>)
+
+    private fun installFolders(installs: List<FolderInstall>, label: String, cancelled: () -> Boolean): InstallStatus {
         cleanUp()
-        val dir = File(folder.dir)
-        val mf = File(dir, PackManifest.FILE_NAME)
-        if (!mf.isFile) throw InstallFailure("${folder.label} has no ${PackManifest.FILE_NAME}")
-        val text = mf.readText(Charsets.UTF_8)
-        val m = checkManifest(text, folder.label)
-        val skipped = skippedFor(m, includeAddresses)
-        checkSpace(m, skipped, notCopied = m.allParts.keys)
-        val staging = newStaging(m, text)
-        val stage = Stage(staging, folder.label, m, skipped, from = dir)
+        refuseOnPendingChange()
+        val folders = installs.map { i ->
+            val dir = File(i.folder.dir)
+            val mf = File(dir, PackManifest.FILE_NAME)
+            if (!mf.isFile) throw InstallFailure("${i.folder.label} has no ${PackManifest.FILE_NAME}")
+            val text = mf.readText(Charsets.UTF_8)
+            val m = checkManifest(text, i.folder.label)
+            CheckedFolder(i.folder.label, dir, text, m, skippedFor(m, i.includeAddresses))
+        }
+        val ms = folders.map { it.m }
+        ms.firstOrNull { m -> ms.count { it.packId == m.packId || it.state.equals(m.state, ignoreCase = true) } > 1 }
+            ?.let { throw InstallFailure("${it.name} is in this install twice.") }
+        // the parts are moved, not copied: the routing merge's peak and the margin, once
+        checkSpace(mergeBytes(ms), ms.map { it.name })
+        val progress = Progress(label, folders.sumOf { it.m.bytesWithout(it.skipped) })
+        val stages = mutableListOf<Stage>()
         try {
-            for ((name, part) in m.allParts) {
-                if (name in skipped) continue
-                stage.move(part, cancelled)
+            for (f in folders) {
+                val stage = Stage(newStaging(f.m, f.text), f.label, f.m, f.skipped, progress, from = f.dir)
+                stages += stage
+                // the way back for an undo (now, or after a kill), before the first move
+                writeAtomically(File(stage.dir, MOVED_FROM), f.dir.absolutePath)
+                for ((name, part) in f.m.allParts) {
+                    if (name in f.skipped) continue
+                    faultHook("before-move")
+                    stage.move(part, cancelled)
+                }
             }
-            finishStaged(stage, InstallRecord.SOURCE_DOWNLOAD, cancelled)
         } catch (e: Exception) {
-            stage.abandon()
+            stages.asReversed().forEach { undo(it.dir) }
             throw e
         }
+        return finishStaged(stages, InstallRecord.SOURCE_DOWNLOAD, cancelled)
+    }
+
+    /**
+     * No install moves or merges anything while a change of the routing set is still pending (one
+     * that [cleanUp] could not finish, listed in its issues): [settle] would keep the new stagings
+     * too, and every part would wait in them. Ends the install as a fault of the storage.
+     */
+    private fun refuseOnPendingChange() {
+        if (routing.hasPendingChange()) throw IOException("a change of the route planner's files is still pending")
     }
 
     private fun readFirstEntry(tar: TarReader, label: String): String {
@@ -666,10 +770,13 @@ internal class InstalledCore(
     private fun skippedFor(m: PackManifest, includeAddresses: Boolean): List<String> =
         if (!includeAddresses && PackManifest.ADDRESSES in m.parts) listOf(PackManifest.ADDRESSES) else emptyList()
 
-    private fun checkSpace(m: PackManifest, skipped: List<String>, notCopied: Collection<String> = emptyList()) {
-        val need = neededBytes(m, skipped, notCopied)
+    /** Refuses the change when the free space is below [need]; [names] are the packs' names. */
+    private fun checkSpace(need: Long, names: List<String>) {
         val free = freeBytes(packsDir.apply { mkdirs() })
-        if (free < need) throw InstallFailure("${m.name} needs ${mb(need)} MB of free space, the phone has ${mb(free)} MB")
+        if (free < need) {
+            val verb = if (names.size == 1) "needs" else "need"
+            throw InstallFailure("${joinNames(names)} $verb ${mb(need)} MB of free space, the phone has ${mb(free)} MB")
+        }
     }
 
     private fun newStaging(m: PackManifest, manifestText: String): File {
@@ -682,20 +789,15 @@ internal class InstalledCore(
     /** One staging folder being filled: copied (archive) or moved (folder) parts, each hashed once. */
     private inner class Stage(
         val dir: File,
+        /** The archive's or the folder's label, for the sentences about its own files. */
         val label: String,
         val m: PackManifest,
         val skipped: List<String>,
+        /** The whole change's progress, shared by its stages. */
+        val progress: Progress,
         /** The download folder parts are moved from; null for an archive. */
         val from: File? = null,
     ) {
-        private val total = m.bytesWithout(skipped)
-        private var doneBytes = 0L
-        private val moved = mutableListOf<String>()
-        private var lastReport = 0L
-
-        /** True once the routing merge committed: from then on the install rolls forward. */
-        var committed = false
-
         fun copy(input: InputStream, part: PartFile, cancelled: () -> Boolean) {
             val dest = File(dir, part.file)
             val digest = MessageDigest.getInstance("SHA-256")
@@ -715,14 +817,14 @@ internal class InstalledCore(
                     writing(part.file) { out.write(buf, 0, r) }
                     digest.update(buf, 0, r)
                     n += r
-                    progress(InstallStep.COPYING, n, part.file)
+                    progress.report(InstallStep.COPYING, n, part.file)
                 }
                 writing(part.file) { out.fd.sync() }
             } finally {
                 runCatching { out.close() }
             }
             check(part, n, digest)
-            doneBytes += n
+            progress.doneBytes += n
         }
 
         /** Moves (renames) the part file from the download folder into staging, then hashes it there. */
@@ -737,7 +839,6 @@ internal class InstalledCore(
             } catch (e: IOException) {
                 throw InstallFailure("cannot move ${part.file} into the packs folder (${e::class.simpleName}): the download folder must be on the same storage")
             }
-            moved += part.file
             val digest = MessageDigest.getInstance("SHA-256")
             var n = 0L
             dest.inputStream().use { input ->
@@ -748,11 +849,11 @@ internal class InstalledCore(
                     if (r < 0) break
                     digest.update(buf, 0, r)
                     n += r
-                    progress(InstallStep.COPYING, n, part.file)
+                    progress.report(InstallStep.COPYING, n, part.file)
                 }
             }
             check(part, n, digest)
-            doneBytes += n
+            progress.doneBytes += n
         }
 
         private fun check(part: PartFile, n: Long, digest: MessageDigest) {
@@ -762,8 +863,14 @@ internal class InstalledCore(
                 throw InstallFailure("${part.file} is damaged: its SHA-256 does not match the manifest")
             }
         }
+    }
 
-        fun progress(step: InstallStep, inFile: Long, file: String?) {
+    /** The progress of one change over all its stages, published as [InstallStatus.Running]. */
+    private inner class Progress(val label: String, private val total: Long) {
+        var doneBytes = 0L
+        private var lastReport = 0L
+
+        fun report(step: InstallStep, inFile: Long, file: String?) {
             val t = System.nanoTime()
             val done = doneBytes + inFile
             if (t - lastReport > 50_000_000 || done == total || step != InstallStep.COPYING) {
@@ -771,28 +878,89 @@ internal class InstalledCore(
                 install.value = InstallStatus.Running(label, step, done, total, file)
             }
         }
+    }
 
-        /**
-         * A failure or a cancel before the routing commit: moved files go back into the download
-         * folder, the staging folder is deleted. After the commit the folder is kept: [cleanUp]
-         * rolls it forward.
-         */
-        fun abandon() {
-            if (committed) return
-            if (from != null) for (name in moved) {
-                val f = File(dir, name)
-                if (f.isFile) runCatching { Files.move(f.toPath(), File(from, name).toPath(), StandardCopyOption.ATOMIC_MOVE) }
+    /**
+     * The finishing half of every install, of one stage or several: per stage the preliminary
+     * record, the cheap checks and the routing index checks; ONE routing merge of all of them (the
+     * routing commit); per stage the final record and the rename into place; one generation. A
+     * failure or a cancel before the merge call undoes every stage. A failure from the merge call on
+     * asks the routing manager whether the commit happened: the merge returned, or its commit is on
+     * disk ([RoutingPackManager.recover] applies it). Not committed: every stage is undone (a refusal
+     * in its own words). Committed: the stages are settled from the disk ([settle]), Done when every
+     * one counts as committed (one that cannot be finished now is kept, listed and finished later).
+     */
+    private fun finishStaged(stages: List<Stage>, source: String, cancelled: () -> Boolean): InstallStatus {
+        val progress = stages.first().progress
+        val time = now().truncatedTo(ChronoUnit.SECONDS).toString()
+        val records = stages.map { InstallRecord(time, "sha256", source, it.skipped, routingMerged = false) }
+        val sources = try {
+            if (cancelled()) throw InstallCancelled()
+            progress.report(InstallStep.FINISHING, 0, null)
+            stages.mapIndexed { i, s -> checkStaged(s, records[i]) }.also {
+                faultHook("staged")
+                if (cancelled()) throw InstallCancelled()
+                refuseOnPendingChange()
             }
-            dir.deleteRecursively()
+        } catch (e: Exception) {
+            stages.asReversed().forEach { undo(it.dir) }
+            throw e
+        }
+        val done = InstallStatus.Done(stages.joinToString(", ") { it.m.name }, stages.first().m.osmSnapshot, stages.flatMap { it.skipped }.distinct())
+        progress.report(InstallStep.MERGING_ROUTING, 0, sources.first().tar.name)
+        var merged = false
+        var finished = 0
+        try {
+            routing.install(sources)
+            // a returned merge has applied its commit
+            merged = true
+            faultHook("routing-committed")
+            progress.report(InstallStep.FINISHING, 0, null)
+            for ((i, s) in stages.withIndex()) {
+                rollForward(s.dir, s.m, records[i], "before-rename")
+                finished++
+                if (i == 0 && stages.size > 1) faultHook("between-renames")
+            }
+        } catch (e: Exception) {
+            // The merge may write its commit and then throw. Whether it committed is the routing
+            // manager's answer, never the stagings' routing.json: a pack whose routing tiles are in
+            // the set already looks committed without a commit.
+            val committed = merged || try {
+                routing.recover() == RoutingPackManager.Recovery.COMPLETED
+            } catch (x: Exception) {
+                // a commit on disk that cannot be applied now: every staging waits for it
+                repairIssues[ROUTING_ISSUE] = "a change of the route planner's files could not be finished (${x::class.simpleName})"
+                throw e
+            }
+            if (!committed) {
+                stages.asReversed().forEach { undo(it.dir) }
+                throw if (e is PackException) InstallFailure(routingRefusal(stages.map { it.m }, e)) else e
+            }
+            val settled = settle(stages.drop(finished).map { it.dir })?.plus(finished)
+            // the routing set on disk is new: the view needs its new generation, and a kept staging its issue
+            if (settled != null && settled > 0) publishCommitted()
+            if (settled == stages.size) return done
+            throw e
+        }
+        publishCommitted()
+        return done
+    }
+
+    /**
+     * Publishes the view after a routing commit. The change is done whatever this does: a view that
+     * cannot be made now is published, as a new generation, by the next scan (refresh or start).
+     */
+    private fun publishCommitted() {
+        try {
+            publishScan(changed = true)
+        } catch (e: Exception) {
+            synchronized(lock) { unpublished = true }
         }
     }
 
-    /** Cheap checks, the routing merge, the final record and the rename into place; one generation. */
-    private fun finishStaged(stage: Stage, source: String, cancelled: () -> Boolean): InstallStatus {
+    /** One stage's preliminary record, cheap checks and routing index checks; its part of the merge. */
+    private fun checkStaged(stage: Stage, record: InstallRecord): PackSource {
         val m = stage.m
-        if (cancelled()) throw InstallCancelled()
-        stage.progress(InstallStep.FINISHING, 0, null)
-        val record = InstallRecord(now().truncatedTo(ChronoUnit.SECONDS).toString(), "sha256", source, stage.skipped, routingMerged = false)
         writeRecord(stage.dir, record)
         when (val r = scanner.read(stage.dir)) {
             is PackScanner.Read.Bad -> throw InstallFailure("${m.name}: ${r.reason}")
@@ -808,47 +976,36 @@ internal class InstalledCore(
         if (!index.state.equals(m.state, ignoreCase = true)) {
             throw InstallFailure("${m.name}: its routing tiles are for another state (${index.state.uppercase()}), not ${m.state}. Get the pack again.")
         }
-        faultHook("staged")
-        if (cancelled()) throw InstallCancelled()
-        stage.progress(InstallStep.MERGING_ROUTING, 0, routingPart.file)
-        try {
-            routing.install(listOf(PackSource(index, File(stage.dir, routingPart.file))))
-        } catch (e: PackException) {
-            throw InstallFailure(routingRefusal(m, e))
-        }
-        stage.committed = true
-        faultHook("routing-committed")
-        File(stage.dir, routingPart.file).delete()
-        stage.progress(InstallStep.FINISHING, 0, null)
-        writeRecord(stage.dir, record.copy(routingMerged = true))
-        faultHook("before-rename")
-        moveIntoPlace(stage.dir, m)
-        publishScan(changed = true)
-        return InstallStatus.Done(m.name, m.osmSnapshot, stage.skipped)
+        return PackSource(index, File(stage.dir, routingPart.file))
     }
 
     /**
-     * Plain words for a refused routing merge (the routing manager's own text is for engineers).
-     * A pack from another graph build cannot sit beside the installed states, and this installer
-     * adds one state per change, so moving to a new build is: remove the others, install, add the
-     * others again (report 12, section 8).
+     * Plain words for a refused routing merge of [ms], the packs of one change (the routing
+     * manager's own text is for engineers). Packs from another graph build cannot sit beside the
+     * installed states that are not in the change, so moving to a new build without them is:
+     * remove the others, install, add the others again (report 12, section 8).
      */
-    private fun routingRefusal(m: PackManifest, e: PackException): String = when (e.kind) {
-        PackException.Kind.GRAPH_BUILD -> {
-            val others = scanner.scan().packs.filter { it.id != m.packId && it.install?.routingMerged == true }
-                .map { it.manifest.name }.distinct().sorted()
-            val list = when (others.size) {
-                0 -> "the other states"
-                1 -> others[0]
-                else -> others.dropLast(1).joinToString(", ") + " and " + others.last()
+    private fun routingRefusal(ms: List<PackManifest>, e: PackException): String {
+        val names = joinNames(ms.map { it.name })
+        val one = ms.size == 1
+        return when (e.kind) {
+            PackException.Kind.GRAPH_BUILD -> {
+                val ids = ms.map { it.packId }.toSet()
+                val others = scanner.scan().packs.filter { it.id !in ids && it.install?.routingMerged == true }
+                    .map { it.manifest.name }.distinct().sorted()
+                val list = if (others.isEmpty()) "the other states" else joinNames(others)
+                "$names ${if (one) "was" else "were"} built from another version of the road data than $list on this phone, and the two cannot be mixed. " +
+                    "Remove $list first, then install $names and add $list again."
             }
-            "${m.name} was built from another version of the road data than $list on this phone, and the two cannot be mixed. " +
-                "Remove $list first, then install ${m.name} and add $list again."
+            PackException.Kind.ENGINE_VERSION ->
+                if (one) "$names was built for another version of Beamline's route planner. Get a pack made for this version of Beamline."
+                else "$names were built for another version of Beamline's route planner. Get packs made for this version of Beamline."
+            PackException.Kind.NO_SPACE -> "There is not enough free space to add the roads of $names to the route planner. Free some space and try again."
+            PackException.Kind.DAMAGED ->
+                if (one) "The roads of $names are damaged in this pack. Get the pack again."
+                else "The roads of $names are damaged in these packs. Get the packs again."
+            PackException.Kind.OTHER -> "The roads of $names could not be added to the route planner."
         }
-        PackException.Kind.ENGINE_VERSION -> "${m.name} was built for another version of Beamline's route planner. Get a pack made for this version of Beamline."
-        PackException.Kind.NO_SPACE -> "There is not enough free space to add the roads of ${m.name} to the route planner. Free some space and try again."
-        PackException.Kind.DAMAGED -> "The roads of ${m.name} are damaged in this pack. Get the pack again."
-        PackException.Kind.OTHER -> "The roads of ${m.name} could not be added to the route planner."
     }
 
     /** Renames [staging] to packs/<id>; an older copy (and any other folder of that id) goes aside, then away. */
@@ -1000,15 +1157,18 @@ internal class InstalledCore(
     private fun readRecord(dir: File): InstallRecord? = File(dir, InstallRecord.FILE_NAME).takeIf { it.isFile }
         ?.let { runCatching { InstallRecord.parse(it.readText(Charsets.UTF_8)) }.getOrNull() }
 
-    /** Replaces install-record.json atomically (a temporary file, then a rename). */
-    private fun writeRecord(dir: File, r: InstallRecord) {
-        val tmp = File(dir, InstallRecord.FILE_NAME + ".tmp")
-        writing(InstallRecord.FILE_NAME) {
+    /** Replaces install-record.json atomically. */
+    private fun writeRecord(dir: File, r: InstallRecord) = writeAtomically(File(dir, InstallRecord.FILE_NAME), InstallRecord.encode(r))
+
+    /** Replaces [f] atomically (a temporary file, synced, then a rename). */
+    private fun writeAtomically(f: File, text: String) {
+        val tmp = File(f.parentFile, f.name + ".tmp")
+        writing(f.name) {
             FileOutputStream(tmp).use { out ->
-                out.write(InstallRecord.encode(r).toByteArray(Charsets.UTF_8))
+                out.write(text.toByteArray(Charsets.UTF_8))
                 out.fd.sync()
             }
-            Files.move(tmp.toPath(), File(dir, InstallRecord.FILE_NAME).toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            Files.move(tmp.toPath(), f.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
         }
     }
 
@@ -1047,6 +1207,14 @@ internal class InstalledCore(
         const val OLD = ".old-"
         const val REMOVING = ".removing-"
 
+        /**
+         * In a download folder's staging: that folder's absolute path, written before the first
+         * part is moved in, so that an undo after a kill gives the parts back ([undo]); deleted
+         * before the rename into place. Never a part's name (part files are plain names without a
+         * leading dot).
+         */
+        const val MOVED_FROM = ".moved-from"
+
         /** [PackIssue.folder] of an issue of the merged routing set ("routing", "routing/<state>"). */
         const val ROUTING_ISSUE = "routing"
         const val BUFFER = 1 shl 20
@@ -1057,6 +1225,10 @@ internal class InstalledCore(
 
         /** What RoutingPackManager keeps free beside the new tile set (its staged manifests). */
         const val ROUTING_RESERVE = 4L shl 20
+
+        /** Names as a sentence lists them: "Ohio", "Ohio and Pennsylvania", "Ohio, Pennsylvania and New York". */
+        private fun joinNames(names: List<String>): String =
+            if (names.size < 2) names.joinToString() else names.dropLast(1).joinToString(", ") + " and " + names.last()
 
         /** Level-2 tile id of a tile path ("2/000/752/000.gph" -> 752000), as RoutingSet.level2TileId counts. */
         fun level2Id(path: String): Int? =

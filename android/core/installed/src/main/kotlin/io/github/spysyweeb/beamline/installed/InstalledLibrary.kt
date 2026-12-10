@@ -51,6 +51,11 @@ class InstalledLibrary(
         includeAddresses: Boolean,
     ): Boolean = core.startInstallFromFolder(folder, includeAddresses)
 
+    override val installsSeveralFolders: Boolean get() = true
+
+    override fun startInstallFromFolders(installs: List<io.github.spysyweeb.beamline.api.data.FolderInstall>): Boolean =
+        core.startInstallFromFolders(installs)
+
     override val changesOptionalParts: Boolean get() = true
 
     override fun startAddOptionalParts(folder: io.github.spysyweeb.beamline.api.data.PackFolder): Boolean =

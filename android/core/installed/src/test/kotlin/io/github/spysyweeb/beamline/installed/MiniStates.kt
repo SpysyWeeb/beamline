@@ -31,10 +31,14 @@ object MiniStates {
 
     val READERS = Readers(mapSchema = "protomaps-basemap", mapSchemaMajor = 4)
 
-    /** Level-2 tiles of each mini state; 2/000/752/000 is on both (a tile on the state line). */
-    val TILES = mapOf(
-        "pa" to listOf("2/000/752/000.gph", "2/000/752/001.gph", "0/002/904.gph"),
-        "oh" to listOf("2/000/752/000.gph", "2/000/751/999.gph", "0/002/903.gph"),
+    /** A mini state: its name, its bounds and its tiles. */
+    class State(val name: String, val bounds: List<Double>, val tiles: List<String>)
+
+    /** The mini states; 2/000/752/000 is on all of them (a tile on the state line). */
+    val STATES = mapOf(
+        "pa" to State("Pennsylvania", listOf(-80.52, 39.72, -74.69, 42.52), listOf("2/000/752/000.gph", "2/000/752/001.gph", "0/002/904.gph")),
+        "oh" to State("Ohio", listOf(-84.82, 38.40, -80.52, 42.33), listOf("2/000/752/000.gph", "2/000/751/999.gph", "0/002/903.gph")),
+        "wv" to State("West Virginia", listOf(-82.64, 37.20, -77.72, 40.64), listOf("2/000/752/000.gph", "2/000/751/998.gph", "0/002/902.gph")),
     )
 
     fun tile(path: String, salt: Int = 0): ByteArray {
@@ -78,7 +82,7 @@ object MiniStates {
     }
 
     /**
-     * A format-3 pack of the mini state [state] ("pa" or "oh"); [version] its pack_version, [salt]
+     * A format-3 pack of the mini state [state] ("pa", "oh" or "wv"); [version] its pack_version, [salt]
      * changes the bytes (a newer build), [searchFp] / [manifestVersion] for the refusal tests;
      * [build] the routing graph build, [routingState] the state its routing.json names (and whose
      * tiles it holds), [packId] its pack_id.
@@ -94,7 +98,7 @@ object MiniStates {
         routingState: String = state,
         packId: String = "us-$state",
     ): Pack {
-        val tiles = TILES.getValue(routingState).associateWith { tile(it, if (it == "2/000/752/000.gph") 0 else salt) }
+        val tiles = STATES.getValue(routingState).tiles.associateWith { tile(it, if (it == "2/000/752/000.gph") 0 else salt) }
         routingTmp.mkdirs()
         val tarFile = File.createTempFile("routing-$routingState", ".tar", routingTmp)
         TileTar.write(tarFile, tiles.keys.sorted(), 1_700_000_000L) { tiles.getValue(it) }
@@ -125,7 +129,7 @@ object MiniStates {
             "addresses.sqlite" to sqlite(16384, salt + 1),
         )
         val usps = state.uppercase()
-        val bounds = if (state == "pa") listOf(-80.52, 39.72, -74.69, 42.52) else listOf(-84.82, 38.40, -80.52, 42.33)
+        val bounds = STATES.getValue(state).bounds
         fun part(file: String, extra: Map<String, Any>, credit: String = OSM): JsonObject {
             val b = files.getValue(file)
             val m = LinkedHashMap<String, kotlinx.serialization.json.JsonElement>()
@@ -144,7 +148,7 @@ object MiniStates {
             put("manifest_version", manifestVersion)
             put("pack_id", packId)
             put("pack_version", version)
-            put("name", if (state == "pa") "Pennsylvania" else "Ohio")
+            put("name", STATES.getValue(state).name)
             put("country", "US")
             put("state", usps)
             put("osm_snapshot", "2026-11-14")

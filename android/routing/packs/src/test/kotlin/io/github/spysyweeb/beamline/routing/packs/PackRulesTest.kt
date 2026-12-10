@@ -148,6 +148,72 @@ class PackRulesTest {
         assertEquals(expected(PackSource.fromDir(File(a, "pa"))), tileSet(m))
     }
 
+    private val wv = mapOf("2/000/752/004.gph" to "wv1", "0/002/904.gph" to "l0")
+
+    @Test
+    fun `several states of a new build go in one call - one replaced and one added, then two replaced and one added`() {
+        val m = device()
+        m.install(listOf(MiniPacks.write(File(tmp, "a"), "pa", "B1", bytes(pa))))
+        val b = File(tmp, "b")
+        val paB = MiniPacks.write(b, "pa", "B2", bytes(pa, mapOf("2/000/752/001.gph" to 5)))
+        val ohB = MiniPacks.write(b, "oh", "B2", bytes(oh))
+        assertEquals(listOf("pa"), m.install(listOf(paB, ohB)).replaced)
+        assertEquals(expected(paB, ohB), tileSet(m))
+        assertEquals(setOf("B2"), m.installed().values.map { it.graphBuild }.toSet())
+        val c = File(tmp, "c")
+        val paC = MiniPacks.write(c, "pa", "B3", bytes(pa, mapOf("2/000/752/001.gph" to 7)))
+        val ohC = MiniPacks.write(c, "oh", "B3", bytes(oh, mapOf("2/000/752/003.gph" to 7)))
+        val wvC = MiniPacks.write(c, "wv", "B3", bytes(wv))
+        assertEquals(listOf("oh", "pa"), m.install(listOf(paC, ohC, wvC)).replaced.sorted())
+        assertEquals(setOf("oh", "pa", "wv"), m.installed().keys)
+        assertEquals(expected(paC, ohC, wvC), tileSet(m))
+        assertEquals(setOf("B3"), m.installed().values.map { it.graphBuild }.toSet())
+    }
+
+    /** Two states of build B1 on the device, and three of build B2 that replace them and add a third. */
+    private fun oldAndNew(): Pair<List<PackSource>, List<PackSource>> {
+        val a = File(tmp, "a")
+        val b = File(tmp, "b")
+        return listOf(MiniPacks.write(a, "pa", "B1", bytes(pa)), MiniPacks.write(a, "oh", "B1", bytes(oh))) to listOf(
+            MiniPacks.write(b, "pa", "B2", bytes(pa, mapOf("2/000/752/001.gph" to 5))),
+            MiniPacks.write(b, "oh", "B2", bytes(oh, mapOf("2/000/752/003.gph" to 5))),
+            MiniPacks.write(b, "wv", "B2", bytes(wv)),
+        )
+    }
+
+    @Test
+    fun `a change of three states killed before its commit leaves all old, after it all new`() {
+        val (old, new) = oldAndNew()
+        for (point in listOf("tileset-written", "committed", "tileset-swapped")) {
+            File(tmp, "device").deleteRecursively()
+            device().install(old)
+            assertThrows(Killed::class.java) { killingAt(point).install(new) }
+            val next = device()
+            next.recover()
+            val now = if (point == "tileset-written") old else new
+            assertEquals(now.map { it.manifest.state }.toSet(), next.installed().keys, point)
+            assertEquals(setOf(now.first().manifest.graphBuild), next.installed().values.map { it.graphBuild }.toSet(), point)
+            assertEquals(expected(*now.toTypedArray()), tileSet(next), point)
+            assertFalse(next.hasPendingChange(), point)
+        }
+    }
+
+    @Test
+    fun `a fault at the commit point leaves the change pending, and recover finishes all of it`() {
+        val (old, new) = oldAndNew()
+        val m = device()
+        m.install(old)
+        m.faultHook = { if (it == "committed") throw java.io.IOException("the storage refused the write") }
+        assertThrows(java.io.IOException::class.java) { m.install(new) }
+        assertTrue(m.hasPendingChange())
+        m.faultHook = {}
+        assertEquals(RoutingPackManager.Recovery.COMPLETED, m.recover())
+        assertFalse(m.hasPendingChange())
+        assertEquals(setOf("oh", "pa", "wv"), m.installed().keys)
+        assertEquals(setOf("B2"), m.installed().values.map { it.graphBuild }.toSet())
+        assertEquals(expected(*new.toTypedArray()), tileSet(m))
+    }
+
     @Test
     fun `packs for another Valhalla version are refused - manifest and tile header`() {
         val m = device()
@@ -186,6 +252,41 @@ class PackRulesTest {
         val ohOther = MiniPacks.write(File(tmp, "d"), "oh", "B1", bytes(oh, mapOf("2/000/752/002.gph" to 9)))
         val e = assertThrows(PackException::class.java) { m.install(listOf(ohOther)) }
         assertTrue(e.message!!.contains("shared tile 2/000/752/002.gph differs"), e.message)
+    }
+
+    @Test
+    fun `after every kind of refusal nothing is pending and the installed states are unchanged`() {
+        val m = device()
+        m.install(listOf(MiniPacks.write(File(tmp, "a"), "pa", "B1", bytes(pa))))
+        val states = m.installed().mapValues { it.value.text }
+        val tiles = RoutingPackManager.sha256(m.tileSet)
+        fun refused(kind: PackException.Kind, install: () -> Unit) {
+            val e = assertThrows(PackException::class.java) { install() }
+            assertEquals(kind, e.kind, e.message)
+            assertFalse(m.hasPendingChange(), e.message)
+            assertFalse(File(m.deviceDir, "routing.tar.new").exists(), e.message)
+            assertEquals(states, m.installed().mapValues { it.value.text }, e.message)
+            assertEquals(tiles, RoutingPackManager.sha256(m.tileSet), e.message)
+        }
+        fun ohPack(dir: String, build: String = "B1", tiles: Map<String, ByteArray> = bytes(oh), version: String = "3.9.1",
+            manifestSha: Map<String, String> = emptyMap()) = MiniPacks.write(File(tmp, dir), "oh", build, tiles, version, manifestSha)
+        // graph build: beside the installed state, and within one call
+        refused(PackException.Kind.GRAPH_BUILD) { m.install(listOf(ohPack("b", build = "B2"))) }
+        refused(PackException.Kind.GRAPH_BUILD) { m.install(listOf(ohPack("c"), MiniPacks.write(File(tmp, "c"), "wv", "B2", bytes(wv)))) }
+        // engine version: in the manifest, and in a tile header (found while the new tile set is written)
+        refused(PackException.Kind.ENGINE_VERSION) { m.install(listOf(ohPack("v", version = "3.10.0"))) }
+        val oldTile = bytes(oh).toMutableMap().apply { this["2/000/752/003.gph"] = MiniPacks.tile("x", version = "3.8.0") }
+        refused(PackException.Kind.ENGINE_VERSION) { m.install(listOf(ohPack("h", tiles = oldTile))) }
+        refused(PackException.Kind.NO_SPACE) {
+            RoutingPackManager(File(tmp, "device"), "3.9.1", freeSpace = { 1L }).install(listOf(ohPack("s")))
+        }
+        // damaged: the tar's length, a tile's hash (found while the new tile set is written), a shared tile
+        refused(PackException.Kind.DAMAGED) { m.install(listOf(ohPack("t").also { it.tar.appendBytes(ByteArray(512)) })) }
+        refused(PackException.Kind.DAMAGED) { m.install(listOf(ohPack("w", manifestSha = mapOf("2/000/752/003.gph" to "0".repeat(64))))) }
+        refused(PackException.Kind.DAMAGED) { m.install(listOf(ohPack("d", tiles = bytes(oh, mapOf("2/000/752/002.gph" to 9))))) }
+        // other: a state given twice, a tar that is missing
+        refused(PackException.Kind.OTHER) { ohPack("o").let { m.install(listOf(it, it)) } }
+        refused(PackException.Kind.OTHER) { m.install(listOf(ohPack("m").also { it.tar.delete() })) }
     }
 
     /** Thrown by the fault hook: the process "dies" there, nothing after it runs. */
