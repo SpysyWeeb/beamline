@@ -595,12 +595,15 @@ class AppGraph(context: Context, val dataDir: File, val locationLog: Boolean) {
     private val _mapStyle = MutableStateFlow<MapStyleState>(MapStyleState.Loading)
     val mapStyle: StateFlow<MapStyleState> = _mapStyle
 
+    /** Item 61: an updated state's map file at an address of its own, for the style only (2.2 rule 5). */
+    private val mapFilePaths = io.github.spysyweeb.beamline.app.map.MapFilePaths()
+
     /** The style for an installed set and theme, off the main thread; audit F23: kept for Try again ([retryMapStyle]). */
     private val styleMaker = io.github.spysyweeb.beamline.app.map.StyleMaker { set, n ->
         val theme = if (n) MapTheme.NIGHT else MapTheme.DAY
         try {
             val c = withContext(Dispatchers.Default) {
-                StyleComposer.compose(style, if (n) Theme.NIGHT else Theme.DAY, overview?.map, set.packs)
+                StyleComposer.compose(style, if (n) Theme.NIGHT else Theme.DAY, overview?.map, mapFilePaths.of(set.packs))
             }
             MapStyleState.Ready(c, theme, set.generation)
         } catch (e: CancellationException) {
@@ -707,7 +710,8 @@ class AppGraph(context: Context, val dataDir: File, val locationLog: Boolean) {
             mapper.scene(trip, p, if (n) MapTheme.NIGHT else MapTheme.DAY, picked, savedShown, results, step)
         }.stateIn(scope, SharingStarted.Eagerly, MapScene(MapTheme.DAY))
 
-        // The style: recomposed when the installed generation or the theme changes (2.2), off the main thread.
+        // The style: recomposed when the installed generation or the theme changes (2.2), off the main thread; an
+        // updated state's file at an address of its own (MapFilePaths).
         scope.launch {
             combine(installed.installed.filter { it.scanned }, night) { set, n -> set to n }
                 .distinctUntilChanged { a, b -> a.first.generation == b.first.generation && a.first.packs == b.first.packs && a.second == b.second }

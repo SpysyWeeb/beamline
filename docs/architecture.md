@@ -556,7 +556,7 @@ class InstalledLibrary(
 
 | Data | Who opens it | From | Lifetime |
 |---|---|---|---|
-| Map tiles | `:app` (I) via P's `StyleComposer.compose(style, theme, overview, packs: List<PackInfo>)` (new overload) | `PackInfo.mapFile` (`pmtiles://file://...`) | Recomposed when `generation` or theme changes; MapLibre reloads the style |
+| Map tiles | `:app` (I) via P's `StyleComposer.compose(style, theme, overview, packs: List<PackInfo>)` (new overload) | `PackInfo.mapFile` (`pmtiles://file://...`; an updated pack's file at an address of its own, rule 5) | Recomposed when `generation` or theme changes; the style is loaded when its text changed, and an update changes it (rule 5) |
 | Routing engine | N (`:nav:session`, `EngineHolder`) through `EngineOpener` | `RoutingSet.engineConfigFile` | Opened on first use of a generation on `beamline-routing`; closed by rule 3 |
 | Search and addresses | S (`:core:search`, `SearchHub`) via `SearchService.open` | `PackInfo.searchFile`, `addressesFile` | Opened lazily per generation on `beamline-search`; warm-up read at open (decision 6.17) |
 | Front doors (item 28) | `:app` (`AppGraph.doorHub`, a second `SearchHub` without warm-up) for N's `doorOf` | `PackInfo.searchFile` (its `poi_door` table) | Opened lazily per generation on `beamline-routing`, on the first plan to a point of interest; also read for the street at a point on `Dispatchers.Default` (1.2); closed by rule 3 |
@@ -593,6 +593,17 @@ class InstalledLibrary(
 5. MapLibre: `:app` recomposes the style; a removed pack's source disappears from the new style
    before its folder is deleted (P deletes the aside folder after publishing *g+1*; `:app`
    applies *g+1* on the main thread; an extra second of an unlinked file is harmless).
+   An updated pack keeps its folder and file names, and MapLibre keeps what it has read of a
+   pmtiles file (the header and the tile directories) under the file's address for as long as the
+   process lives, also across a style load; read through that, the new file's tiles fail. So
+   `:app` (`MapFilePaths`, one per process) reads each further build of a pack's map file at an
+   address of its own: the same path with one more `./` before the file name, the same file to
+   the system and a new address to MapLibre. The style of an updated pack then reads differently,
+   so it is loaded (only a style that reads the same as the one shown or being loaded is
+   skipped), and nothing read of the old file is used. A build is told by `PackInfo.packVersion`
+   and `osmSnapshot`; the first build seen in a process keeps the plain path, a build seen before
+   gets the address it had, and a state removed and added again at another build gets an address
+   of its own too.
 6. On JVM tests under Windows, an open file cannot be deleted: tests close handles first.
 
 ### 2.3 Navigation session (`:core:api`, frozen; implemented by N)
@@ -5222,7 +5233,8 @@ runs only its own modules' tasks, as above, is not affected.
    Nothing touches the network before the notice is accepted. `MainActivity.onStart` calls
    `getPacks.onAppVisible()`.
 4. Map screen (a rewrite of today's `MapScreen`, `MapViewModel` and `PackMap` on the new APIs):
-   `PackMap` composes the style from `InstalledSet` (P's overload), attaches `MapLibreController`
+   `PackMap` composes the style from `InstalledSet` (P's overload, each pack's map file at the
+   address `MapFilePaths` gives it, 2.2 rule 5), attaches `MapLibreController`
    on every style load, removes its old puck layers; feeds `CameraDirector` (viewport, insets from
    `DriveOverlay.onInsets`, puck, trip, gestures), calls `tick()` every second and applies its
    targets; every target goes through `target.withZoomCap(composed::zoomFor)` (`:map:scene`
