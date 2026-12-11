@@ -1161,6 +1161,19 @@ not break across two lines in the banner; the results view shows at most the 20 
     found the update, downloaded and installed it, and search, house numbers and a route work with
     the new pack. The same check showed an older fault of the app (item 61). The scheduled run of
     Monday 2026-12-14 is the first weekly run of the new build.
+    (13) Publishing step 2, 2026-12-11, on the owner's yes of that day: Ohio joined the list of
+    states. A run that publishes nothing came first, because the list of packs now names each pack's
+    road build and that code had not yet run on GitHub's machines; the list it would have written
+    differed from the published one in two ways and no other (Ohio is new; Pennsylvania's entry names
+    its road build). The publishing run then passed in 45 minutes: one road graph of the two states
+    (Pennsylvania 286 tiles, Ohio 239), each state's pack cut from it. Ohio is 1.2 GB on a phone and
+    625 MB to download. On an emulator with app 0.1.45, a phone holding the older Pennsylvania was
+    offered "Add Ohio and update Pennsylvania" (1.3 GB); both were installed in one step, the map
+    drew in both states without a restart, and a route from Pittsburgh to Cleveland crossed the state
+    line in one piece (2 h 8 min, 135 mi). Two searches in Ohio did not put the right row first: a
+    landmark typed by its common name, and an address whose street ends in "East" before the town,
+    which was read as the town East Cleveland. Both go to the search work. The scheduled run of
+    Monday 2026-12-14 is the first weekly run with both states.
     *The owner's answers of 2026-12-04, on the questions the build left open:* one road graph for
     all states, if it fits (above); an app item to update all of a phone's states in one step
     (item 60); when a state fails, the other states are still published that week; house numbers
