@@ -96,6 +96,18 @@ class ListEntriesTest {
         assertEquals(8, rowIndex(entries, "OH"))
     }
 
+    /** The job's card: first on the States screen, after the first-run intro and after a banner; none without a job. */
+    @Test
+    fun theJobCardsPlaceInTheList() {
+        val card = JobUi("Downloading Ohio", "238 MB of 579 MB", null, 0.41f, emptyList())
+        assertEquals(-1, jobIndex(listEntries(ui(), withMap = true)))
+        assertEquals(0, jobIndex(listEntries(ui().copy(job = card), withMap = true)))
+        assertEquals(0, jobIndex(listEntries(ui().copy(job = card), withMap = false)))
+        assertEquals(1, jobIndex(listEntries(ui().copy(intro = Texts.CHOOSE_INTRO, job = card), withMap = true)))
+        assertEquals(1, jobIndex(listEntries(ui().copy(banner = BannerUi("Couldn't load the list of states."), job = card), withMap = true)))
+        assertEquals(2, jobIndex(listEntries(ui().copy(banner = BannerUi("Couldn't load the list of states."), readyBanner = BannerUi("Ohio is ready."), job = card), withMap = true)))
+    }
+
     @Test
     fun aSearchThatMatchesNothingPutsItsLineUnderTheField() {
         val keys = listEntries(ui("zz"), withMap = true).map { it.key }

@@ -495,6 +495,25 @@ class StatesPresenterTest {
         assertEquals("Pennsylvania wasn't installed", StatesPresenter.chip(job(JobPhase.FAILED, fail = FailReason.REJECTED), none)!!.first)
     }
 
+    /** The chip's end, kept whole on a narrow chip: the percent while downloading, nothing for every other chip. */
+    @Test
+    fun theChipsPercentIsItsEnd() {
+        val none = InstalledSet(scanned = true)
+        val down = StatesPresenter.chip(job(JobPhase.DOWNLOADING), none)!!
+        assertEquals(" · 41 %", down.third)
+        assertTrue(down.first.endsWith(down.third), down.first)
+        for (j in listOf(
+            null,
+            job(JobPhase.WAITING, wait = WaitReason.NOT_UNMETERED),
+            job(JobPhase.PAUSED, pause = PauseReason.USER),
+            job(JobPhase.INSTALLING),
+            job(JobPhase.FAILED, fail = FailReason.REJECTED),
+        )) {
+            val chip = StatesPresenter.chip(j, none)!!
+            assertEquals("", chip.third, chip.first)
+        }
+    }
+
     @Test
     fun notifications() {
         val d = StatesPresenter.notification(job(JobPhase.DOWNLOADING))

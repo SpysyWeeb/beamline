@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.spysyweeb.beamline.api.data.PackIssue
 import io.github.spysyweeb.beamline.feature.states.MapChip
+import io.github.spysyweeb.beamline.feature.states.MapChipText
 
 /** The map's panels and round buttons, as the app shell had them (SP2: the pill uses the same panel). */
 internal fun panel(night: Boolean) = if (night) Color(0xF215191E) else Color(0xF2FFFFFF)
@@ -201,8 +202,7 @@ internal fun ChipButton(chip: MapChip, night: Boolean, onClick: () -> Unit) {
         shadowElevation = 3.dp,
         modifier = Modifier.semantics { contentDescription = chip.description },
     ) {
-        Text(chip.text, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp))
+        MapChipText(chip, Modifier.padding(horizontal = 14.dp, vertical = 9.dp))
     }
 }
 
@@ -215,8 +215,7 @@ internal fun ChipLabel(chip: MapChip, night: Boolean) {
         contentColor = panelText(night),
         modifier = Modifier.semantics { contentDescription = chip.description; liveRegion = LiveRegionMode.Polite },
     ) {
-        Text(chip.text, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp))
+        MapChipText(chip, Modifier.padding(horizontal = 14.dp, vertical = 9.dp))
     }
 }
 

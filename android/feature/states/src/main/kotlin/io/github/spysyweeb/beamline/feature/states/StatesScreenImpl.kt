@@ -123,6 +123,7 @@ import io.github.spysyweeb.beamline.feature.states.model.StatesEvent
 import io.github.spysyweeb.beamline.feature.states.model.StatesPresenter
 import io.github.spysyweeb.beamline.feature.states.model.StatesUi
 import io.github.spysyweeb.beamline.feature.states.model.Texts
+import io.github.spysyweeb.beamline.feature.states.model.jobIndex
 import io.github.spysyweeb.beamline.feature.states.model.listEntries
 import io.github.spysyweeb.beamline.feature.states.model.rowIndex
 import io.github.spysyweeb.beamline.ui.theme.BeamlineIcons
@@ -182,6 +183,9 @@ internal fun StatesScreenImpl(getPacks: GetPacks, mode: StatesMode, onClose: () 
         }
     }
 
+    // How many jobs this visit's taps started; the list goes to the job's card once for each (StatesList).
+    var jobStarted by remember { mutableIntStateOf(0) }
+
     fun askNotificationsOnce() {
         val askable = Build.VERSION.SDK_INT >= 33 &&
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -204,7 +208,12 @@ internal fun StatesScreenImpl(getPacks: GetPacks, mode: StatesMode, onClose: () 
             StatesEvent.CloseSheet -> core.closeSheet()
             is StatesEvent.Query -> core.typed(e.text)
             is StatesEvent.HouseNumbers -> core.houseNumbers(e.on)
-            is StatesEvent.Download -> core.download(e.allowMetered, mode == StatesMode.FIRST_RUN) { r -> if (r == StartResult.Started) askNotificationsOnce() }
+            is StatesEvent.Download -> core.download(e.allowMetered, mode == StatesMode.FIRST_RUN) { r ->
+                if (r == StartResult.Started) {
+                    jobStarted++
+                    askNotificationsOnce()
+                }
+            }
             StatesEvent.Pause -> core.pause()
             StatesEvent.Continue -> core.resume()
             StatesEvent.UseMobileData -> core.useMobileData()
@@ -307,6 +316,7 @@ internal fun StatesScreenImpl(getPacks: GetPacks, mode: StatesMode, onClose: () 
             }
         },
         modifier,
+        jobStarted = jobStarted,
     )
     ui.sheet?.let { s -> SheetView(s, ::on) }
     ui.fileSheet?.let { s -> SheetView(s, ::on) }
@@ -372,6 +382,7 @@ internal fun StatesBody(
     ui: StatesUi, shapes: StateShapes, on: (StatesEvent) -> Unit, onMapTap: (TapResult) -> Unit, modifier: Modifier = Modifier,
     landscape: Boolean = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE,
     imeVisible: Boolean = WindowInsets.isImeVisible,
+    jobStarted: Int = 0,
 ) {
     // Hoisted (P11, P61): the map keeps its zoom while its list entry scrolls out and back, and is new on each visit.
     val view = rememberStatesMapView(shapes)
@@ -384,7 +395,7 @@ internal fun StatesBody(
                         Header(ui.mode, ui.title, on) // P13
                         MapCard(shapes, ui, view, onMapTap, fixedRow = false, Modifier.weight(1f))
                     }
-                    StatesList(ui, on, withMap = false, mapCard = {}, imeVisible, Modifier.weight(0.55f).fillMaxHeight())
+                    StatesList(ui, on, withMap = false, mapCard = {}, imeVisible, jobStarted, Modifier.weight(0.55f).fillMaxHeight())
                 }
             } else {
                 Header(ui.mode, ui.title, on) // P13
@@ -392,7 +403,7 @@ internal fun StatesBody(
                 StatesList(
                     ui, on, withMap = true,
                     mapCard = { MapCard(shapes, ui, view, onMapTap, fixedRow = true, Modifier.fillMaxWidth().heightIn(max = maxMap)) },
-                    imeVisible, Modifier.fillMaxWidth().weight(1f),
+                    imeVisible, jobStarted, Modifier.fillMaxWidth().weight(1f),
                 )
             }
             // P11: hidden while typing (its actions are not needed then; the rows need the height)
@@ -467,7 +478,7 @@ private fun MapCard(shapes: StateShapes, ui: StatesUi, view: StatesMapView, onMa
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun StatesList(ui: StatesUi, on: (StatesEvent) -> Unit, withMap: Boolean, mapCard: @Composable () -> Unit, imeVisible: Boolean, modifier: Modifier) {
+private fun StatesList(ui: StatesUi, on: (StatesEvent) -> Unit, withMap: Boolean, mapCard: @Composable () -> Unit, imeVisible: Boolean, jobStarted: Int, modifier: Modifier) {
     val entries = remember(ui, withMap) { listEntries(ui, withMap) }
     val list = rememberLazyListState()
     var searchFocused by remember { mutableStateOf(false) }
@@ -492,6 +503,16 @@ private fun StatesList(ui: StatesUi, on: (StatesEvent) -> Unit, withMap: Boolean
     }
     // P11: a focused search goes to the top (it stays there: sticky), so the rows fill the rest above the keyboard
     LaunchedEffect(searchFocused, ui.query) { if (searchFocused && searchAt >= 0) list.animateScrollToItem(searchAt) }
+    // A start the driver asked for: the job's card comes in above the entry in view (a keyed list keeps that
+    // entry in place), so the list goes to the card, once per start. Nothing else moves the list to it.
+    val jobAt = jobIndex(entries)
+    var shownFor by remember { mutableIntStateOf(jobStarted) } // a list made again (a turn of the phone) starts level
+    LaunchedEffect(jobStarted, jobAt >= 0) {
+        if (jobStarted != shownFor && jobAt >= 0) {
+            shownFor = jobStarted
+            list.animateScrollToItem(jobAt)
+        }
+    }
     // F65: the keyboard going drops the field's focus (and the tail below), so the next tap is a new focus that goes
     // to the top again. Without a keyboard (a hardware one, the screen tests) imeVisible never changes.
     val focus = LocalFocusManager.current

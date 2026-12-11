@@ -301,7 +301,11 @@ object Texts {
 
     // --- 1.5 the map chip
     const val CHIP_CHOOSE = "Choose your state"
-    fun chipDownloading(name: String, p: Int) = "Downloading $name · $p %"
+    /** The map chip is one short line: [list] up to two names, else "3 states". */
+    fun chipStates(names: List<String>): String = if (names.size <= 2) list(names) else "${names.size} states"
+    /** The downloading chip's end, kept whole on a narrow chip. */
+    fun chipPercent(p: Int) = " · $p %"
+    fun chipDownloading(name: String, p: Int) = "Downloading $name${chipPercent(p)}"
     fun chipWaitingWifi(name: String) = "Waiting for Wi-Fi · $name"
     fun chipPaused(name: String) = "Download paused · $name"
     fun chipInstalling(name: String) = "Installing $name…"

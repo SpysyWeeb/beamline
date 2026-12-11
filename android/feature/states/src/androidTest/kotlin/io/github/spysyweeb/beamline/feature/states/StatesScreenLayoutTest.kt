@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -18,8 +19,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -31,6 +34,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -49,6 +53,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.spysyweeb.beamline.api.data.InstalledSet
 import io.github.spysyweeb.beamline.download.CatalogState
+import io.github.spysyweeb.beamline.download.DownloadJob
 import io.github.spysyweeb.beamline.feature.states.StatesTestInputs.downloading
 import io.github.spysyweeb.beamline.feature.states.StatesTestInputs.fourInstalled
 import io.github.spysyweeb.beamline.feature.states.StatesTestInputs.newer
@@ -329,6 +334,141 @@ class StatesScreenLayoutTest {
         compose.runOnIdle { assertEquals(listOf<StatesEvent>(StatesEvent.UpdateAll), events) }
     }
 
+    /** What a case changes while the screen shows: the job, the search text, the jobs a tap started, how the phone is held. */
+    private class Screen(val mode: StatesMode, val installed: InstalledSet) {
+        var job by mutableStateOf<DownloadJob?>(null)
+        var query by mutableStateOf("")
+        var started by mutableIntStateOf(0)
+        var landscape by mutableStateOf(false)
+    }
+
+    /** [s] in the whole window, or in a [width] x [height] box without the window's bars; the search field types into [Screen.query]. */
+    private fun show(s: Screen, width: Dp? = null, height: Dp? = null) {
+        compose.setContent {
+            BeamlineTheme(night = false) {
+                Box(if (width != null && height != null) Modifier.size(width, height).consumeWindowInsets(WindowInsets.safeDrawing) else Modifier) {
+                    StatesBody(
+                        ui(s.mode, job = s.job, installed = s.installed, query = s.query), shapes, on = { if (it is StatesEvent.Query) s.query = it.text },
+                        onMapTap = {}, landscape = s.landscape, imeVisible = false, jobStarted = s.started,
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+    }
+
+    /** A job the driver's tap started: the screen gets the job and one more start. */
+    private fun startJob(s: Screen) {
+        compose.runOnIdle {
+            s.job = downloading
+            s.started++
+        }
+        compose.waitForIdle()
+    }
+
+    private fun scrollToTheEnd() {
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText(Texts.CHECK_AGAIN))
+        compose.waitForIdle()
+        compose.onNodeWithText(Texts.CHECK_AGAIN).assertIsDisplayed()
+    }
+
+    /**
+     * The job's card is in view, its top at the top of the list: its title and its Pause show, and the title is the
+     * card's inset under the list's top (shown alone also holds for a card cut at the top, or one under the intro).
+     */
+    private fun assertTheCardShows() {
+        val title = compose.onNodeWithText(JOB_TITLE).assertIsDisplayed().getBoundsInRoot()
+        compose.onNodeWithText(Texts.PAUSE).assertIsDisplayed()
+        val list = compose.onNode(hasScrollToIndexAction()).getBoundsInRoot()
+        assertTrue(
+            "the list starts at ${list.top}, the card's title at ${title.top}",
+            title.top >= list.top + CARD_TITLE_INSET - 2.dp && title.top <= list.top + CARD_TITLE_INSET + 2.dp,
+        )
+    }
+
+    /** A list item out of view may not be composed at all: [text] is either not there or not displayed. */
+    private fun assertNotInView(text: String) {
+        if (compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()) compose.onNodeWithText(text).assertIsNotDisplayed()
+    }
+
+    /**
+     * A job started from the end of the list: its card comes in above the entry in view (a keyed list keeps that
+     * entry in place), so the list goes to the card (before: the driver saw an unchanged list).
+     */
+    @Test
+    fun aJobStartedFromTheEndOfTheListBringsItsCardIntoView() {
+        val s = Screen(StatesMode.MANAGE, fourInstalled())
+        show(s)
+        scrollToTheEnd()
+        startJob(s)
+        assertTheCardShows()
+    }
+
+    /** The same from the untouched top of the list: the card came in above the map card, out of view. */
+    @Test
+    fun aJobStartedAtTheTopOfTheListShowsItsCard() {
+        val s = Screen(StatesMode.MANAGE, fourInstalled())
+        show(s)
+        startJob(s)
+        assertTheCardShows()
+    }
+
+    /** A job started from a search result: the field had the focus and stood at the top; the card shows and the words stay. */
+    @Test
+    fun aJobStartedFromASearchResultShowsItsCardAndKeepsTheWords() {
+        val s = Screen(StatesMode.MANAGE, fourInstalled())
+        show(s)
+        compose.onNode(hasSetTextAction()).performClick()
+        compose.onNode(hasSetTextAction()).performTextInput("new")
+        compose.waitForIdle()
+        assertTrue("the field's top is at ${compose.onNode(hasSetTextAction()).getBoundsInRoot().top}", compose.onNode(hasSetTextAction()).getBoundsInRoot().top < FIELD_AT_TOP)
+        startJob(s)
+        assertTheCardShows()
+        compose.onNode(hasSetTextAction()).assert(hasText("new"))
+    }
+
+    /** A card that comes without a tap (a job found when the screen opens, a change while the driver is elsewhere): the list stays. */
+    @Test
+    fun aCardThatComesWithoutATapLeavesTheListInPlace() {
+        val s = Screen(StatesMode.MANAGE, fourInstalled())
+        show(s)
+        scrollToTheEnd()
+        compose.runOnIdle { s.job = downloading }
+        compose.waitForIdle()
+        compose.onNodeWithText(Texts.CHECK_AGAIN).assertIsDisplayed()
+        assertNotInView(JOB_TITLE)
+    }
+
+    /** One move per start: the driver scrolls away from the card, and the job's progress does not pull the list back. */
+    @Test
+    fun progressLeavesTheListWhereTheDriverScrolledIt() {
+        val s = Screen(StatesMode.MANAGE, fourInstalled())
+        show(s)
+        startJob(s)
+        scrollToTheEnd()
+        for (done in listOf(300_000_000L, 360_000_000L)) {
+            compose.runOnIdle { s.job = downloading.copy(progress = downloading.progress.copy(doneBytes = done)) }
+            compose.waitForIdle()
+            compose.onNodeWithText(Texts.CHECK_AGAIN).assertIsDisplayed()
+        }
+    }
+
+    /**
+     * A turn of the phone makes the list again (the screen calls it from two places), but not the count of starts: the
+     * new list stands at its top and does not take the earlier start for a new one. The first-run screen, whose intro
+     * stands above the card.
+     */
+    @Test
+    fun aTurnOfThePhoneDoesNotMoveTheListToTheCard() {
+        val s = Screen(StatesMode.FIRST_RUN, InstalledSet(scanned = true))
+        show(s, 400.dp, 640.dp)
+        startJob(s)
+        assertTheCardShows()
+        compose.runOnIdle { s.landscape = true }
+        compose.waitForIdle()
+        compose.onNodeWithText(Texts.CHOOSE_INTRO).assertIsDisplayed()
+    }
+
     /**
      * [content] in a view of its own whose resources have [fontScale] as the system's font size. The sheet is a
      * window of its own that takes its density from its context, not from the caller's [LocalDensity], so only
@@ -425,5 +565,11 @@ class StatesScreenLayoutTest {
 
         /** The largest font size Android's settings offer. */
         const val LARGEST_FONT = 2f
+
+        /** The card's title of [downloading]. */
+        const val JOB_TITLE = "Downloading Pennsylvania"
+
+        /** How far the job card's title sits under the card's top: the card's 6 dp margin and its 12 dp padding. */
+        val CARD_TITLE_INSET = 18.dp
     }
 }

@@ -235,7 +235,10 @@ opened from Settings → States, from the map's chip (1.5), from search's `OpenS
   [Update] (when there is one) and [Close] at the start and **Remove** apart at the far end, in red. A pack being downloaded or updated
   shows its progress line here ("Downloading · 43 %", "Waiting for Wi-Fi · 43 %", "Paused · 43 %",
   "Installing…"; in a job of several states every row of the job shows the same line) and the progress view of 1.1 step 5 sits at the top of the list (in landscape, of the right pane) and
-  scrolls with it. Packs copied in
+  scrolls with it. When a tap on a sheet's button starts a job, the list goes to the progress view,
+  wherever the driver had scrolled or searched to; nothing else moves the list to it: not its
+  progress, not a job that was there when the screen opened, not a turn of the phone, not a change of
+  the job while the driver scrolls or searches. Packs copied in
   other ways keep today's "copied outside the app, not checked" note.
   Under the heading, before the rows, a **card** when the states on the phone are updated together
   (1.3, "Several states together"): "New map data for 2 states · 1.1 GB download" with the button
@@ -320,8 +323,10 @@ one install. One rule decides what is offered, for the screen and the engine ali
 change (`InstalledData.installsSeveralFolders`, 6.6); with one that does not (the stand-in, the
 demo) the screen offers exactly what it offered before, every newer pack alone. Names in these
 texts are sorted by name, except that a job that adds a state names that state first; from four
-names on they read "4 states", except in the "waiting for" sentences, which always name every
-state. Sizes and dates are formatted as everywhere in section 1; the figures are examples.
+names on they read "4 states" (the map chip, one short line, from three on: "3 states"; its
+description for a screen reader keeps the three names), except in the "waiting for" sentences,
+which always name every state. Sizes and dates are formatted as everywhere in section 1; the
+figures are examples.
 
 - **One state on the phone**, or several of which only one has a newer pack of the phone's road
   build: exactly the row, sheet and chip above, nothing new.
@@ -406,7 +411,10 @@ the installer takes all of them in one change (6.6). The progress view of 1.1 st
 4 min left"; every row of the job shows the same "Downloading · 21 %"; the chip reads "Downloading
 Ohio and Pennsylvania · 21 %" and the notification has that title and "238 MB of 1.1 GB". While
 installing: **Installing Ohio and Pennsylvania** with the step lines of 1.1, and the chip
-"Installing Ohio and Pennsylvania…". Pause and Continue work as for one state; Cancel asks "Stop
+"Installing Ohio and Pennsylvania…". A job of three or more states is counted on the chip
+("Downloading 3 states · 21 %", "Waiting for Wi-Fi · 3 states", "Download paused · 3 states",
+"Installing 3 states…", "3 states weren't installed"); the card, the rows and the notification name
+the states as above. Pause and Continue work as for one state; Cancel asks "Stop
 updating Ohio and Pennsylvania?" / "The 238 MB downloaded so far are deleted. Ohio and Pennsylvania
 stay on this phone as they are." (for a job that adds a state: "Stop downloading Ohio and
 Pennsylvania?" / "The 238 MB downloaded so far are deleted. Pennsylvania stays on this phone as it
@@ -541,6 +549,8 @@ failure always has a place:
   "Waiting for Wi-Fi · Pennsylvania", "Download paused · Pennsylvania", "Installing
   Pennsylvania…", "Pennsylvania wasn't installed" (FAILED, until dismissed). With no job and no
   state installed it says "Choose your state"; with a state installed and no job there is no chip.
+  The chip is one line. When it is too narrow for its words, the part before the percent is
+  shortened with an ellipsis and the percent stays whole ("Downloading Connecticut and R… · 34 %").
   A tap opens the States screen, whose top shows the progress view. The chip sits under the search
   pill and shows only while the pill does (`docs/architecture-saved-places.md` SP1, SP2): during
   route choice, guidance and arrival (PLANNING, CHOOSING, GUIDING, REROUTING, ARRIVED), and while a
@@ -2612,10 +2622,10 @@ included, without reaching the archive install.)
      again."; "There is not enough free space to add the roads of Ohio and Pennsylvania to the route
      planner. Free some space and try again."; "The roads of Ohio and Pennsylvania could not be
      added to the route planner." For one pack every sentence stays as it was.
-   - A known fault beside this path is item 61 of `docs/next-round.md`: after an update installed
-     while the app runs, the map can show ground it had not yet drawn as empty until the app is
-     restarted (search, house numbers and routing use the new packs at once). Installing several
-     states in one change neither causes nor fixes it.
+   - After an update the map draws the new files without a restart: the app reads an updated
+     state's map file at an address of its own and loads the style again (`docs/architecture.md`
+     2.2 rule 5). Installing several states in one change needs nothing more: each updated state
+     gets its address.
    - JVM tests (`InstalledSeveralTest`, on small synthetic packs): several folders in one change,
      the space check, ends of the process before, during and after the moves and the routing
      commit, faults of the storage before and after the commit, a refused merge, a pending routing
@@ -2673,7 +2683,11 @@ drawn from the offer at every `present`, so a sheet changes with the list under 
 main button starts is one pure function, `startChoice` (`model/StartChoice.kt`): nothing, one
 state (`DownloadEngine.start`) or several in one job (`DownloadEngine.startAll`), decided from the
 same list and the same offer the sheet is drawn from, so sheet and button cannot disagree;
-`GetPacksCore.download` calls it and stays the only place that starts a job. The job's texts name
+`GetPacksCore.download` calls it and stays the only place that starts a job. A start the driver
+asked for is counted by the screen (`StatesBody`'s `jobStarted`), and the list goes to the job's
+card once, as soon as it is in the list (`jobIndex`): a keyed list keeps its first visible entry
+when the card comes in above it. A list made again by a turn of the phone begins at the count it is
+given. The job's texts name
 its `members` (1.3), and the ready banner after Update all is written together with its names by
 one function (`ScreenState.ready`), so a later banner never inherits them.
 
@@ -2896,8 +2910,10 @@ data class GetPacksConfig(
 data class MapChip(
     /** "Choose your state", "Downloading Pennsylvania · 43 %", "Download paused · Pennsylvania", … */
     val text: String,
-    /** For TalkBack: the text plus "Opens States". */
+    /** For TalkBack: the text plus "Opens States", with the names of three states where the text counts them. */
     val description: String,
+    /** The end of [text] that stays whole when the chip is too narrow for all of it (" · 43 %" while downloading); "" for none. */
+    val end: String = "",
 )
 
 /** Track G's part of AppGraph: one per process. */
@@ -3420,8 +3436,9 @@ zoom of a 393 dp card: central PA → One(PA); DC's label point → Choose conta
 label point → Choose containing RI and CT; Lake Michigan's centre → One(MI); 1,000 km off the
 Atlantic coast → None; 100 km off New Jersey → NJ in the result; Juneau and Honolulu → AK, HI
 (projected with `StateShapes.project`); at 8× over DC → One(DC). `StatesPresenter`: every text of
-section 1 for every status, phase and pause reason, the map chip's texts, sizes ("8.5 MB", "553
-MB", "1.0 GB", "less than 1 MB"), the date format, `UnitFormatter`-made durations; the cases of
+section 1 for every status, phase and pause reason, the map chip's texts, its end (the percent)
+and its count from three states, sizes ("8.5 MB", "553 MB", "1.0 GB", "less than 1 MB"), the date
+format, `UnitFormatter`-made durations; the cases of
 1.4 "Other transitions" that the presenter decides (another state's sheet during a job, Remove
 disabled during a job, the sheet while LOADING, the None hint); `showFirstRunPicker` false before
 the scan and false when the scan finds a pack in `issues`, true again after a first-run Cancel;

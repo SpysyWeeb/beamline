@@ -40,8 +40,10 @@ data class GetPacksConfig(
 data class MapChip(
     /** "Choose your state", "Downloading Pennsylvania · 43 %", "Download paused · Pennsylvania", … */
     val text: String,
-    /** For TalkBack: the text plus "Opens States". */
+    /** For TalkBack: the text plus "Opens States", with the names of three states where the text counts them. */
     val description: String,
+    /** The end of [text] that stays whole when the chip is too narrow for all of it (" · 43 %" while downloading); "" for none. */
+    val end: String = "",
 )
 
 /** Track G's part of AppGraph: one per process. */

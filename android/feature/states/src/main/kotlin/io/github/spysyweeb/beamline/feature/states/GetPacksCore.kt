@@ -642,8 +642,8 @@ internal fun ScreenState.readyAfter(job: DownloadJob): ScreenState = ready(job.p
  * [together]: PackHandoff.several, as the States screen reads the offer.
  */
 internal fun mapChipOf(job: DownloadJob?, set: InstalledSet, catalog: CatalogState, seen: Map<String, Long>, together: Boolean): MapChip? =
-    (StatesPresenter.chip(job, set) ?: StatesPresenter.updateChip(StatesPresenter.updates(catalog, set, seen, together)))
-        ?.let { MapChip(it.first, it.second) }
+    StatesPresenter.chip(job, set)?.let { MapChip(it.first, it.second, it.third) }
+        ?: StatesPresenter.updateChip(StatesPresenter.updates(catalog, set, seen, together))?.let { MapChip(it.first, it.second) }
 
 /** Opens the sheet of all the updates: the selection stays as it was made (as [select] keeps it), the rest of an earlier sheet goes. */
 internal fun ScreenState.openUpdateAll(): ScreenState = copy(

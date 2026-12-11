@@ -1003,23 +1003,28 @@ object StatesPresenter {
         }
     }
 
-    /** The map chip (1.5); null with a state installed and no job. */
-    fun chip(job: DownloadJob?, installed: InstalledSet): Pair<String, String>? {
-        val text = if (job == null || job.phase == JobPhase.DONE) {
-            if (installed.packs.isEmpty()) Texts.CHIP_CHOOSE else null
-        } else {
-            val name = jobName(job)
-            when {
-                // a job that ended on the road build: its card's title
-                job.phase == JobPhase.FAILED -> if (job.fail == FailReason.OTHER_ROAD_BUILD) failed(job).first else if (several(job)) Texts.chipFailedAll(name) else Texts.chipFailed(name)
-                job.phase == JobPhase.INSTALLING || job.phase == JobPhase.READY -> Texts.chipInstalling(name)
-                job.phase == JobPhase.PAUSED && job.pause != PauseReason.APP_ENDED -> Texts.chipPaused(name)
-                job.phase == JobPhase.WAITING && job.wait == WaitReason.NOT_UNMETERED -> Texts.chipWaitingWifi(name)
-                job.phase == JobPhase.WAITING && (job.wait == WaitReason.TRIP_IN_PROGRESS || job.wait == WaitReason.INSTALLER_BUSY) -> Texts.chipInstalling(name)
-                else -> Texts.chipDownloading(name, Texts.percent(job.progress.doneBytes, job.progress.totalBytes))
-            }
-        } ?: return null
-        return text to Texts.chipDescription(text)
+    /**
+     * The map chip (1.5): its text, the description for TalkBack, and the end of the text kept whole on a narrow
+     * chip ("" for none); null with a state installed and no job. The text counts a job of three states or more
+     * ([Texts.chipStates]); the description names them as the card does.
+     */
+    fun chip(job: DownloadJob?, installed: InstalledSet): Triple<String, String, String>? {
+        if (job == null || job.phase == JobPhase.DONE) {
+            return if (installed.packs.isEmpty()) Triple(Texts.CHIP_CHOOSE, Texts.chipDescription(Texts.CHIP_CHOOSE), "") else null
+        }
+        val p = Texts.percent(job.progress.doneBytes, job.progress.totalBytes)
+        // the chip's words and their end for the job named [name]
+        fun said(name: String): Pair<String, String> = when {
+            // a job that ended on the road build: its card's title
+            job.phase == JobPhase.FAILED -> (if (job.fail == FailReason.OTHER_ROAD_BUILD) failed(job).first else if (several(job)) Texts.chipFailedAll(name) else Texts.chipFailed(name)) to ""
+            job.phase == JobPhase.INSTALLING || job.phase == JobPhase.READY -> Texts.chipInstalling(name) to ""
+            job.phase == JobPhase.PAUSED && job.pause != PauseReason.APP_ENDED -> Texts.chipPaused(name) to ""
+            job.phase == JobPhase.WAITING && job.wait == WaitReason.NOT_UNMETERED -> Texts.chipWaitingWifi(name) to ""
+            job.phase == JobPhase.WAITING && (job.wait == WaitReason.TRIP_IN_PROGRESS || job.wait == WaitReason.INSTALLER_BUSY) -> Texts.chipInstalling(name) to ""
+            else -> Texts.chipDownloading(name, p) to Texts.chipPercent(p)
+        }
+        val (text, end) = said(if (several(job)) Texts.chipStates(job.members.map { it.name }) else job.name)
+        return Triple(text, Texts.chipDescription(said(jobName(job)).first), end)
     }
 
     /** The download notification (1.1 step 7, 1.4): title, text, progress 0..100 (null = none, -1 = indeterminate), ongoing, actions. */

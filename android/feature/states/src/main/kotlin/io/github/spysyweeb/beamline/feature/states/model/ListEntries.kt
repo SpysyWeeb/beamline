@@ -50,3 +50,6 @@ fun listEntries(ui: StatesUi, withMap: Boolean): List<ListEntry> = buildList {
 
 /** The list index of [code]'s row; -1 when it is not listed (filtered out by the search). */
 fun rowIndex(entries: List<ListEntry>, code: String): Int = entries.indexOfFirst { it is ListEntry.Row && it.row.code == code }
+
+/** The list index of the job's card; -1 without one. */
+fun jobIndex(entries: List<ListEntry>): Int = entries.indexOfFirst { it.key == "job" }

@@ -683,6 +683,36 @@ class UpdateAllTest {
         assertEquals("Pennsylvania: new map data", mapChipOf(null, phone, keptBack, emptyMap(), together = false)!!.text)
         // a download's chip first
         assertEquals("Downloading Ohio and Pennsylvania · 21 %", mapChipOf(job(JobPhase.DOWNLOADING, ohUp, paUp), phone, keptBack, emptyMap(), together = true)!!.text)
+        // the end kept whole on a narrow chip: the download's percent; the chip of new map data has none
+        assertEquals(" · 21 %", mapChipOf(job(JobPhase.DOWNLOADING, ohUp, paUp), phone, keptBack, emptyMap(), together = true)!!.end)
+        assertEquals("", mapChipOf(null, phone, catalog(oh(), pa()), emptyMap(), together = true)!!.end)
+    }
+
+    /** The map chip is one short line: a job of three states or more is counted there; its description names three as the card does. */
+    @Test
+    fun theChipCountsFromThreeStates() {
+        val phone = phone(ohOn, paOn, nyOn)
+        val nyUp = JobPack("us-ny", "New York", "NY", JobKind.UPDATE)
+        fun three(phase: JobPhase, wait: WaitReason? = null, pause: PauseReason? = null, fail: FailReason? = null) =
+            job(phase, nyUp, ohUp, paUp, wait = wait, pause = pause, fail = fail)
+        fun assertChip(text: String, description: String, j: DownloadJob) {
+            val chip = StatesPresenter.chip(j, phone)!!
+            assertEquals(text to description, chip.first to chip.second)
+        }
+        val names = "New York, Ohio and Pennsylvania"
+        assertChip("Downloading 3 states · 21 %", "Downloading $names · 21 %. Opens States", three(JobPhase.DOWNLOADING))
+        assertChip("Waiting for Wi-Fi · 3 states", "Waiting for Wi-Fi · $names. Opens States", three(JobPhase.WAITING, wait = WaitReason.NOT_UNMETERED))
+        assertChip("Download paused · 3 states", "Download paused · $names. Opens States", three(JobPhase.PAUSED, pause = PauseReason.USER))
+        assertChip("Installing 3 states…", "Installing $names…. Opens States", three(JobPhase.INSTALLING))
+        assertChip("Installing 3 states…", "Installing $names…. Opens States", three(JobPhase.WAITING, wait = WaitReason.TRIP_IN_PROGRESS))
+        assertChip("3 states weren't installed", "$names weren't installed. Opens States", three(JobPhase.FAILED, fail = FailReason.REJECTED))
+        // a job that adds a state names it first
+        val deAdd = JobPack("us-de", "Delaware", "DE", JobKind.INSTALL)
+        assertChip("Downloading 3 states · 21 %", "Downloading Delaware, Ohio and Pennsylvania · 21 %. Opens States", job(JobPhase.DOWNLOADING, deAdd, ohUp, paUp))
+        // two states and four read as before
+        assertChip("Downloading Ohio and Pennsylvania · 21 %", "Downloading Ohio and Pennsylvania · 21 %. Opens States", job(JobPhase.DOWNLOADING, ohUp, paUp))
+        val four = job(JobPhase.DOWNLOADING, JobPack("us-ct", "Connecticut", "CT", JobKind.UPDATE), nyUp, ohUp, paUp)
+        assertChip("Downloading 4 states · 21 %", "Downloading 4 states · 21 %. Opens States", four)
     }
 
     // ---------------------------------------------------------------- a job that ends on the road build

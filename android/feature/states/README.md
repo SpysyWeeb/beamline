@@ -17,7 +17,7 @@ Android library, Compose. Owner during the feature round: track G. Report:
 | `getPacks.onAppVisible()` | from `MainActivity.onStart`: recovers once per process and continues a job that ended with the process |
 | `StatesScreen(getPacks, StatesMode.FIRST_RUN, onClose)` | after the driver notice while `getPacks.showFirstRunPicker` is true; it calls `onClose` itself when the picker is no longer needed (a state installed, Not now, "Look at the map while you wait") |
 | `StatesScreen(getPacks, StatesMode.MANAGE, onClose)` | the States screen (Settings, the map chip, search's `OpenStates`, the notifications) |
-| `getPacks.mapChip` | under the search pill while not null and only while the pill shows (1.5, SP2) |
+| `getPacks.mapChip` | under the search pill while not null and only while the pill shows (1.5, SP2); draw its words with `MapChipText(chip)`, which keeps `MapChip.end` (a download's percent) whole in a narrow chip |
 | `getPacks.showOnMap` / `showOnMapDone()` | when not null and the map shows: fit to its bounds, snackbar "<name> is ready.", then `showOnMapDone()` |
 
 The screen draws with the caller's `MaterialTheme` and keeps clear of the system bars and the
@@ -26,10 +26,12 @@ as `DemoActivity` does with `WindowCompat.getInsetsController(...).isAppearanceL
 States screen has a top bar as Settings has (a Back arrow that calls `onClose`, then the title); the
 first-run screen keeps its title alone. Everything else but the bottom bar is one scrolling list (in
 portrait the map card is one of its entries; the search field stays at the top once it gets there);
-in landscape the top bar and the map are the left pane. Each visit of the screen starts fresh (no old
-search text, selection or banner). Its bottom bar (Use a file instead, Not now) is fixed outside the
-list, hidden while the keyboard is up, and is a traversal group with `traversalIndex = -1`, so a
-screen reader reaches it right after the top bar (`ReadingOrderTest`). The notification permission
+in landscape the top bar and the map are the left pane. When a sheet's button starts a job, the list
+goes to the job's card (it comes in above the entry in view); nothing else moves the list to it.
+Each visit of the screen starts fresh (no old search text, selection or banner). Its bottom bar
+(Use a file instead, Not now) is fixed outside the list, hidden while the keyboard is up, and is a
+traversal group with `traversalIndex = -1`, so a screen reader reaches it right after the top bar
+(`ReadingOrderTest`). The notification permission
 (Android 13+) is asked once, right after the first Download has started; the progress view says so
 when it is refused.
 
@@ -47,12 +49,13 @@ must be main-safe themselves.
 | `GetPacks.kt`, `StatesScreen.kt`, `DownloadService.kt`, `map/StateShapes.kt` | the contract files (6.8, 6.9); bodies delegate to the files below |
 | `GetPacksCore.kt` | the catalog source, the engine, `ui.json`, the first-run rule, the chip, show-on-map, the screens' actions, the in-process watcher (a download held by a trip or a busy installer is installed when that ends) |
 | `model/StatesPresenter.kt`, `model/Texts.kt` | pure: every text of section 1, the per-state status, the chip, the notification texts |
-| `model/ListEntries.kt` | pure: what the screen's one scrolling list holds, in order, and a selected row's index in it |
+| `model/ListEntries.kt` | pure: what the screen's one scrolling list holds, in order, and a selected row's and the job card's index in it |
 | `model/StartChoice.kt` | pure: what a sheet's main button starts (one state, several states in one job, or nothing), from the same list and the same offer (`UpdateRule`) the sheet is drawn from |
 | `model/FirstRun.kt` | pure: `showFirstRunPicker` and the changes of the remembered choice |
 | `model/JobSwitch.kt` | pure: when the engine switched the job to a newer build after a 404 ("A newer Pennsylvania was published. Downloading that one.") |
 | `model/Continuing.kt` | pure: how long "Continuing the download…" shows (until bytes move again, then 3 s) |
 | `StatesScreenImpl.kt`, `map/StatesMap.kt` | Compose: the screens (`StatesBody`: top bar, the one list with the map card, bottom bar, without GetPacks), sheets (`SheetView`), dialogs, the chooser, the drawn map (Canvas, pinch and double-tap zoom about the finger, one-finger pan only when zoomed in; `StatesMapView` holds zoom and centre so "Whole country" sits under the map, not over it; a state picked on the map is outlined, not zoomed) |
+| `MapChipText.kt` | Compose: the map chip's words on one line; the end (`MapChip.end`) stays whole |
 | `map/MapBounds.kt` | pure: the map's centre kept so the card shows at most its 16 dp margin past the country; zoom about a point |
 | `map/ShapesCode.kt` | parse of `assets/states/us_states.json`, the projection, `StateHitTest` |
 | `DownloadServiceBody.kt` | the service: foreground at once (id 4210), `engine.run()` on IO, the notification at most once per second, the partial wake lock while bytes move, the end notification, `onTimeout` |
@@ -68,21 +71,23 @@ sh tools/round/gradle.sh g :feature:states:testDebugUnitTest
 sh tools/round/gradle.sh g :feature:states:connectedDebugAndroidTest     # emulator beamline_g up (sh tools/round/emulator.sh g start)
 ```
 
-JVM tests of 10.2 (112): `StateShapesTest` (the real asset, the taps at a 393 dp card, the inside
+JVM tests of 10.2 (115): `StateShapesTest` (the real asset, the taps at a 393 dp card, the inside
 rule and each of its differences from 6.8), `StatesPresenterTest` (the texts of section 1 by
 status, phase and reason; sheets, the window of a state on this phone; the search, its X "Clear
-text" and "No state matches"; destructive actions; the chip; notifications; the file route),
+text" and "No state matches"; destructive actions; the chip, its end and its count from three
+states; notifications; the file route),
 `UpdateAllTest` (states updated together: the card, the sheet of all on every connection, what a
 row's Update opens, a state kept back, a state added with updates or not this week, a job of
 several states in every phase, wait, pause and failure, the ready banners and what each kind of job
-ends with, the map chip; one state as before), `StartChoiceTest` (what a sheet's button starts and
-the engine call it makes), `ListEntriesTest` (the list's order),
+ends with, the map chip, its end and its count from three states; one state as before),
+`StartChoiceTest` (what a sheet's button starts and the engine call it makes), `ListEntriesTest`
+(the list's order and the job card's place),
 `MapBoundsTest` (the clamp and the zoom about a point), `ScreenStateTest` (a search that hides the
 selection clears it, the sheet of all, the ready banner written whole), `FirstRunTest`
 (`showFirstRunPicker`), `JobSwitchTest`, `ContinuingTest`, `UiStoreTest` (no file work on the
 caller's thread), `ListIsStaleTest`.
 
-Device tests (`src/androidTest`, 36; inputs shared in `StatesTestInputs.kt`): `ReadingOrderTest`
+Device tests (`src/androidTest`, 47; inputs shared in `StatesTestInputs.kt`): `ReadingOrderTest`
 turns on a do-nothing accessibility service from the test APK (so Compose computes the traversal
 links it gives a screen reader), shows `StatesBody` with the presenter's texts and follows
 `AccessibilityNodeInfo.traversalBefore` from the title (on the States screen from Back) through
@@ -95,7 +100,12 @@ is not on the round's emulator image. `StatesScreenLayoutTest` (the one list in 
 drag on the map scrolls it, the search going to the top, landscape with the keyboard up, Back, "No
 state matches", the installed state's window, Remove apart, the Update-all card whole at a large font,
 the Update-all sheet's button above the navigation bar, also at a large font, a sheet of four
-states that scrolls to its buttons at the largest font), `StatesMapTapTest` (taps zoomed in, a
+states that scrolls to its buttons at the largest font, the job's card coming into view when a tap
+starts a job (from the end of the list, from its top, from a search result), and the list staying
+put for a card that comes by itself, for progress and for a turn of the phone), `MapChipTextTest`
+(the percent whole in the room a 360 dp phone gives the chip, at font scale 1.0 and 1.3; a line
+that fits is not shortened; one text for a screen reader; a chip without an end as before),
+`StatesMapTapTest` (taps zoomed in, a
 1x drag does not move the map, double tap about the finger, a map tap does not zoom, the clamp, back
 to the whole country), `StatesVisitTest` (a second visit starts fresh, through a real `GetPacks`
 with downloads off).
@@ -133,6 +143,8 @@ The other device checks of 10.3 run in `:demo:states`.
   Pennsylvania"); when it cannot, the state's sheet says "Ohio can't be added this week." with Close
   only. A sheet whose offer went away while it was open keeps its title ("Update all", "Update
   Pennsylvania") over "The list of states changed. Check the list again." with Close. A job of several states names them all (from
-  four on "4 states") on its card, rows, chip, notification and cancel question; after Update all
+  four on "4 states") on its card, rows, notification and cancel question; the map chip, one short
+  line, counts from three on ("Downloading 3 states · 34 %"; its description still names the three),
+  and its percent stays whole when the names are shortened; after Update all
   the banner is "Ohio and Pennsylvania are ready." with OK only; a state added with updates ends as
   a state added alone ("Ohio is ready." with Show on map, and its notification).
