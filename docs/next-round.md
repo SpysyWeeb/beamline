@@ -1591,8 +1591,8 @@ not break across two lines in the banner; the results view shows at most the 20 
     states are a build behind updates them in the same step, and a new state that is itself behind
     is refused before any download; the catalog says which road build each pack comes from, so
     nothing is downloaded in vain; the new packs lie beside the old ones until the switch and the
-    app says first how much space that takes. Being built, for the app version before a second
-    state is published.
+    app says first how much space that takes. Built and tested on an emulator (2026-12-10), not yet
+    released; it goes out with the app version before a second state is published.
 
 61. **After a state is updated, the map reads the new file wrongly until the app is restarted**
     (found 2026-12-10 by the emulator check of the first pack from the new weekly build; the fault
@@ -1602,8 +1602,11 @@ not break across two lines in the banner; the results view shows at most the 20 
     new pack at once. Restarting the app cures it. Seen on 0.1.44 and on a build before it. Why, as
     far as read: a state's map file keeps its place and name through an update, the app skips a
     map style that reads the same as the one shown, and nothing tells the map that the file behind
-    it is a new one. Not fixed yet. It lies on the path of item 60, which switches several states at
-    once.
+    it is a new one. Fixed on 2026-12-10, not yet released: after an update the map reads the state's
+    new file at an address of its own, so the style is loaded again and nothing of the old file is
+    reused (`docs/architecture.md`, 2.2 rule 5). Checked on an emulator with two states updated
+    while the app ran: ground not seen before the update was empty before the fix and draws at once
+    with it. It lay on the path of item 60, which switches several states at once.
 
 ## Later (not the next round)
 
