@@ -2008,7 +2008,7 @@ class GhRetries(WeeklyTest):
     def test_every_network_failure_is_tried_again(self):
         for said in ("error connecting to api.github.com", "Could not resolve host: api.github.com",
                      "http2: server sent GOAWAY and closed the connection", "stream error: stream ID 5; INTERNAL_ERROR",
-                     "write tcp 10.0.0.2:51234->140.82.112.6:443: write: broken pipe",
+                     "write tcp 192.0.2.2:51234->140.82.112.6:443: write: broken pipe",
                      "connection closed before the answer", "unexpected EOF", "dial tcp: i/o timeout",
                      "Get \"https://api.github.com/repos\": context deadline exceeded"):
             with self.subTest(said):
