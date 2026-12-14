@@ -52,12 +52,23 @@ object MultiPackSearch {
         return Geo.haversineKm(p.lat, p.lon, lat, lon)
     }
 
+    /** How far from where the search is ranked a row the address step added may lie and still lead beside another pack's rows (25 miles). */
+    const val NEAR_KM = 40.0
+
     /**
-     * S4: [answers] in the order of [packsToAsk]. Rows that lead ([SearchResult.lead] 1 to 3) come first: each
-     * pack's in its own order, the packs' merged by [AddressOrder.workingKm] of the row's distance (smaller first; of
-     * two equal the address point, then pack order; rows without a distance last); the first
-     * [AddressOrder.MAX_LEAD] keep `lead`, renumbered 1, 2, 3, and any further one becomes an ordinary row. Then the
-     * ordinary rows: when every asked pack has the same non-null searchRankingSha256 (or only one was asked) merged
+     * S4: [answers] in the order of [packsToAsk]. Rows that lead ([SearchResult.lead] 1 to 3) come first. When rows of
+     * two or more packs are merged, two rules first take `lead` from some of them, which then are ordinary rows: (1) a
+     * row the address step added (kind ADDRESS) that is not in the typed place ([SearchResult.inPlace] not true) leads
+     * only within [NEAR_KM] of where the search is ranked: the place the words name (of the first answer that names
+     * one), else the position (the row's distance); with neither it keeps its lead; a house an engine located (a street
+     * row) leads at any distance. (2) When a pack's answer leads nothing and holds a house its engine located (a street
+     * row with an address point), a leading row of another pack that is not in the typed place and that the order of
+     * the ordinary rows puts after that house (merged by score: a lower score, or an equal score in a later pack; pack
+     * by pack: a later pack) does not lead. The leading rows left: those in the typed place first, then the others,
+     * each group with each pack's in its own order and the packs' merged by [AddressOrder.workingKm] of the row's
+     * distance (smaller first; of two equal the address point, then pack order; rows without a distance last); the
+     * first [AddressOrder.MAX_LEAD] keep `lead`, renumbered 1, 2, 3, and any further one becomes an ordinary row. Then
+     * the ordinary rows: when every asked pack has the same non-null searchRankingSha256 (or only one was asked) merged
      * by score (ties: pack order, then each pack's own order); otherwise pack by pack in that order, each in its own
      * order. Of the rows marked [SearchResult.LEAD_LAST] only the nearest stays (measured from the place the words
      * name when they name one, else from the ranking position), as the last row, inside [limit].
@@ -69,21 +80,20 @@ object MultiPackSearch {
         val hashes = answers.map { it.first.searchRankingSha256 }
         val byScore = answers.size <= 1 || (hashes.all { it != null } && hashes.toSet().size == 1)
         val rows = answers.flatMap { (pack, r) -> r.results.map { PackResult(pack.packId, it) } }
-        // each pack's leading rows (indices into rows), in the order of their lead
+        // each pack's rows (indices into rows), and its leading rows in the order of their lead
         var from = 0
-        val leadingByPack = answers.map { (_, r) ->
-            val range = from until from + r.results.size
-            from += r.results.size
-            range.filter { leads(rows[it].result) }.sortedBy { rows[it].result.lead }
-        }
-        val leading = byWorkingKm(leadingByPack, rows)
-        val head = leading.take(AddressOrder.MAX_LEAD)
-        val demoted = leading.drop(AddressOrder.MAX_LEAD).toSet()
+        val byPack = answers.map { (_, r) -> (from until from + r.results.size).also { from += r.results.size } }
+        val leadingByPack = byPack.map { range -> range.filter { leads(rows[it].result) }.sortedBy { rows[it].result.lead } }
         val place = answers.firstNotNullOfOrNull { it.second.namedPlace }
-        val lastAt = rows.indices.filter { rows[it].result.lead == SearchResult.LEAD_LAST }.minByOrNull { i ->
-            val x = rows[i].result
-            (if (place != null) Geo.haversineKm(place.lat, place.lon, x.lat, x.lon) else x.distanceKm) ?: Double.MAX_VALUE
-        }
+        // the distance from the place the words name, else from the position
+        val km = { x: SearchResult -> if (place != null) Geo.haversineKm(place.lat, place.lon, x.lat, x.lon) else x.distanceKm }
+        val held = heldDown(rows, byPack, leadingByPack, byScore, km)
+        val left = leadingByPack.map { l -> l.filter { it !in held } }
+        val leading = byWorkingKm(left.map { l -> l.filter { rows[it].result.inPlace == true } }, rows) +
+            byWorkingKm(left.map { l -> l.filter { rows[it].result.inPlace != true } }, rows)
+        val head = leading.take(AddressOrder.MAX_LEAD)
+        val demoted = held + leading.drop(AddressOrder.MAX_LEAD)
+        val lastAt = rows.indices.filter { rows[it].result.lead == SearchResult.LEAD_LAST }.minByOrNull { km(rows[it].result) ?: Double.MAX_VALUE }
         val first = head.mapIndexed { n, i -> rows[i].withLead(n + 1) }
         val last = listOfNotNull(lastAt?.let { rows[it] })
         val other = rows.indices.filter { i -> i in demoted || (!leads(rows[i].result) && rows[i].result.lead != SearchResult.LEAD_LAST) }
@@ -102,6 +112,35 @@ object MultiPackSearch {
     }
 
     private fun leads(r: SearchResult) = (r.lead ?: 0) > 0
+
+    /**
+     * The leading rows (indices into [rows]; [byPack] each pack's rows, [leadingByPack] its leading ones) that do not
+     * lead when rows of two or more packs are merged ([merge], rules 1 and 2): a row the address step added, not in the
+     * typed place, more than [NEAR_KM] away ([km]); and a row of another pack, not in the typed place, that the order
+     * of the ordinary rows ([byScore]) puts after a house the engine of a pack that leads nothing located.
+     */
+    private fun heldDown(
+        rows: List<PackResult>, byPack: List<IntRange>, leadingByPack: List<List<Int>>, byScore: Boolean, km: (SearchResult) -> Double?,
+    ): Set<Int> {
+        if (byPack.count { !it.isEmpty() } < 2) return emptySet()
+        val leading = leadingByPack.flatten()
+        val held = leading.filterTo(HashSet()) { i ->
+            val x = rows[i].result
+            x.kind == SearchResult.Kind.ADDRESS && x.inPlace != true && km(x)?.let { it > NEAR_KM } == true
+        }
+        for ((p, range) in byPack.withIndex()) {
+            if (leadingByPack[p].isNotEmpty()) continue
+            for (house in range.map { rows[it].result }) {
+                if (house.kind != SearchResult.Kind.STREET || house.address?.accuracy != AddressInfo.Accuracy.POINT) continue
+                held += leading.filter { i ->
+                    val x = rows[i].result
+                    val later = byPack.indexOfFirst { i in it } > p
+                    x.inPlace != true && (if (byScore) x.score < house.score || (x.score == house.score && later) else later)
+                }
+            }
+        }
+        return held
+    }
 
     private fun PackResult.withLead(lead: Int?) = if (result.lead == lead) this else copy(result = result.copy(lead = lead))
 

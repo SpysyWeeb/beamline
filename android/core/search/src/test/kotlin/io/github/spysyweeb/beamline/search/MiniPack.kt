@@ -58,9 +58,12 @@ object MiniPack {
     /**
      * The search file, with [bbox] as its meta bbox (null: none) and [extra] SQL run after it: the town Exampleton
      * (entry 1) and its ZIP 16998 (entry 2), Example Road (101, along y = [LAT] from [LON] - 0.005 to [LON] + 0.005,
-     * with its line when [lines]) and Example Diner (201).
+     * with its line when [lines]) and Example Diner (201). [east]: degrees of longitude every point is moved by
+     * (negative: west); the meta [bbox] is written as given.
      */
-    fun search(dir: File, name: String = "search.sqlite", bbox: String? = "41.4,41.6,-77.7,-77.5", vararg extra: String, lines: Boolean = false): File {
+    fun search(dir: File, name: String = "search.sqlite", bbox: String? = "41.4,41.6,-77.7,-77.5", vararg extra: String, lines: Boolean = false,
+               east: Double = 0.0): File {
+        val lon = LON + east
         val f = File(dir, name)
         f.delete()
         exec(f,
@@ -85,28 +88,30 @@ object MiniPack {
             "CREATE INDEX entry_name_key ON entry(name_key)",
             "CREATE INDEX entry_place_key ON entry(name_key) WHERE kind = 1",
             "CREATE UNIQUE INDEX vocab_word ON vocab(word)",
-            "INSERT INTO entry VALUES (1, 1, 'Exampleton', 'exampleton', NULL, 'town', $LAT, $LON, 0.5, NULL, NULL, NULL, 'Town, Example County')",
-            "INSERT INTO entry VALUES (2, 1, '16998', '16998', NULL, 'zip', $LAT, $LON, 0.2, NULL, NULL, NULL, 'ZIP code, Exampleton')",
-            "INSERT INTO entry VALUES (101, 2, 'Example Road', 'example road', NULL, 'secondary', $LAT, ${LON - 0.001}, 0.4, 1, NULL, NULL, 'Exampleton, Example County')",
+            "INSERT INTO entry VALUES (1, 1, 'Exampleton', 'exampleton', NULL, 'town', $LAT, $lon, 0.5, NULL, NULL, NULL, 'Town, Example County')",
+            "INSERT INTO entry VALUES (2, 1, '16998', '16998', NULL, 'zip', $LAT, $lon, 0.2, NULL, NULL, NULL, 'ZIP code, Exampleton')",
+            "INSERT INTO entry VALUES (101, 2, 'Example Road', 'example road', NULL, 'secondary', $LAT, ${lon - 0.001}, 0.4, 1, NULL, NULL, 'Exampleton, Example County')",
             "INSERT INTO street VALUES (101, 1, 900, 1, 'example rd')",
-            "INSERT INTO entry VALUES (201, 3, 'Example Diner', 'example diner', NULL, 'restaurant', ${LAT + 0.001}, $LON, 0.3, 1, NULL, NULL, 'Exampleton')",
+            "INSERT INTO entry VALUES (201, 3, 'Example Diner', 'example diner', NULL, 'restaurant', ${LAT + 0.001}, $lon, 0.3, 1, NULL, NULL, 'Exampleton')",
             "INSERT INTO poi(entry_id, osm) VALUES (201, 'n1')",
-            "INSERT INTO entry_rtree VALUES (1, $LAT, $LAT, $LON, $LON), (2, $LAT, $LAT, $LON, $LON), (101, $LAT, $LAT, ${LON - 0.005}, ${LON + 0.005}), (201, ${LAT + 0.001}, ${LAT + 0.001}, $LON, $LON)",
+            "INSERT INTO entry_rtree VALUES (1, $LAT, $LAT, $lon, $lon), (2, $LAT, $LAT, $lon, $lon), (101, $LAT, $LAT, ${lon - 0.005}, ${lon + 0.005}), (201, ${LAT + 0.001}, ${LAT + 0.001}, $lon, $lon)",
             "INSERT INTO entry_fts(rowid, names) VALUES (1, 'exampleton'), (2, '16998'), (101, 'example road'), (201, 'example diner')",
             "INSERT INTO vocab VALUES (1, 'example', 2), (2, 'road', 1), (3, 'diner', 1), (4, 'exampleton', 1)",
             *extra,
         )
         if (lines) exec(f, "CREATE TABLE street_line(entry_id INTEGER PRIMARY KEY, line BLOB NOT NULL)",
-            "INSERT INTO street_line VALUES (101, X'${lineBlob(LAT to LON - 0.005, LAT to LON + 0.005)}')")
+            "INSERT INTO street_line VALUES (101, X'${lineBlob(LAT to lon - 0.005, LAT to lon + 0.005)}')")
         return f
     }
 
     /**
      * The address file of Exampleton: Example Rd (street 10) with a census range 100-198 even on [edge] (edge 1000
      * along the road exists only when [edgeThere]); [rangesOk] false leaves the ranges table without its hn_lo and
-     * hn_hi columns (a file the lookup cannot query).
+     * hn_hi columns (a file the lookup cannot query). [east]: degrees of longitude every point is moved by (negative: west).
      */
-    fun addresses(dir: File, name: String = "addresses.sqlite", edgeThere: Boolean = true, rangesOk: Boolean = true, along: Boolean = false): File {
+    fun addresses(dir: File, name: String = "addresses.sqlite", edgeThere: Boolean = true, rangesOk: Boolean = true, along: Boolean = false,
+                  east: Double = 0.0): File {
+        val lon = LON + east
         val f = File(dir, name)
         f.delete()
         exec(f,
@@ -118,7 +123,7 @@ object MiniPack {
             "INSERT INTO localities VALUES (1, '16998', 'Exampleton', 'exampleton', 'source', 'Exampleton', 'exampleton', '42999')",
             "CREATE TABLE streets(id INTEGER PRIMARY KEY, street TEXT NOT NULL, street_key TEXT NOT NULL, street_core TEXT NOT NULL, locality_id INTEGER NOT NULL, " +
                 "n_points INTEGER NOT NULL, n_ranges INTEGER NOT NULL, lat_e6 INTEGER, lon_e6 INTEGER)",
-            "INSERT INTO streets VALUES (10, 'Example Rd', 'example rd', 'example', 1, 0, 1, ${(LAT * 1e6).toLong()}, ${((LON - 0.001) * 1e6).toLong()})",
+            "INSERT INTO streets VALUES (10, 'Example Rd', 'example rd', 'example', 1, 0, 1, ${(LAT * 1e6).toLong()}, ${((lon - 0.001) * 1e6).toLong()})",
             "CREATE TABLE addresses(id INTEGER PRIMARY KEY, street_id INTEGER NOT NULL, hn TEXT NOT NULL, hn_int INTEGER, unit TEXT, lat_e6 INTEGER NOT NULL, lon_e6 INTEGER NOT NULL, source TEXT NOT NULL)",
             "CREATE TABLE edges(id INTEGER PRIMARY KEY, geom BLOB NOT NULL)",
             if (rangesOk) "CREATE TABLE ranges(id INTEGER PRIMARY KEY, street_id INTEGER NOT NULL, edge_id INTEGER NOT NULL, side TEXT, hn_from INTEGER NOT NULL, " +
@@ -135,15 +140,15 @@ object MiniPack {
             "CREATE INDEX localities_city ON localities(city_key)",
             "CREATE INDEX localities_muni ON localities(muni_key)",
         )
-        if (edgeThere) exec(f, "INSERT INTO edges VALUES (1000, X'${edgeBlob(LAT to LON - 0.005, LAT to LON + 0.005)}')")
+        if (edgeThere) exec(f, "INSERT INTO edges VALUES (1000, X'${edgeBlob(LAT to lon - 0.005, LAT to lon + 0.005)}')")
         if (along) {
             // item 55's case: Example Rd's own range covers 200-298 only; the census calls the road "Exampel Rd" and files its
             // range 100-198 under Othertown's ZIP 16997 (a locality of Exampleton township), 4 m north of the line
             exec(f,
                 "UPDATE ranges SET hn_from = 200, hn_to = 298" + (if (rangesOk) ", hn_lo = 200, hn_hi = 298" else "") + " WHERE id = 1",
                 "INSERT INTO localities VALUES (2, '16997', 'Othertown', 'othertown', 'source', 'Exampleton', 'exampleton', '42999')",
-                "INSERT INTO streets VALUES (11, 'Exampel Rd', 'exampel rd', 'exampel', 2, 0, 1, ${(LAT * 1e6).toLong()}, ${(LON * 1e6).toLong()})",
-                "INSERT INTO edges VALUES (1001, X'${edgeBlob(LAT + 0.00004 to LON - 0.005, LAT + 0.00004 to LON + 0.005)}')",
+                "INSERT INTO streets VALUES (11, 'Exampel Rd', 'exampel rd', 'exampel', 2, 0, 1, ${(LAT * 1e6).toLong()}, ${(lon * 1e6).toLong()})",
+                "INSERT INTO edges VALUES (1001, X'${edgeBlob(LAT + 0.00004 to lon - 0.005, LAT + 0.00004 to lon + 0.005)}')",
                 "INSERT INTO ranges VALUES (2, 11, 1001, 'R', 100, 198, 100, 198, 'E', 'tiger')",
             )
         }

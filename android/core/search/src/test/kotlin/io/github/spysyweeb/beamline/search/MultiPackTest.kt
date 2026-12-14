@@ -4,6 +4,7 @@ import io.github.spysyweeb.beamline.api.data.InstalledSet
 import io.github.spysyweeb.beamline.api.data.PackInfo
 import io.github.spysyweeb.beamline.api.model.Bounds
 import io.github.spysyweeb.beamline.api.model.GeoPoint
+import io.github.spysyweeb.beamline.search.address.AddressIndex
 import io.github.spysyweeb.beamline.search.address.AddressNormalizer
 import java.io.File
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -49,10 +50,16 @@ class MultiPackTest {
         fun answer(vararg rows: SearchResult) = SearchResponse("q", emptyList(), rows.toList(), 1.0, false, false)
 
         /** A made-up house-number row: an address point ([exact]) or an estimate, [km] from the position, with its [lead]. */
-        fun house(id: Long, lat: Double, lon: Double, score: Double, km: Double?, exact: Boolean, lead: Int?, title: String = "12 Example Street") =
+        fun house(id: Long, lat: Double, lon: Double, score: Double, km: Double?, exact: Boolean, lead: Int?, title: String = "12 Example Street",
+                  inPlace: Boolean? = null) =
             SearchResult(id, SearchResult.Kind.ADDRESS, title, "Exampleton", null, null, lat, lon, km, null,
                 AddressInfo("12", "Example Street", if (exact) AddressInfo.Accuracy.POINT else AddressInfo.Accuracy.INTERPOLATED),
-                score, "test", "address", lead = lead)
+                score, "test", "address", inPlace = inPlace, lead = lead)
+
+        /** A made-up house the engine located: a street row with an address point, [km] from the position, with its [lead]. */
+        fun located(id: Long, lat: Double, lon: Double, score: Double, km: Double?, lead: Int?) =
+            SearchResult(id, SearchResult.Kind.STREET, "Example Street", "Exampleton", "residential", "Street", lat, lon, km, null,
+                AddressInfo("12", "Example Street", AddressInfo.Accuracy.POINT), score, "test", "exact", lead = lead)
 
         fun needPacks() = TestEnv.need(paFile.isFile && ohFile.isFile, "data/r3-packs/{pa,oh}-search.sqlite missing (track P's first wave)")
     }
@@ -209,6 +216,135 @@ class MultiPackTest {
         val (rows, _) = MultiPackSearch.merge(listOf(pa to a, oh to b), 100.0, 10)
         assertEquals(listOf(3L, 2L), rows.map { it.result.id })
         assertEquals(1, rows[0].result.lead)
+    }
+
+    @Test
+    fun aRowTheStepAddedBeyondTwentyFiveMilesDoesNotLeadBesideAnotherPacksHouse() {
+        val pa = pack("us-pa", "PA", PA_BOUNDS, null)
+        val oh = pack("us-oh", "OH", OH_BOUNDS, null)
+        val a = answer(located(1, 41.20, -80.10, 2.4, 0.1, lead = 1), row(2, "Example Market", 41.21, -80.11, 1.9), row(3, "Example Park", 41.22, -80.12, 1.5))
+        val b = answer(house(4, 41.20, -80.64, 1.0, 45.0, exact = false, lead = 1))
+        val (rows, _) = MultiPackSearch.merge(listOf(pa to a, oh to b), 100.0, 10)
+        // the estimate 45 km away is an ordinary row, by score: last
+        assertEquals(listOf(1L, 2L, 3L, 4L), rows.map { it.result.id })
+        assertEquals(listOf(1, null, null, null), rows.map { it.result.lead })
+    }
+
+    @Test
+    fun aHouseOnePackLocatedIsNotPassedByALowerRowOfAnotherPack() {
+        val pa = pack("us-pa", "PA", PA_BOUNDS, null)
+        val a = answer(located(1, 41.20, -80.10, 2.4, 0.1, lead = null), row(2, "Example Market", 41.21, -80.11, 1.5))
+        val b = answer(house(3, 41.30, -80.30, 1.3, 20.0, exact = false, lead = 1), row(4, "Example Park", 41.31, -80.31, 1.0))
+        // merged by score, and pack by pack (another ranking): the house first, no row leads, the estimate in its place
+        for (oh in listOf(pack("us-oh", "OH", OH_BOUNDS, null), pack("us-oh", "OH", OH_BOUNDS, null, ranking = "x"))) {
+            val (rows, _) = MultiPackSearch.merge(listOf(pa to a, oh to b), 100.0, 10)
+            assertEquals(listOf(1L, 2L, 3L, 4L), rows.map { it.result.id })
+            assertEquals(listOf(null, null, null, null), rows.map { it.result.lead })
+        }
+    }
+
+    @Test
+    fun aRowInTheTypedPlaceLeadsBeforeANearerRowOfAPackThatReadNoTown() {
+        val pa = pack("us-pa", "PA", PA_BOUNDS, null)
+        val oh = pack("us-oh", "OH", OH_BOUNDS, null)
+        // neither answer names a place
+        val a = answer(house(1, 41.40, -80.10, 1.2, 30.0, exact = false, lead = 1, inPlace = true))
+        val b = answer(house(2, 41.20, -80.60, 1.1, 3.0, exact = false, lead = 1))
+        val (rows, _) = MultiPackSearch.merge(listOf(pa to a, oh to b), 100.0, 10)
+        assertEquals(listOf(1L, 2L), rows.map { it.result.id })
+        assertEquals(listOf(1, 2), rows.map { it.result.lead })
+    }
+
+    @Test
+    fun withAPlaceNamedTheTwentyFiveMilesAreMeasuredFromIt() {
+        val pa = pack("us-pa", "PA", PA_BOUNDS, null)
+        val oh = pack("us-oh", "OH", OH_BOUNDS, null)
+        val deg = 1.0 / 111.195   // degrees of latitude per km
+        val placeLat = 41.00 + 60.0 * deg   // the place: 60 km north of the position (41.00, -80.30)
+        val a = answer(house(1, placeLat + 2.0 * deg, -80.30, 1.2, 62.0, exact = false, lead = 1))
+            .copy(namedPlace = NamedPlace("Exampleton", placeLat, -80.30))
+        val b = answer(house(2, 41.00 - 3.0 * deg, -80.30, 1.1, 3.0, exact = false, lead = 1))
+        val (rows, _) = MultiPackSearch.merge(listOf(pa to a, oh to b), 100.0, 10)
+        // the first pack's estimate is 2 km from the place and leads; the second's is 63 km from it: an ordinary row
+        assertEquals(listOf(1L, 2L), rows.map { it.result.id })
+        assertEquals(listOf(1, null), rows.map { it.result.lead })
+    }
+
+    @Test
+    fun throughTheHubTheFarPacksAnswerAlongItsStreetDoesNotLead() {
+        val dir = java.nio.file.Files.createTempDirectory("Beamline merge test ").toFile()
+        try {
+            val west = -45.0 / (111.195 * Math.cos(Math.toRadians(MiniPack.LAT)))   // 45 km in degrees of longitude
+            fun made(id: String, east: Double): PackInfo {
+                val d = File(dir, id).also { it.mkdirs() }
+                val search = MiniPack.search(d, "search.sqlite", "41.4,41.6,${-77.7 + east},${-77.5 + east}", lines = true, east = east)
+                val b = MiniPack.BOUNDS
+                return MiniPack.pack(id, search, Bounds(b.west + east, b.south, b.east + east, b.north))
+                    .copy(addressesFile = MiniPack.addresses(d, east = east).absolutePath, addressesSkipped = false)
+            }
+            val s = MiniPack.set(1, made("us-one", 0.0), made("us-two", west))
+            // the engine without the address file (a made-up one has no address_rows); the address step with it
+            val opener = { p: PackInfo -> SearchService(SearchEngine(p.searchFile!!), AddressIndex(p.addressesFile!!)) }
+            SearchHub(expectedFingerprint = null, warmUp = false, opener = opener).use { hub ->
+                val r = hub.search(s, "120 example rd", GeoPoint(MiniPack.LAT, MiniPack.LON))
+                assertEquals(listOf("us-one", "us-two"), r.packsAsked)
+                val first = r.results[0]
+                assertEquals("us-one", first.packId)
+                assertEquals(SearchResult.Kind.ADDRESS, first.result.kind)
+                assertEquals(AddressInfo.Accuracy.INTERPOLATED, first.result.address?.accuracy)
+                assertEquals(1, first.result.lead)
+                assertEquals(emptyList<Int>(), r.results.drop(1).mapNotNull { it.result.lead })
+                // the second pack's answer along its street is in the list, more than 25 miles away, as an ordinary row
+                val far = r.results.single { it.packId == "us-two" && it.result.kind == SearchResult.Kind.ADDRESS }
+                assertTrue(far.result.distanceKm!! > 40.0)
+                assertNull(far.result.lead)
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun aHouseOfAnotherPackWithinTwentyFiveMilesLeadsSecond() {
+        val pa = pack("us-pa", "PA", PA_BOUNDS, null)
+        val oh = pack("us-oh", "OH", OH_BOUNDS, null)
+        val a = answer(located(1, 41.20, -80.10, 2.4, 0.1, lead = 1), row(2, "Example Market", 41.21, -80.11, 1.9))
+        val b = answer(house(3, 41.20, -80.34, 1.0, 20.0, exact = false, lead = 1))
+        val (rows, _) = MultiPackSearch.merge(listOf(pa to a, oh to b), 100.0, 10)
+        assertEquals(listOf(1L, 3L, 2L), rows.map { it.result.id })
+        assertEquals(listOf(1, 2, null), rows.map { it.result.lead })
+    }
+
+    @Test
+    fun aHouseAnotherPacksEngineLocatedFarAwayStillLeads() {
+        val pa = pack("us-pa", "PA", PA_BOUNDS, null)
+        val oh = pack("us-oh", "OH", OH_BOUNDS, null)
+        val a = answer(located(1, 41.20, -80.10, 2.4, 0.1, lead = 1), row(2, "Example Market", 41.21, -80.11, 1.9))
+        val b = answer(located(3, 41.20, -80.82, 1.0, 60.0, lead = 1))
+        val (rows, _) = MultiPackSearch.merge(listOf(pa to a, oh to b), 100.0, 10)
+        assertEquals(listOf(1L, 3L, 2L), rows.map { it.result.id })
+        assertEquals(listOf(1, 2, null), rows.map { it.result.lead })
+    }
+
+    @Test
+    fun housesInTownsOfOneNameInTwoPacksBothLeadTheNearerFirst() {
+        val pa = pack("us-pa", "PA", PA_BOUNDS, null)
+        val oh = pack("us-oh", "OH", OH_BOUNDS, null)
+        val a = answer(house(1, 41.20, -83.10, 1.2, 250.0, exact = false, lead = 1, inPlace = true))
+        val b = answer(house(2, 41.20, -80.12, 1.1, 2.0, exact = false, lead = 1, inPlace = true))
+        val (rows, _) = MultiPackSearch.merge(listOf(pa to a, oh to b), 100.0, 10)
+        assertEquals(listOf(2L, 1L), rows.map { it.result.id })
+        assertEquals(listOf(1, 2), rows.map { it.result.lead })
+    }
+
+    @Test
+    fun withOnePacksRowsNothingChanges() {
+        val pa = pack("us-pa", "PA", PA_BOUNDS, null)
+        val oh = pack("us-oh", "OH", OH_BOUNDS, null)
+        val a = answer(house(1, 41.20, -80.82, 1.0, 60.0, exact = false, lead = 1), row(2, "Example Market", 41.21, -80.11, 1.5))
+        val (rows, _) = MultiPackSearch.merge(listOf(pa to a, oh to answer()), 100.0, 10)
+        assertEquals(listOf(1L, 2L), rows.map { it.result.id })
+        assertEquals(listOf(1, null), rows.map { it.result.lead })
     }
 
     // ---------------------------------------------------------------- SearchHub on the real PA and OH files
