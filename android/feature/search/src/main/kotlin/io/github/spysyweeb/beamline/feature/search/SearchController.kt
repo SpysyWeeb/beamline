@@ -15,6 +15,7 @@ import io.github.spysyweeb.beamline.search.Along
 import io.github.spysyweeb.beamline.search.AlongRoute
 import io.github.spysyweeb.beamline.search.CategoryInfo
 import io.github.spysyweeb.beamline.search.Geo
+import io.github.spysyweeb.beamline.search.ListRule
 import io.github.spysyweeb.beamline.search.MultiSearchResponse
 import io.github.spysyweeb.beamline.search.NearbyPoi
 import io.github.spysyweeb.beamline.search.PackResult
@@ -453,37 +454,10 @@ internal class SearchController(
         return SearchOutput.Closed
     }
 
-    /** The kinds of match that answer "which of these is near me": a category word ("gas") or a brand ("sheetz"). */
-    private val classTiers = setOf("category", "brand")
-
-    /**
-     * The rows shown for an answer, the same in the list and on the map (the owner, 2026-11-21). An answer
-     * led by a category or a brand match: its own places first by S11's rule (the nearest first, up to
-     * on_map.max_results within on_map.within_km, 25 miles, or the nearest on_map.nearest_when_none_within when
-     * none is that close, [nearestOnMap]), then the rows that only matched by name, within 25 miles, nearest
-     * first (P2, 0.1.40). Any other answer (a name, a street, an address): the engine's best merge.limit, its
-     * best match first and the others nearest first (P6, 0.1.40, [bestThenNearest]). "Nearest" is measured
-     * from the place the words name when they name one ("coffee in corry"), else from the ranking position.
-     */
-    private fun shaped(r: MultiSearchResponse): MultiSearchResponse {
-        val first = r.results.firstOrNull()?.result ?: return r
-        val km = distanceFor(r)
-        if (first.tier !in classTiers) return r.copy(results = bestThenNearest(r.results.take(rules.mergeLimit), km))
-        val (own, other) = r.results.partition { it.result.tier in classTiers }
-        val head = nearestOnMap(own, km, rules)
-        return r.copy(results = (head + withinNearest(other, km, rules)).take(rules.mapMaxResults))
-    }
-
-    /** P6: how far a row is for the order and the 25 miles: from the place the words name, else the engine's distance from the ranking position. */
-    private fun distanceFor(r: MultiSearchResponse): (PackResult) -> Double? {
-        val at = r.namedPlace ?: return { it.result.distanceKm }
-        return { Geo.haversineKm(at.lat, at.lon, it.result.lat, it.result.lon) }
-    }
-
     /** P2: the keys of [r]'s rows that only matched by name, when [r] is led by a category or brand match; none otherwise. */
     private fun nameOnlyKeys(r: MultiSearchResponse): Set<String> {
-        if (r.results.firstOrNull()?.result?.tier !in classTiers) return emptySet()
-        return r.results.filter { it.result.tier !in classTiers }.mapTo(HashSet()) { rowKey(it) }
+        if (r.results.firstOrNull()?.result?.tier !in ListRule.CLASS_TIERS) return emptySet()
+        return r.results.filter { it.result.tier !in ListRule.CLASS_TIERS }.mapTo(HashSet()) { rowKey(it) }
     }
 
     private fun rowKey(pr: PackResult) = "r:${pr.packId}:${pr.result.id}"
@@ -532,7 +506,7 @@ internal class SearchController(
                         fetchDetails(set, a.response)
                         Answer(a, emptySet())
                     } else {
-                        val shaped = shaped(searcher.search(set, text, near, limit))
+                        val shaped = ListRule.shaped(searcher.search(set, text, near, limit), rules)
                         fetchDetails(set, shaped)
                         Answer(Along(shaped, false), nameOnlyKeys(shaped))
                     }
@@ -564,7 +538,7 @@ internal class SearchController(
             engineRowsText = text
             rowsText = text
             answerPlace = res.namedPlace?.name
-            answerNoneIn = res.namedPlace != null && res.results.isNotEmpty() && res.results.all { it.result.inPlace == false }
+            answerNoneIn = ListRule.noneIn(res)
             alongWidened = r.along.widened
             answered = true
             refresh()
@@ -1531,39 +1505,3 @@ internal fun groupTypes(cats: List<CategoryInfo>): List<PlaceTypeGroupUi> {
 
 /** Batch O3: the sprite icon of a place type (the same as the map's and the result rows'), or null when it has none. */
 fun placeTypeIcon(code: String): String? = Icons.forCategory(code)
-
-/**
- * Rule S11: which of the engine's matches go on the map, nearest first (ties in the engine's order):
- * those within [SearchAppRules.mapWithinKm], at most [SearchAppRules.mapMaxResults]; when none is
- * that close, the nearest [SearchAppRules.mapNearestWhenNone] anyway. Matches without a distance
- * come after the others in the engine's order and count as not within; when none has one (no
- * ranking position), the engine's first [SearchAppRules.mapMaxResults].
- */
-internal fun <T> nearestOnMap(items: List<T>, km: (T) -> Double?, rules: SearchAppRules): List<T> {
-    if (items.none { km(it) != null }) return items.take(rules.mapMaxResults)
-    val sorted = items.withIndex().sortedWith(compareBy({ km(it.value) ?: Double.MAX_VALUE }, { it.index })).map { it.value }
-    val within = sorted.filter { d -> km(d)?.let { it <= rules.mapWithinKm } == true }
-    return if (within.isNotEmpty()) within.take(rules.mapMaxResults) else sorted.take(minOf(rules.mapNearestWhenNone, rules.mapMaxResults))
-}
-
-/**
- * P6 (0.1.40): an answer not led by a category or a brand: the engine's best match first, then the
- * others nearest first (ties, and rows without a distance at the end, in the engine's order); none with
- * a distance (no ranking position, no named place): the engine's order.
- */
-internal fun <T> bestThenNearest(items: List<T>, km: (T) -> Double?): List<T> {
-    if (items.size < 3 || items.drop(1).none { km(it) != null }) return items
-    val rest = items.drop(1).withIndex().sortedWith(compareBy({ km(it.value) ?: Double.MAX_VALUE }, { it.index })).map { it.value }
-    return listOf(items[0]) + rest
-}
-
-/**
- * P2 (0.1.40): the rows of a category's or brand's answer that only matched by name ("Erie Animal
- * Hospital" for "hospital"): after the category's own, only those within on_map.within_km, nearest
- * first; none with a distance (no position): the engine's order.
- */
-internal fun <T> withinNearest(items: List<T>, km: (T) -> Double?, rules: SearchAppRules): List<T> {
-    if (items.none { km(it) != null }) return items
-    return items.withIndex().filter { (_, v) -> km(v)?.let { it <= rules.mapWithinKm } == true }
-        .sortedWith(compareBy({ km(it.value)!! }, { it.index })).map { it.value }
-}

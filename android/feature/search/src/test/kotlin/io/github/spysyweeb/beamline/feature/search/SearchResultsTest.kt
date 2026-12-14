@@ -2,6 +2,7 @@ package io.github.spysyweeb.beamline.feature.search
 
 import io.github.spysyweeb.beamline.api.model.Bounds
 import io.github.spysyweeb.beamline.api.model.GeoPoint
+import io.github.spysyweeb.beamline.search.ListRule
 import io.github.spysyweeb.beamline.search.PackResult
 import io.github.spysyweeb.beamline.search.PoiDetails
 import io.github.spysyweeb.beamline.search.RecentPlaces
@@ -396,11 +397,11 @@ class SearchResultsTest {
     @Test
     fun orderHelpers() {
         val rules = io.github.spysyweeb.beamline.search.SearchAppRules.bundled()
-        assertEquals(listOf(5.0, 1.0, 3.0, 9.0, null), bestThenNearest(listOf(5.0, 9.0, 1.0, null, 3.0)) { it })
-        assertEquals(listOf<Double?>(null, null, null), bestThenNearest(listOf<Double?>(null, null, null)) { it })
-        assertEquals(listOf(9.0, 1.0), bestThenNearest(listOf(9.0, 1.0)) { it })
-        assertEquals(listOf(1.0, 2.0), withinNearest(listOf(50.0, 2.0, null, 1.0), { it }, rules))
-        assertEquals(listOf<Double?>(null, null), withinNearest(listOf<Double?>(null, null), { it }, rules))
+        assertEquals(listOf(5.0, 1.0, 3.0, 9.0, null), ListRule.bestThenNearest(listOf(5.0, 9.0, 1.0, null, 3.0)) { it })
+        assertEquals(listOf<Double?>(null, null, null), ListRule.bestThenNearest(listOf<Double?>(null, null, null)) { it })
+        assertEquals(listOf(9.0, 1.0), ListRule.bestThenNearest(listOf(9.0, 1.0)) { it })
+        assertEquals(listOf(1.0, 2.0), ListRule.withinNearest(listOf(50.0, 2.0, null, 1.0), { it }, rules))
+        assertEquals(listOf<Double?>(null, null), ListRule.withinNearest(listOf<Double?>(null, null), { it }, rules))
     }
 
     /** P6 (e): the results window says where its list is ranked from when that is not the user's position. */
@@ -765,9 +766,9 @@ class SearchResultsTest {
         assertEquals((12 downTo 8).map { "r:us-pa:${100 + it}" }, f.results.value!!.rows.map { it.key })
         // The edge: 40.23 km is within, 40.3 km is not.
         val rules = io.github.spysyweeb.beamline.search.SearchAppRules.bundled()
-        assertEquals(listOf(40.23), nearestOnMap(listOf(40.3, 40.23), { it }, rules))
-        assertEquals(listOf(1.0, 2.0), nearestOnMap(listOf(null, 2.0, 1.0), { it }, rules))   // no distance: not within
-        assertEquals(listOf(null, null), nearestOnMap(listOf<Double?>(null, null), { it }, rules))   // no ranking position: the engine's order
+        assertEquals(listOf(40.23), ListRule.nearestOnMap(listOf(40.3, 40.23), { it }, rules))
+        assertEquals(listOf(1.0, 2.0), ListRule.nearestOnMap(listOf(null, 2.0, 1.0), { it }, rules))   // no distance: not within
+        assertEquals(listOf(null, null), ListRule.nearestOnMap(listOf<Double?>(null, null), { it }, rules))   // no ranking position: the engine's order
     }
 
     @Test

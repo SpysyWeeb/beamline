@@ -4204,7 +4204,8 @@ Every rule id below needs at least one JVM test in `:nav:session` (N's definitio
   "Hospitality Place" for "hospital") come after the category's or brand's own, those within 25 miles,
   nearest first, up to the 20, under the heading "Other matches" (`ResultRowUi.otherMatch`); any other
   answer as the engine's best `merge.limit` rows, since 0.1.40
-  (P6) its best match first and the others nearest first (`SearchController.shaped`). When the words
+  (P6) its best match first and the others nearest first (`ListRule.shaped` in `:core:search`, which
+  `SearchController` calls). When the words
   name a place ("coffee in corry": `MultiSearchResponse.namedPlace`), "nearest" and the 25 miles are
   measured from that place, not from the ranking position; the rows' distances stay from the user.
   Enter asks nothing again: it puts the list's rows on the map. Where Enter puts nothing on the map (a
