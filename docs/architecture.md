@@ -4040,20 +4040,63 @@ Every rule id below needs at least one JVM test in `:nav:session` (N's definitio
   query: on a phone without Ohio, "247 Main Street, Conneaut" does not put 247 East 6th Street in
   Erie first), in Kotlin and in `query.py` alike; the address lookup's answer (`SearchService`) is scored on the
   engine's scale (exact and first: the best engine score + `house_located`; estimated and first: the
-  best + 0.0001; a guess, last: the lowest - 0.0001, and its row says "Not in the town you typed" or "Not
+  best + 0.0001; since 0.1.46 no leading row above the one before it, and with no town typed a house the
+  engine located keeps its own score when its row already stands above every row kept after it; a guess,
+  last: the lowest - 0.0001, and its row says "Not in the town you typed" or "Not
   in the state you typed" in place of its precision note, "Exact address" or "Estimated address": 0.1.44,
   audit F57), so the merge by score keeps an exact address
   of one pack above an estimated one of another ("247 Main Street, Conneaut" near Erie: Ohio's
-  exact house before Pennsylvania's estimated "247 Main St, Conneautville"). With a town or ZIP typed
-  the lookup goes by the typed street's name in that town (`SearchService`). With none, since 0.1.42
-  (docs/next-round.md item 55), a house number is looked up along the street the list shows where the search
-  is ranked: the street row nearest to the place the words name (its line), else to the position, else the
-  first; when the engine located the house on that street, nothing more. Its own answers first, else those of
-  the road's next pieces (rows of the same name whose line starts or ends within 40 m of its line). The
-  road's next pieces are followed from piece to piece (up to 6 looked along, the street included; a stub
+  exact house before Pennsylvania's estimated "247 Main St, Conneautville").
+  Since 0.1.46 the order of the address rows is carried, not only scored (the merge by score orders only the
+  rows that do not lead): a row with the typed house number that leads has `SearchResult.lead` 1, 2 or 3 (at
+  most `AddressOrder.MAX_LEAD`), the guess outside the typed town `SearchResult.LEAD_LAST`. The merge puts
+  the leading rows first: those in the typed place before the others, each group with each pack's in its own
+  order and the packs' by their distance from the ranking position, an exact point counted 5 km nearer; at
+  most 3 keep `lead`, a fourth becomes an ordinary row. When rows of two or more packs are merged, a row the
+  address step added that is not in the typed place leads only within 40 km (25 miles) of where the search is
+  ranked (the place the words name, else the position); when one pack leads nothing but its engine located
+  the house, a leading row of another pack that is not in the typed place and that the order by score (pack
+  by pack: a later pack) puts below that house does not lead; and, once the leading rows are in their order
+  and before the three are counted, a house an engine located (its street row: the address point, or the row
+  it shows for the whole number of a typed number like "12a", "5 1/2" or "501-503") that is not in the typed
+  place and lies more than 40 km from where the search is ranked leads only as the first of them. Such rows
+  are ordinary rows. The merge keeps only the nearest guess, as the last row inside the limit, and never
+  drops a leading row or the guess as the double of another row; the list (S11, `ListRule.shaped`) shows the
+  leading rows first in their order, never cut, and the guess last.
+  With no town or ZIP typed (or words that are no town of the address file: they are left out), the rows
+  with the typed number are gathered and ordered from the ranking point (the place the words name, else the
+  position): the houses the engine located on the typed street (one of their street's own keys is the typed
+  key or a highway alternative of it, or has its core with no part contradicting); since 0.1.42
+  (docs/next-round.md item 55) the number looked up along the street the list shows (since 0.1.46 the number
+  as typed: "5 1/2", not the engine's 5): the street row nearest to the place the words name (its line), else
+  to the position, else the first; when the engine located the house on that street, nothing; its own
+  answers first, else those of the road's next pieces (rows of the same name or, since 0.1.46, sharing a
+  route number with the piece the walk began on, a state route under several local names; their line
+  starting or ending within 40 m of its line); and, since 0.1.46, the lookup by key
+  (`AddressIndex.nearByKey`): the streets of the typed name and its highway alternatives, with a compatible
+  core when the typed street has a type word, a direction or a route form, whose stored position lies within
+  40 km (25 miles) of the ranking point: their points of the number, else their census or OSM ranges
+  covering it. Without a type word, a direction or a route form the lookup by key runs only when the engine
+  read no category and no brand in the text, and then for the typed name only ("11 hill" leads nothing). A
+  street found only as a highway alternative of a typed route number (another road class: a county road for
+  a typed state route) ranks after the streets of the typed route, as a street of a like name does. One house
+  once. The order, by the street match (the typed name before a name of a like core) and then the distance
+  from the ranking point (an exact point counts 5 km nearer): first the houses the engine located and the
+  answer along the street shown (when an address point of the same house stands for that answer, the point
+  keeps the street's match); then each house of the lookup by key in its place among the rows after the last
+  house the engine located exactly on the typed street, never before such a house. A house the engine located
+  more than 40 km (25 miles) from the ranking point leads only as the first row, and only when no other row
+  of the number lies within 40 km or the engine's own answer has it as its best row and no answer along the
+  street shown is taken; otherwise it leads nothing and stays the engine's own row, lower down, where the
+  leading rows can push it off a full list. With words that begin a known town and no space or comma typed
+  after them, the rows in such a town first (a far located house of another town leads only when there are
+  none). Up to three lead, first in the list, each with its own town on its second line and no note of a
+  town; the answer along the street shown always has one of the places when two or more lead (the
+  last, when the order leaves it out). No row with the number: the engine's answer as it is.
+  The road's next pieces are followed from piece to piece (up to 6 looked along, the street included; a stub
   under 100 m only passes on), the piece the user stands on counts even when the engine's answer lists only
   its neighbour, and a "town" that is the end of the street's own name ("Carlisle Pike", "Lincoln Way
-  West") is read as that street when the engine named no place and the town's lookup found no house
+  West") is read as that street when the engine named no place and no house was found in the town
   (0.1.44, audit F57).
   `AddressIndex.alongStreet` finds, whatever the spelling or ZIP: census or OSM ranges covering the number whose
   point lies within 25 m of the line on an edge running within 30 degrees of it (never an edge of no length);
@@ -4063,23 +4106,53 @@ Every rule id below needs at least one JVM test in `:nav:session` (N's definitio
   of a spelling one letter off (cores of 7 letters or more) proven by its own range along the line; a derived
   key or a highway alternative of a route number ("twp 8" for "sr 8") gives ranges only. The closest name wins
   (the street's own range before another direction's point), then a point, then the nearest to the line, then
-  the nearest to where the search is ranked. The answer goes first, exact or estimated, titled with the street
-  row's name when it is under the street's own name, else with the data's ("12 N Main St"), the town and ZIP
-  the data files it under below; not when the engine located a house within 200 m of it or of its street's
-  line, or on its own row (the list has that house already). A road of that name elsewhere never answers, not even one the list shows; another state
-  named: nothing. With a town or ZIP of the pack's state typed: a house the engine located in or near that
-  place is the answer (nothing more; the town's lookup is not run). Else, when the lookup locates no house
-  there (only the street, nothing, or a guess elsewhere: a census range filed under the next town's ZIP), the
-  same along the street rows in that place (at most 3, nearest the place first; the answer of the nearest row
-  with one, which only a row joined to it or in its municipality may beat): in a municipality
+  the nearest to where the search is ranked. The answer, exact or estimated, is titled with the street row's
+  name when it is under the street's own name, else with the data's ("12 N Main St"), the town and ZIP the
+  data files it under below; it is not taken when the engine located a house within 200 m of it or of its
+  street's line, or on its own row (the list has that house already). A road of that name elsewhere is never
+  looked along, not even one the list shows.
+  With a town or ZIP of the pack's state typed (since 0.1.46), the houses with the typed number are gathered,
+  none standing down for another: those the engine located on the typed street (its key, a highway
+  alternative of it or its core with no part contradicting, whatever the row's match tier; or the road under
+  another spelling, when a range or point of the typed street with that number lies along its line), the
+  lookup's answers with the number in that town or ZIP (up to 20, of its first tier that locates the number),
+  and the answer along the street rows in that place (at most 3, nearest the place first; the answer of the
+  nearest row with one, which only a row joined to it or in its municipality may beat): in a municipality
   the place is or whose mail it takes (the address file's localities pair each ZIP and postal town with the
   municipalities they serve: a borough that is the postal town of the township around it reaches the
   township's stretch of the road), or within 5 km of the place the words name (12 km for a postal town or a
-  ZIP); else the lookup's answer as before. localityMatch is true when the street's municipality is one the
-  place serves or the answer is filed under it, and the answer goes first in place of the guess; else false,
-  after the engine's rows. A typed town that locates the house: as before, unless the engine located that
-  house; another state typed: as before. A link's words (H6) take an answer along a street as their
-  address only when a typed town matched it.
+  ZIP). A house is in the typed place when it is filed under it or its municipality is one the place serves
+  (a house the engine located: its street's municipality). One house is shown once: the same number within
+  200 m, or an exact point and an estimate on streets of one family within 500 m, the exact point kept. Up
+  to three houses in the place lead, by the street match (the typed key or a highway alternative of it, then
+  its core, then another spelling) and then the distance from the ranking position with an exact point
+  counted 5 km nearer (with the first digits of a ZIP typed, those whose ZIP begins with them first): first
+  in the list, in the place and localityMatch true (no "None in" above them), the engine's rows after them
+  without those houses. None in the place: a "town" that is the end of the street's own name is read as that
+  street (above); else, when nothing with the number was found at all, the lookup by key runs within 40 km of
+  the place the words name, else of the position, and a house it finds filed under the typed town or in a
+  municipality the town serves leads; else the one house outside the place (the answer along a street within
+  reach, else the lookup's answer nearest the place the words name; never a house the engine located) is the
+  last row shown, localityMatch false ("Not in the town you typed"); no house at all: the engine's answer as
+  it is.
+  Since 0.1.46 a number the address file does not hold as typed ("12a", "5 1/2", "501-503") takes, when no
+  row has it as typed, the house of its leading whole number, titled with the number as typed and marked
+  "Estimated address"; a letter typed apart from the number, the engine reading the digits alone, belongs to
+  the street when a street row the engine shows has the key of the letter and the street among its own keys
+  ("12 j example ln" is house 12 on "J Example Lane"), else to the number ("12 a example st" is 12a). While
+  the text does not end in a space or a comma, a whole town followed by the beginning of the state's name or
+  code is that town in that state, a whole town followed by 1 to 4 digits is that town with its houses whose
+  ZIP begins with the digits first, and words that only begin a town's name are no town, with the rows in
+  towns that begin with them first; once the text ends in a space or a comma, words that are not a whole
+  town are left out. Another state read from the text: with no town or ZIP, the engine's answer as it is;
+  with one, when the engine located no house, the lookup's first answer with the number (a point or an
+  estimate) after the engine's rows, with the lowest score and "Not in the state you typed", leading nothing.
+  A link's words (H6) take a house the address lookup adds as their address only when a typed town or ZIP
+  matched it. With none matched (no town or ZIP typed, words that are no town of the address file, or a town
+  only begun), the answer along the street shown and, since 0.1.46, a house the lookup by key finds within
+  25 miles are estimates around where the search is ranked: the words open the search list, where that house
+  leads. A house the engine located (with a number like "12a" typed, the row it shows for the whole number)
+  is a located address whether or not a town was typed; a guess outside the typed town or state never is.
 - **S5** The input is cut to `ranking.json` `max_query_chars` (256) by the engine itself, in Kotlin
   and in `query.py` alike. Type labels made from OSM tag values are spelled the US way
   (`ranking.json` `us_spellings`: "Neighborhood", "Sports center", "Theater"), and so is the leading
@@ -4205,8 +4278,12 @@ Every rule id below needs at least one JVM test in `:nav:session` (N's definitio
   nearest first, up to the 20, under the heading "Other matches" (`ResultRowUi.otherMatch`); any other
   answer as the engine's best `merge.limit` rows, since 0.1.40
   (P6) its best match first and the others nearest first (`ListRule.shaped` in `:core:search`, which
-  `SearchController` calls). When the words
-  name a place ("coffee in corry": `MultiSearchResponse.namedPlace`), "nearest" and the 25 miles are
+  `SearchController` calls); since 0.1.46 rows that lead with a typed house number (S4: `SearchResult.lead`
+  1 to 3) come first in their order and are never cut, the best of the other rows fill the rest of the
+  `merge.limit` rows (the leading rows and a guess kept last count in them), all nearest first, and a guess
+  kept last (`SearchResult.LEAD_LAST`) is the last row (with a guess and no leading row, the best of the
+  others first and the rest nearest first, as before).
+  When the words name a place ("coffee in corry": `MultiSearchResponse.namedPlace`), "nearest" and the 25 miles are
   measured from that place, not from the ranking position; the rows' distances stay from the user.
   Enter asks nothing again: it puts the list's rows on the map. Where Enter puts nothing on the map (a
   start, a save, a search while driving) the keyboard's Search key closes the keyboard, so the whole list
@@ -4551,8 +4628,10 @@ JVM-tested; `AppFlows` and `MainActivity` wire them.
   there." and Add a state while no trip runs). Otherwise they are looked up offline on the search thread with the
   search's engine and merge (S3-S5, `SearchFeature.lookUp`), near the link's point, else where search ranks from (S1)
   ("Finding the place..."). One clear match (for words that start with "<number> <street>" before their first comma:
-  the first row that is not a town or ZIP a located address, a house point or a position along its street in the
-  typed town and state, on that street as the address parser reads it ("W 38th St" is "West 38th Street"), with no
+  the first row that is not a town or ZIP a located address (a house the engine located, or a house point or a
+  position along its street that the address lookup found in the typed town or ZIP, never one it found only near
+  where the search is ranked; in the typed state), on that street as the address parser reads it ("W 38th St" is
+  "West 38th Street"), with no
   other located address on that street more than 150 m away, the same number on other streets not counting; or an
   exact name, the words before the first comma, with no namesake more than 150 m away and in the town the words
   give; with a state named, only a row of that state's pack; never a category's or a brand's answer) opens as the
@@ -5394,7 +5473,7 @@ runs only its own modules' tasks, as above, is not affected.
 | 6.15 | Two engine calls per guided route (09 #8) | Accepted (OSRM form asked only at Start and re-route, not for every choice). Since 2026-11-17 no follower reads the OSRM answer (`FollowerRoute.osrmJson`); the call is kept for now and can go with a change of the 2.4 port | 20-130 ms on the emulator; no serializer to maintain |
 | 6.16 | Background guidance | Foreground service of type location (section 4); no background-location permission | Guidance must survive screen-off; "while in use" suffices |
 | 6.17 | First-query latency (10 #4) | `SearchHub` reads the hot tables once at open on the search thread | Cheap; measured on the phone at integration |
-| 6.18 | Addresses without a town (10 #3), brand ranking (10 #1) | Brand ranking unchanged. Addresses without a town, or whose typed town locates no house: since 0.1.42 looked up along the street shown where the search is ranked, by place (S4, docs/next-round.md item 55; a link's words take such an answer only in a matched typed town) | The owner tunes them on the road; the owner's report of 2026-11-28 ("Street only" for a house number on a rural state route) |
+| 6.18 | Addresses without a town (10 #3), brand ranking (10 #1) | Brand ranking unchanged. Addresses without a town, or whose typed town locates no house: since 0.1.42 looked up along the street shown where the search is ranked, by place (S4, docs/next-round.md item 55; a link's words take such an answer, or since 0.1.46 a house found by the typed street's name, only in a matched typed town or ZIP). Since 0.1.46 with no town typed also by the typed street's name within 25 miles, up to three houses with the number first, a house the engine located farther away first only when no other house with the number is within 25 miles or the engine's own answer puts it first and no answer along the street shown is found; with a town or ZIP typed, up to three houses in that place first (S4) | The owner tunes them on the road; the owner's report of 2026-11-28 ("Street only" for a house number on a rural state route); the owner's decision of 2026-12-14 (with no town typed, the house with the number first when it lies within 25 miles, up to three such houses, a house the app already finds by itself stays first) |
 | 6.19 | Address typo speed (10 #5) | Indexes on `localities(city_key)`, `localities(muni_key)` in the address builder | Data-only change, likely 0.3-0.7 s off the tail (*estimate*) |
 | 6.20 | Search result icons | Cut from the style's sprite sheet by `poi_icons.json` | One icon set for map and list, no second export |
 | 6.21 | Marker exports (06 #5) | PNGs in candidate B committed in `:map:layers`, puck and cone in blue B, arrow in the sketch's blue family; stale puck without cone (SPEC) | Approved art; no build-time tool chain in the app build |

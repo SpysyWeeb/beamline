@@ -36,7 +36,15 @@ not break across two lines in the banner; the results view shows at most the 20 
 - The guide view's tilt (pitch 60) is fine for now.
 - The driven road's shields go back above the route line while guiding.
 - A far house with the typed number ranking above a nearer street: the owner tests it on the phone
-  first and says.
+  first and says. *Answered by the owner on 2026-12-14:* with no town typed, the house with the number
+  leads the list when it lies within 25 miles, with its town on the second line; up to three such houses
+  lead; a house the app already finds by itself stays first. As built for 0.1.46 (item 55): of those
+  houses, one on the street as typed before one on a street of a like name, then the nearest; the house
+  along the street shown, which the app put first before, keeps a place among them. A house the search
+  itself located more than 25 miles away stays first only when no other house of the number lies within
+  25 miles, or when it is the row the search itself put first and no house along the street shown was
+  found; otherwise it is the search's own row lower down, which three leading rows can push off a full list
+  (item 55, known limits). The owner tests the build on his phone before it is released.
 - The owner asked for the cheapest features first, with usage looked at between them (the lead
   proposed small batches of related features rather than one at a time).
 
@@ -1506,6 +1514,47 @@ not break across two lines in the banner; the results view shows at most the 20 
     once), with a number from the street's id 4.8 / 0.4, 9.6 / 0.9, 18 / 1.0 ms; the 280 with the street's
     municipality typed, the whole address step 6.7 ms at the median against 1.3 ms before (the tail, about 110 ms
     at p90, is the typed-town lookup's own, as before; it is not run when the engine located the house there).
+    *Changed in 0.1.46* (rule S4; the owner's answer of 2026-12-14 at the top of this file): with no town typed
+    (or words that are no town of the address file), up to three houses with the number lead the list, each with
+    its own town on the second line: the houses the search located on the typed street, the answer along the
+    street shown (now for the number as typed: "5 1/2" is 5 1/2, not 5), and a lookup by the typed street's name
+    or route number around the place the words name, else the position: the streets of that name (and of a like
+    name when a type word, a direction or a route form is typed) stored within 25 miles, their points of the
+    number, else their ranges covering it. Without a type word, a direction or a route form the lookup runs only
+    when the search read no category and no brand, and then for the name as typed only ("11 hill" leads
+    nothing). The houses are ordered by the street as typed before a street of a like name, then by the distance
+    (an exact point counts 5 km nearer); a house of the lookup never stands before a house the search located
+    exactly on the typed street. A house the search located more than 25 miles away leads only as the first row,
+    and only when no other house of the number lies within 25 miles, or when the search itself put it first and
+    no house along the street shown was found; otherwise it is the search's own row lower down (it can fall off a
+    full list: the second limit below). The house along the street shown always keeps one of the three places.
+    Words handed over by another app (a link) open such a house straight away only when a typed town or ZIP
+    matched it; with none, the list opens with the house first, as for the house along the street since 0.1.42.
+    A road of another class found only through the route number (a county road for a typed state route) comes
+    after the typed route's. The walk along the road also follows pieces under other local names that share the route
+    number of the piece it began on. With a town or ZIP typed, the houses the search located there, the town's
+    lookup and the answer along its streets are gathered together and up to three houses in that place lead; when
+    nothing at all is found for the town, the lookup by name runs around it, and a house outside the town is the
+    last row with its note. Measured in `docs/address-gauge.md` (second reading).
+    Known limits of 0.1.46, accepted with it (sizes measured on Pennsylvania with the address gauge of
+    `docs/address-gauge.md`, searches typed with no town):
+    - At most three houses lead, and not always the three nearest: a house on the street as typed stands before
+      one on a street of a like name. Where more streets of the name within 25 miles hold the number, the wanted
+      house can be missing from the list; typing the town usually finds it. Of the county address points typed
+      with no town (the gauge's set A), about 1 search in 20 leaves a house of the number within 25 miles without
+      a place while a farther one leads; that house is the wanted one in fewer than 1 search in 100.
+    - A house the search located more than 25 miles away leads only as the first row, and only when no other
+      house of the number within 25 miles is found or it is the search's own best row with no house along the
+      street shown; when it leads nothing, three leading rows above it can push it off the list of ten rows (2 of
+      12,000 searches made 60 km from the house, over four draws). Typing the town usually finds it.
+    - An estimate and an exact address with the same number on like-named streets within 500 m are shown as one
+      house, the exact one. Mostly that is right, but it can hide the right estimate behind an exact address
+      about 200 to 350 m off: 4 searches (3 houses) of 40,000 typed with no town in the gauge's sets A, C and D,
+      over four draws.
+    - Two state maps merged in one list are checked by tests and by searches typed on an emulator with four
+      state maps installed, not by the gauge, which reads one map at a time.
+    - A town name that exists in two states: "626 state st erie" with Pennsylvania and Ohio on the phone lists an
+      Ohio row second until the state is typed ("626 state st erie pa").
 
 56. **Arrived at the destination, but the app did not say so** (the owner, 2026-11-28, on 0.1.41: "I noticed
     that I can arrive at my destination, but it still doesn't show that I arrived. Is there a certain distance

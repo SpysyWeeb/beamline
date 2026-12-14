@@ -299,3 +299,86 @@ searches of its row): three pairs of 95 % intervals do not overlap.
 PA set C `bare@60km`, the typed number at another place: 330 against 242 of 3,000; PA set F, the typed number at
 another place: 12 against 1 of 2,000; OH set F, another row: 3 against 15 of 2,000 (seed 2028 against the fresh
 seed). The intervals of every other pair overlap.
+
+### Second reading, 2026-12-14: the build for 0.1.46 against 0.1.45
+
+- App: the search code of the build for 0.1.46 (the address answer of rule S4 in `docs/architecture.md`, item 55
+  in `docs/next-round.md`) as a kept copy, against the kept copy of 0.1.45; the two run the same cases.
+- Packs: the first reading's, us-pa-202612110638 and us-oh-202612110638, each read alone.
+- Seeds: PA 2028 (the first reading's draw: 0.1.45's figures on it below are the first reading's) and the fresh
+  seed 1758341931 ("fresh" in this section), sets A, B, C, D, F, G and H; OH 2028, sets B, C, D and F.
+- Both apps answered every search of every set.
+- Not covered: two state maps merged in one list (a run reads one pack; the merge is checked by the unit tests and
+  by searches typed on an emulator with four state maps installed: Delaware, New York, Ohio and Pennsylvania), and
+  the app on a phone.
+
+#### Right first
+
+"right first" is an exact or an estimated first row at the right place, the first two outcomes of "How a search is
+judged" together. The typed forms are those of the first reading.
+
+| state | set | typed | seed | n | 0.1.45 | build for 0.1.46 |
+|---|---|---|---|---:|---|---|
+| PA | A | town | 2028 | 2000 | 1592 = 79.6 % [77.8, 81.3] | 1724 = 86.2 % [84.6, 87.6] |
+| PA | A | town | fresh | 2000 | 1587 = 79.3 % [77.5, 81.1] | 1725 = 86.2 % [84.7, 87.7] |
+| PA | A | bare | 2028 | 2000 | 1345 = 67.2 % [65.2, 69.3] | 1619 = 81.0 % [79.2, 82.6] |
+| PA | A | bare | fresh | 2000 | 1320 = 66.0 % [63.9, 68.0] | 1609 = 80.5 % [78.7, 82.1] |
+| PA | A | zip | 2028 | 1568 | 1283 = 81.8 % [79.8, 83.7] | 1377 = 87.8 % [86.1, 89.3] |
+| PA | A | zip | fresh | 1534 | 1253 = 81.7 % [79.7, 83.5] | 1348 = 87.9 % [86.1, 89.4] |
+| PA | B | list | 2028 | 500 | 372 = 74.4 % [70.4, 78.0] | 417 = 83.4 % [79.9, 86.4] |
+| PA | B | list | fresh | 500 | 383 = 76.6 % [72.7, 80.1] | 410 = 82.0 % [78.4, 85.1] |
+| PA | C | town@2km | 2028 | 3000 | 2606 = 86.9 % [85.6, 88.0] | 2983 = 99.4 % [99.1, 99.6] |
+| PA | C | town@2km | fresh | 3000 | 2589 = 86.3 % [85.0, 87.5] | 2995 = 99.8 % [99.6, 99.9] |
+| PA | C | bare@2km | 2028 | 3000 | 2720 = 90.7 % [89.6, 91.7] | 2966 = 98.9 % [98.4, 99.2] |
+| PA | C | bare@2km | fresh | 3000 | 2729 = 91.0 % [89.9, 91.9] | 2975 = 99.2 % [98.8, 99.4] |
+| PA | C | town@60km | 2028 | 3000 | 2709 = 90.3 % [89.2, 91.3] | 2962 = 98.7 % [98.3, 99.1] |
+| PA | C | town@60km | fresh | 3000 | 2697 = 89.9 % [88.8, 90.9] | 2962 = 98.7 % [98.3, 99.1] |
+| PA | C | bare@60km | 2028 | 3000 | 2424 = 80.8 % [79.4, 82.2] | 2481 = 82.7 % [81.3, 84.0] |
+| PA | C | bare@60km | fresh | 3000 | 2430 = 81.0 % [79.6, 82.4] | 2460 = 82.0 % [80.6, 83.3] |
+| PA | D | bare@2km | 2028 | 1000 | 824 = 82.4 % [79.9, 84.6] | 984 = 98.4 % [97.4, 99.0] |
+| PA | D | bare@2km | fresh | 1000 | 848 = 84.8 % [82.4, 86.9] | 990 = 99.0 % [98.2, 99.5] |
+| PA | D | bare@10km | 2028 | 1000 | 715 = 71.5 % [68.6, 74.2] | 944 = 94.4 % [92.8, 95.7] |
+| PA | D | bare@10km | fresh | 1000 | 763 = 76.3 % [73.6, 78.8] | 939 = 93.9 % [92.2, 95.2] |
+| PA | F | town | 2028 | 2000 | 1908 = 95.4 % [94.4, 96.2] | 1984 = 99.2 % [98.7, 99.5] |
+| PA | F | town | fresh | 2000 | 1898 = 94.9 % [93.8, 95.8] | 1991 = 99.6 % [99.1, 99.8] |
+| PA | G | key | 2028 | 3934 | 2003 = 50.9 % [49.4, 52.5] | 3786 = 96.2 % [95.6, 96.8] |
+| PA | G | key | fresh | 4126 | 2242 = 54.3 % [52.8, 55.9] | 4010 = 97.2 % [96.6, 97.7] |
+| OH | B | list | 2028 | 500 | 240 = 48.0 % [43.7, 52.4] | 404 = 80.8 % [77.1, 84.0] |
+| OH | C | town@2km | 2028 | 1000 | 895 = 89.5 % [87.4, 91.3] | 994 = 99.4 % [98.7, 99.7] |
+| OH | C | bare@2km | 2028 | 1000 | 919 = 91.9 % [90.0, 93.4] | 980 = 98.0 % [96.9, 98.7] |
+| OH | C | town@60km | 2028 | 1000 | 904 = 90.4 % [88.4, 92.1] | 992 = 99.2 % [98.4, 99.6] |
+| OH | C | bare@60km | 2028 | 1000 | 876 = 87.6 % [85.4, 89.5] | 883 = 88.3 % [86.2, 90.1] |
+| OH | D | bare@2km | 2028 | 1000 | 736 = 73.6 % [70.8, 76.2] | 953 = 95.3 % [93.8, 96.4] |
+| OH | D | bare@10km | 2028 | 1000 | 672 = 67.2 % [64.2, 70.0] | 936 = 93.6 % [91.9, 95.0] |
+| OH | F | town | 2028 | 2000 | 1903 = 95.2 % [94.1, 96.0] | 1963 = 98.2 % [97.5, 98.7] |
+
+Set A typed with the town, structure truth: 1382 of 1601 = 86.3 % [84.6, 87.9] on seed 2028 (0.1.45 in the first
+reading: 435 + 838 = 1273 = 79.5 % [77.5, 81.4]) and 1392 of 1605 = 86.7 % [85.0, 88.3] on the fresh seed (0.1.45:
+1284 = 80.0 % [78.0, 81.9]).
+
+#### Right to wrong, "Street only", a wrong house first
+
+- Right first with 0.1.45 and not with the build, the same search (PA: seed 2028 and the fresh seed): set A typed
+  with the town 8 and 10 of 2000, bare 5 and 6, with the ZIP 5 of 1568 and 0 of 1534; set B 3 and 11 of 500; set C
+  of 3000, from 2 km bare 1 and 1 and with the town 6 and 1, from 60 km bare 1 and 7 and with the town 24 and 29;
+  set D of 1000, 1 and 1 from 2 km and 2 and 4 from 10 km; set F 6 and 2 of 2000; set G 7 of 3934 and 5 of 4126.
+  The other way (right first with the build and not with 0.1.45), the same forms in the same order: 140 and 148,
+  279 and 295, 99 and 95; 48 and 38; 247 and 247, 383 and 407, 58 and 37, 277 and 294; 161 and 143, 231 and 180;
+  82 and 95; 1790 and 1773. OH (seed 2028): set B 4 of 500, set C typed with the town 1 of 1000 from 2 km and 2
+  from 60 km, set C bare 0 from 2 km and 1 from 60 km, set D 0 from 2 km and 2 from 10 km, set F 0 of 2000.
+- "Street only" first, 0.1.45 against the build (PA: seed 2028 and the fresh seed): set A bare 402 / 102 and
+  419 / 108 of 2000, with the town 182 / 83 and 180 / 80; set C bare of 3000, from 2 km 160 / 2 and 180 / 2, from
+  60 km 207 / 138 and 223 / 170; set D of 1000, from 2 km 147 / 0 and 136 / 2, from 10 km 226 / 1 and 185 / 1;
+  set G 736 / 47 of 3934 and 663 / 60 of 4126. OH set D 239 / 40 of 1000 from 2 km and 291 / 40 from 10 km.
+- A wrong house first (the typed number at another place), the forms with no town, 0.1.45 against the build, seed
+  2028 and the fresh seed: PA set A bare 219 / 263 and 232 / 271; set C bare from 2 km 92 / 28 and 67 / 20, from
+  60 km 330 / 348 and 311 / 338; set D from 2 km 23 / 16 and 13 / 8, from 10 km 53 / 55 and 47 / 59; set G 97 / 46
+  and 54 / 25; OH set D 12 / 5 from 2 km and 24 / 22 from 10 km. Where it rises, right first rises more: fewer
+  searches end with "Street only", another row or an empty list first.
+- Set H: the first row is 0.1.45's in 200 of 200 drawn searches and in the 9 fixed texts, on both seeds.
+
+#### Search time
+
+The two apps ran back to back on the same PC, busy with other work, so the times lie above the first reading's.
+The 95th percentile over all typed PA searches, the file warmed, 0.1.45 against the build: 47.8 and 48.4 ms on
+seed 2028, 48.2 and 49.7 ms on the fresh seed.
