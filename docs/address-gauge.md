@@ -102,4 +102,200 @@ share whose second line names a township or borough the house is not in.
 
 ## Readings
 
-None yet. Each reading adds a table here: the pack and app compared, the seed, and counts and shares only.
+Each reading adds a section here: the app and the packs read, the seeds, and counts and shares only. A share is
+written "count = percent [95 % interval]". PA and OH name the two packs by their state code.
+
+### First reading, 2026-12-14: app 0.1.45
+
+- App: the search code of release 0.1.45, as a kept copy (`run --app 0.1.45`), not the working tree.
+- Packs: us-pa-202612110638 and us-oh-202612110638, both built on 2026-12-11 from OpenStreetMap's data of 2026-12-10.
+  Each pack is read alone. OH's address file holds OpenStreetMap points and census ranges only, so its set C has
+  1,000 houses of one kind of source instead of 3,000 of three.
+- Seeds: 2028 and the fresh seed 131538996, for both packs. PA: sets A to H. OH: sets B to F (set A needs county
+  address points, which were at hand for PA only; sets G and H were read on PA only).
+- The app's code answered every search of every set (an empty list counts as an answer).
+- The gauge's rows for ten texts typed at one position were compared with the app's on a device (the first three
+  rows, with title, second line and note): 9 of 10 were equal as they were, and the tenth was equal once two rows
+  from a second pack installed on the device were set aside (a gauge run reads one pack). Of the line under the
+  field the gauge's output holds only whether a place was named, not the place's word: that much agreed for all
+  ten.
+
+#### The three outcomes
+
+"typed" is how the search was typed: `town` number, street and town (with the state code in set A); `bare` number
+and street; `zip` number, street and ZIP (set A rows without a ZIP have no such search); `list` the address as the
+school list writes it; `key` set G, one search per key typed after the street name. `@2km`, `@10km` and `@60km`:
+how far the phone stood from the house. n is the number of searches. The outcomes are those of "How a search is
+judged" above.
+
+| state | set | typed | seed | n | exact first | estimate first | neither |
+|---|---|---|---|---:|---|---|---|
+| PA | A | town | 2028 | 2000 | 673 = 33.7 % [31.6, 35.8] | 919 = 46.0 % [43.8, 48.1] | 408 = 20.4 % [18.7, 22.2] |
+| PA | A | town | fresh | 2000 | 647 = 32.4 % [30.3, 34.4] | 936 = 46.8 % [44.6, 49.0] | 417 = 20.8 % [19.1, 22.7] |
+| PA | A | bare | 2028 | 2000 | 669 = 33.5 % [31.4, 35.5] | 676 = 33.8 % [31.8, 35.9] | 655 = 32.8 % [30.7, 34.8] |
+| PA | A | bare | fresh | 2000 | 644 = 32.2 % [30.2, 34.3] | 692 = 34.6 % [32.5, 36.7] | 664 = 33.2 % [31.2, 35.3] |
+| PA | A | zip | 2028 | 1568 | 613 = 39.1 % [36.7, 41.5] | 670 = 42.7 % [40.3, 45.2] | 285 = 18.2 % [16.3, 20.2] |
+| PA | A | zip | fresh | 1512 | 576 = 38.1 % [35.7, 40.6] | 659 = 43.6 % [41.1, 46.1] | 277 = 18.3 % [16.5, 20.3] |
+| PA | B | list | 2028 | 500 | 236 = 47.2 % [42.9, 51.6] | 136 = 27.2 % [23.5, 31.3] | 128 = 25.6 % [22.0, 29.6] |
+| PA | B | list | fresh | 500 | 227 = 45.4 % [41.1, 49.8] | 133 = 26.6 % [22.9, 30.6] | 140 = 28.0 % [24.2, 32.1] |
+| PA | C | town@2km | 2028 | 3000 | 2606 = 86.9 % [85.6, 88.0] | 0 = 0.0 % [0.0, 0.1] | 394 = 13.1 % [12.0, 14.4] |
+| PA | C | town@2km | fresh | 3000 | 2617 = 87.2 % [86.0, 88.4] | 0 = 0.0 % [0.0, 0.1] | 383 = 12.8 % [11.6, 14.0] |
+| PA | C | bare@2km | 2028 | 3000 | 2689 = 89.6 % [88.5, 90.7] | 31 = 1.0 % [0.7, 1.5] | 280 = 9.3 % [8.3, 10.4] |
+| PA | C | bare@2km | fresh | 3000 | 2683 = 89.4 % [88.3, 90.5] | 34 = 1.1 % [0.8, 1.6] | 283 = 9.4 % [8.4, 10.5] |
+| PA | C | town@60km | 2028 | 3000 | 2709 = 90.3 % [89.2, 91.3] | 0 = 0.0 % [0.0, 0.1] | 291 = 9.7 % [8.7, 10.8] |
+| PA | C | town@60km | fresh | 3000 | 2707 = 90.2 % [89.1, 91.2] | 0 = 0.0 % [0.0, 0.1] | 293 = 9.8 % [8.8, 10.9] |
+| PA | C | bare@60km | 2028 | 3000 | 2405 = 80.2 % [78.7, 81.6] | 19 = 0.6 % [0.4, 1.0] | 576 = 19.2 % [17.8, 20.6] |
+| PA | C | bare@60km | fresh | 3000 | 2447 = 81.6 % [80.1, 82.9] | 16 = 0.5 % [0.3, 0.9] | 537 = 17.9 % [16.6, 19.3] |
+| PA | D | bare@2km | 2028 | 1000 | 0 = 0.0 % [0.0, 0.4] | 824 = 82.4 % [79.9, 84.6] | 176 = 17.6 % [15.4, 20.1] |
+| PA | D | bare@2km | fresh | 1000 | 1 = 0.1 % [0.0, 0.6] | 825 = 82.5 % [80.0, 84.7] | 174 = 17.4 % [15.2, 19.9] |
+| PA | D | bare@10km | 2028 | 1000 | 0 = 0.0 % [0.0, 0.4] | 715 = 71.5 % [68.6, 74.2] | 285 = 28.5 % [25.8, 31.4] |
+| PA | D | bare@10km | fresh | 1000 | 0 = 0.0 % [0.0, 0.4] | 734 = 73.4 % [70.6, 76.0] | 266 = 26.6 % [24.0, 29.4] |
+| PA | F | town | 2028 | 2000 | 3 = 0.1 % [0.1, 0.4] | 1905 = 95.2 % [94.2, 96.1] | 92 = 4.6 % [3.8, 5.6] |
+| PA | F | town | fresh | 2000 | 0 = 0.0 % [0.0, 0.2] | 1921 = 96.0 % [95.1, 96.8] | 79 = 4.0 % [3.2, 4.9] |
+| PA | G | key | 2028 | 3934 | 1989 = 50.6 % [49.0, 52.1] | 14 = 0.4 % [0.2, 0.6] | 1931 = 49.1 % [47.5, 50.6] |
+| PA | G | key | fresh | 4082 | 2074 = 50.8 % [49.3, 52.3] | 21 = 0.5 % [0.3, 0.8] | 1987 = 48.7 % [47.1, 50.2] |
+| OH | B | list | 2028 | 500 | 27 = 5.4 % [3.7, 7.7] | 213 = 42.6 % [38.3, 47.0] | 260 = 52.0 % [47.6, 56.3] |
+| OH | B | list | fresh | 500 | 32 = 6.4 % [4.6, 8.9] | 205 = 41.0 % [36.8, 45.4] | 263 = 52.6 % [48.2, 56.9] |
+| OH | C | town@2km | 2028 | 1000 | 894 = 89.4 % [87.3, 91.2] | 1 = 0.1 % [0.0, 0.6] | 105 = 10.5 % [8.7, 12.6] |
+| OH | C | town@2km | fresh | 1000 | 907 = 90.7 % [88.7, 92.3] | 0 = 0.0 % [0.0, 0.4] | 93 = 9.3 % [7.7, 11.3] |
+| OH | C | bare@2km | 2028 | 1000 | 912 = 91.2 % [89.3, 92.8] | 7 = 0.7 % [0.3, 1.4] | 81 = 8.1 % [6.6, 10.0] |
+| OH | C | bare@2km | fresh | 1000 | 910 = 91.0 % [89.1, 92.6] | 17 = 1.7 % [1.1, 2.7] | 73 = 7.3 % [5.8, 9.1] |
+| OH | C | town@60km | 2028 | 1000 | 903 = 90.3 % [88.3, 92.0] | 1 = 0.1 % [0.0, 0.6] | 96 = 9.6 % [7.9, 11.6] |
+| OH | C | town@60km | fresh | 1000 | 911 = 91.1 % [89.2, 92.7] | 0 = 0.0 % [0.0, 0.4] | 89 = 8.9 % [7.3, 10.8] |
+| OH | C | bare@60km | 2028 | 1000 | 871 = 87.1 % [84.9, 89.0] | 5 = 0.5 % [0.2, 1.2] | 124 = 12.4 % [10.5, 14.6] |
+| OH | C | bare@60km | fresh | 1000 | 870 = 87.0 % [84.8, 88.9] | 10 = 1.0 % [0.5, 1.8] | 120 = 12.0 % [10.1, 14.2] |
+| OH | D | bare@2km | 2028 | 1000 | 0 = 0.0 % [0.0, 0.4] | 736 = 73.6 % [70.8, 76.2] | 264 = 26.4 % [23.8, 29.2] |
+| OH | D | bare@2km | fresh | 1000 | 2 = 0.2 % [0.1, 0.7] | 768 = 76.8 % [74.1, 79.3] | 230 = 23.0 % [20.5, 25.7] |
+| OH | D | bare@10km | 2028 | 1000 | 0 = 0.0 % [0.0, 0.4] | 672 = 67.2 % [64.2, 70.0] | 328 = 32.8 % [30.0, 35.8] |
+| OH | D | bare@10km | fresh | 1000 | 2 = 0.2 % [0.1, 0.7] | 705 = 70.5 % [67.6, 73.2] | 293 = 29.3 % [26.6, 32.2] |
+| OH | F | town | 2028 | 2000 | 0 = 0.0 % [0.0, 0.2] | 1903 = 95.2 % [94.1, 96.0] | 97 = 4.9 % [4.0, 5.9] |
+| OH | F | town | fresh | 2000 | 0 = 0.0 % [0.0, 0.2] | 1888 = 94.4 % [93.3, 95.3] | 112 = 5.6 % [4.7, 6.7] |
+
+#### "Neither", by kind and by cause
+
+Counts of the searches whose outcome was "neither": what the first row was (street only; the typed number at another
+place; another row; an empty list), and why, asked of the address file (see "Causes" above).
+
+| state | set | typed | seed | neither | street only | number elsewhere | other row | empty list | search rule | spelling | no data | beyond the window |
+|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| PA | A | town | 2028 | 408 | 182 | 133 | 93 | 0 | 205 | 71 | 132 | 0 |
+| PA | A | town | fresh | 417 | 183 | 128 | 106 | 0 | 212 | 77 | 128 | 0 |
+| PA | A | bare | 2028 | 655 | 402 | 219 | 31 | 3 | 409 | 111 | 132 | 3 |
+| PA | A | bare | fresh | 664 | 391 | 230 | 40 | 3 | 426 | 106 | 128 | 4 |
+| PA | A | zip | 2028 | 285 | 139 | 94 | 51 | 1 | 140 | 55 | 90 | 0 |
+| PA | A | zip | fresh | 277 | 135 | 90 | 52 | 0 | 129 | 51 | 97 | 0 |
+| PA | B | list | 2028 | 128 | 56 | 49 | 23 | 0 | 44 | 37 | 47 | 0 |
+| PA | B | list | fresh | 140 | 58 | 57 | 25 | 0 | 47 | 39 | 54 | 0 |
+| PA | C | town@2km | 2028 | 394 | 273 | 18 | 103 | 0 | 394 | 0 | 0 | 0 |
+| PA | C | town@2km | fresh | 383 | 248 | 16 | 119 | 0 | 383 | 0 | 0 | 0 |
+| PA | C | bare@2km | 2028 | 280 | 160 | 92 | 14 | 14 | 280 | 0 | 0 | 0 |
+| PA | C | bare@2km | fresh | 283 | 187 | 63 | 20 | 13 | 283 | 0 | 0 | 0 |
+| PA | C | town@60km | 2028 | 291 | 225 | 14 | 52 | 0 | 291 | 0 | 0 | 0 |
+| PA | C | town@60km | fresh | 293 | 217 | 15 | 61 | 0 | 293 | 0 | 0 | 0 |
+| PA | C | bare@60km | 2028 | 576 | 207 | 330 | 25 | 14 | 0 | 0 | 0 | 576 |
+| PA | C | bare@60km | fresh | 537 | 248 | 242 | 34 | 13 | 0 | 0 | 0 | 537 |
+| PA | D | bare@2km | 2028 | 176 | 147 | 23 | 6 | 0 | 176 | 0 | 0 | 0 |
+| PA | D | bare@2km | fresh | 174 | 137 | 34 | 2 | 1 | 174 | 0 | 0 | 0 |
+| PA | D | bare@10km | 2028 | 285 | 226 | 53 | 6 | 0 | 285 | 0 | 0 | 0 |
+| PA | D | bare@10km | fresh | 266 | 199 | 61 | 5 | 1 | 266 | 0 | 0 | 0 |
+| PA | F | town | 2028 | 92 | 52 | 12 | 28 | 0 | 92 | 0 | 0 | 0 |
+| PA | F | town | fresh | 79 | 53 | 1 | 25 | 0 | 79 | 0 | 0 | 0 |
+| PA | G | key | 2028 | 1931 | 736 | 97 | 1098 | 0 | 1931 | 0 | 0 | 0 |
+| PA | G | key | fresh | 1987 | 797 | 90 | 1096 | 4 | 1987 | 0 | 0 | 0 |
+| OH | B | list | 2028 | 260 | 54 | 54 | 152 | 0 | 171 | 31 | 58 | 0 |
+| OH | B | list | fresh | 263 | 38 | 78 | 147 | 0 | 149 | 39 | 75 | 0 |
+| OH | C | town@2km | 2028 | 105 | 77 | 6 | 22 | 0 | 105 | 0 | 0 | 0 |
+| OH | C | town@2km | fresh | 93 | 72 | 10 | 11 | 0 | 93 | 0 | 0 | 0 |
+| OH | C | bare@2km | 2028 | 81 | 59 | 18 | 4 | 0 | 81 | 0 | 0 | 0 |
+| OH | C | bare@2km | fresh | 73 | 53 | 16 | 4 | 0 | 73 | 0 | 0 | 0 |
+| OH | C | town@60km | 2028 | 96 | 76 | 6 | 14 | 0 | 96 | 0 | 0 | 0 |
+| OH | C | town@60km | fresh | 89 | 71 | 10 | 8 | 0 | 89 | 0 | 0 | 0 |
+| OH | C | bare@60km | 2028 | 124 | 70 | 45 | 9 | 0 | 0 | 0 | 0 | 124 |
+| OH | C | bare@60km | fresh | 120 | 67 | 47 | 6 | 0 | 0 | 0 | 0 | 120 |
+| OH | D | bare@2km | 2028 | 264 | 239 | 12 | 11 | 2 | 264 | 0 | 0 | 0 |
+| OH | D | bare@2km | fresh | 230 | 200 | 14 | 11 | 5 | 230 | 0 | 0 | 0 |
+| OH | D | bare@10km | 2028 | 328 | 291 | 24 | 11 | 2 | 328 | 0 | 0 | 0 |
+| OH | D | bare@10km | fresh | 293 | 259 | 22 | 7 | 5 | 293 | 0 | 0 | 0 |
+| OH | F | town | 2028 | 97 | 90 | 4 | 3 | 0 | 97 | 0 | 0 | 0 |
+| OH | F | town | fresh | 112 | 95 | 2 | 15 | 0 | 112 | 0 | 0 | 0 |
+
+#### Set A typed with the town: all truth and structure truth
+
+"all" counts every drawn point; "structure" only the points placed on a building (the others are a lot's centre or
+a property point), the base for later readings. An earlier one-off count of the same 2,000 searches of seed 2028
+(an older app and pack) read 34 / 46 / 20 %: this reading lies within 3 points of each, and none of the 2,000
+searches has another outcome.
+
+| seed | truth | n | exact first | estimate first | neither |
+|---|---|---:|---|---|---|
+| 2028 | all | 2000 | 673 = 33.7 % [31.6, 35.8] | 919 = 46.0 % [43.8, 48.1] | 408 = 20.4 % [18.7, 22.2] |
+| 2028 | structure | 1601 | 435 = 27.2 % [25.0, 29.4] | 838 = 52.3 % [49.9, 54.8] | 328 = 20.5 % [18.6, 22.5] |
+| fresh | all | 2000 | 647 = 32.4 % [30.3, 34.4] | 936 = 46.8 % [44.6, 49.0] | 417 = 20.8 % [19.1, 22.7] |
+| fresh | structure | 1627 | 438 = 26.9 % [24.8, 29.1] | 868 = 53.3 % [50.9, 55.8] | 321 = 19.7 % [17.9, 21.7] |
+
+#### Set E: the pins of the address file against building outlines
+
+Outlines: OpenStreetMap buildings with a house number and a street, drawn from the file of the pack's day. Pin
+held: the address file has a point of that number and street within 1 km of the outline. The shares and distances
+that follow are of the held pins; the distance is from the pin to the outline (0 inside).
+
+| state | seed | outlines | pin held (within 1 km) | within 10 m of the outline | inside the outline | distance median / 90th percentile |
+|---|---|---:|---:|---|---|---|
+| PA | 2028 | 2000 | 1997 | 477 = 23.9 % [22.1, 25.8] | 217 = 10.9 % [9.6, 12.3] | 40.0 m / 142.3 m |
+| PA | fresh | 1999 | 1993 | 451 = 22.6 % [20.8, 24.5] | 206 = 10.3 % [9.1, 11.7] | 39.6 m / 147.0 m |
+| OH | 2028 | 2000 | 1990 | 634 = 31.9 % [29.8, 33.9] | 290 = 14.6 % [13.1, 16.2] | 23.7 m / 89.7 m |
+| OH | fresh | 2000 | 1986 | 661 = 33.3 % [31.2, 35.4] | 322 = 16.2 % [14.7, 17.9] | 23.6 m / 91.7 m |
+
+#### Set F: the second line
+
+Of the searches whose first row was right and whose house lies in a known township or borough, how many second
+lines name a township or borough the house is not in.
+
+| state | seed | right first rows checked | second line names a township or borough the house is not in |
+|---|---|---:|---|
+| PA | 2028 | 1907 | 71 = 3.7 % [3.0, 4.7] |
+| PA | fresh | 1921 | 54 = 2.8 % [2.2, 3.6] |
+| OH | 2028 | 1903 | 12 = 0.6 % [0.4, 1.1] |
+| OH | fresh | 1888 | 14 = 0.7 % [0.4, 1.2] |
+
+#### Set H: searches that are not addresses (PA)
+
+How many put an address row first. `number_name`: a name that begins with a number; `number_word`: a number and a
+brand or category word; `crossing`: "a and b" of two streets of one town; `place`: a place name; `fixed`: the nine
+fixed texts.
+
+| kind of search | n | address row first, seed 2028 | address row first, fresh seed |
+|---|---:|---|---|
+| number_name | 50 | 1 = 2.0 % [0.4, 10.5] | 0 = 0.0 % [0.0, 7.1] |
+| number_word | 50 | 3 = 6.0 % [2.1, 16.2] | 0 = 0.0 % [0.0, 7.1] |
+| crossing | 50 | 0 = 0.0 % [0.0, 7.1] | 0 = 0.0 % [0.0, 7.1] |
+| place | 50 | 0 = 0.0 % [0.0, 7.1] | 0 = 0.0 % [0.0, 7.1] |
+| fixed | 9 | 1 = 11.1 % [2.0, 43.5] | 2 = 22.2 % [6.3, 54.7] |
+
+#### Search time
+
+As the bench measures one search and the merge, on a desktop PC, with the search file opened and warmed once as the
+app does: the number of searches, and the median and 95th percentile in milliseconds, per set and over all typed
+searches.
+
+| state | set | seed 2028: searches, median / 95th percentile ms | fresh seed: searches, median / 95th percentile ms |
+|---|---|---|---|
+| PA | A | 5568, 4.1 / 20.3 | 5512, 4.2 / 18.6 |
+| PA | B | 500, 3.1 / 33.3 | 500, 3.1 / 25.8 |
+| PA | C | 12000, 4.8 / 22.3 | 12000, 4.9 / 19.8 |
+| PA | D | 2000, 10.2 / 17.5 | 2000, 9.7 / 15.8 |
+| PA | F | 2000, 2.7 / 15.2 | 2000, 2.6 / 15.0 |
+| PA | G | 3934, 17.1 / 56.3 | 4082, 22.4 / 57.1 |
+| PA | H | 209, 2.8 / 89.8 | 209, 2.8 / 83.4 |
+| PA | all | 26211, 5.6 / 43.9 | 26303, 5.7 / 44.0 |
+| OH | B | 500, 13.2 / 30.0 | 500, 12.2 / 29.6 |
+| OH | C | 4000, 3.3 / 11.9 | 4000, 3.2 / 10.7 |
+| OH | D | 2000, 7.0 / 12.9 | 2000, 6.9 / 13.0 |
+| OH | F | 2000, 1.8 / 12.4 | 2000, 1.9 / 14.0 |
+| OH | all | 8500, 3.6 / 17.1 | 8500, 3.6 / 16.1 |
+
+The two seeds compared, figure by figure (203 pairs, a count in the "neither" table taken as a share of the
+searches of its row): three pairs of 95 % intervals do not overlap.
+PA set C `bare@60km`, the typed number at another place: 330 against 242 of 3,000; PA set F, the typed number at
+another place: 12 against 1 of 2,000; OH set F, another row: 3 against 15 of 2,000 (seed 2028 against the fresh
+seed). The intervals of every other pair overlap.
