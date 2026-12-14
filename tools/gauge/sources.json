@@ -1,0 +1,33 @@
+{
+  "_about": "The public files the address gauge draws from that are named here. Every other input (the pack, the OpenStreetMap file of the pack's day, the county subdivisions, the files of set A) is given on the command line; see docs/address-gauge.md.",
+  "school_list": {
+    "used_by": "set B",
+    "publisher": "U.S. Department of Education, National Center for Education Statistics (NCES), Education Demographic and Geographic Estimates program (EDGE)",
+    "title": "Public School Geocodes, school year 2024-25 (EDGE_GEOCODE_PUBLICSCH_2425)",
+    "data_year": "2024-2025",
+    "page": "https://nces.ed.gov/programs/edge/Geographic/SchoolLocations",
+    "url": "https://nces.ed.gov/programs/edge/data/EDGE_GEOCODE_PUBLICSCH_2425.zip",
+    "sha256": "9dc51ecd5cdf6e38bdb679f7ac95e2bf73ee3fb48718b8612cf830800cffb288",
+    "bytes": 30448565,
+    "last_modified": "2025-12-19",
+    "read": "the archive's EDGE_GEOCODE_PUBLICSCH_2425.TXT: UTF-8, one school per line, fields separated by '|', no header line, in the order of the technical documentation's record layout",
+    "fields": ["NCESSCH", "LEAID", "NAME", "OPSTFIPS", "STREET", "CITY", "STATE", "ZIP", "STFIP", "CNTY", "NMCNTY", "LOCALE",
+               "LAT", "LON", "CBSA", "NMCBSA", "CBSATYPE", "CSA", "NMCSA", "CD", "SLDL", "SLDU", "SCHOOLYEAR"],
+    "fields_used": {
+      "NCESSCH": "the order of the draw",
+      "STFIP": "the state of the school's position",
+      "STREET": "the reported street address, typed as written; its leading house number is the typed number",
+      "CITY": "typed as written",
+      "STATE": "typed as written",
+      "ZIP": "typed as written",
+      "CNTY": "the county FIPS code: where the phone stands",
+      "LAT": "the truth",
+      "LON": "the truth"
+    },
+    "position": "an estimate of the school building's location, geocoded by NCES from the reported physical address against address points and street locations, with manual review (technical documentation, section 2.0)",
+    "documentation": "https://nces.ed.gov/programs/edge/docs/EDGE_GEOCODE_PUBLIC_TECHDOC.pdf",
+    "terms": "A work of the United States government, not subject to copyright in the United States (17 U.S.C. 105). The EDGE page and the technical documentation state no licence and no condition of use; the documentation gives a suggested citation.",
+    "citation": "Geverdt, D. and Maselli, A. (2024). Education Demographic and Geographic Estimates Program (EDGE): Public School and Local Education Agency Geocodes Technical Documentation. U.S. Department of Education, National Center for Education Statistics. Washington, DC.",
+    "checked": "2026-12-14"
+  }
+}
