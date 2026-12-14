@@ -158,11 +158,12 @@ object HandoverRules {
 
     /**
      * H6: one clear match among [r]'s rows (best score first), or null: never a category's or a brand's answer; (a) a
-     * located address (a house point or a position along its street, in the typed town and state) on the street the words
-     * name before their first comma ([clearAddress]), with no other located address on that street farther than
-     * [SAME_PLACE_M]; (b) an exact name equal to the words before the first comma, with no namesake farther than
-     * [SAME_PLACE_M], and (K1) in [town] when the words give one. With [state], only a row of that state's pack
-     * ([packStates]). [streetKey]: how street names compare (the address parser's AddressNormalizer.streetKey in the app).
+     * located address ([located]: a house the engine located, or a house the address step found in the typed town or ZIP;
+     * in the typed state) on the street the words name before their first comma ([clearAddress]), with no other located
+     * address on that street farther than [SAME_PLACE_M]; (b) an exact name equal to the words before the first comma,
+     * with no namesake farther than [SAME_PLACE_M], and (K1) in [town] when the words give one. With [state], only a row
+     * of that state's pack ([packStates]). [streetKey]: how street names compare (the address parser's
+     * AddressNormalizer.streetKey in the app).
      */
     fun clearMatch(
         text: String, r: MultiSearchResponse?, state: String? = null, packStates: Map<String, String> = emptyMap(), town: String? = null,
@@ -211,14 +212,17 @@ object HandoverRules {
     private val HOUSE_STREET = Regex("""^\d+[A-Za-z]?(?:-\d+[A-Za-z]?)?\s+(\S.*)$""")
 
     /**
-     * A located address (a house point or a position along its street, in the typed town and state). Item 55: an answer
-     * along the street the search shows where it is ranked ([AddressIndex.MATCH_ALONG]) is that place's estimate, not the
-     * address the words give: located only when a typed town matched it (with no town, "451 Some Road" could be any of
-     * the state's roads of the name, and the link's words open the search list instead).
+     * A located address (a house point or a position along its street, in the typed town and state): a house the engine
+     * located (its street row; for a typed letter number the row it shows for the whole number), or a row the address
+     * step added (kind ADDRESS) when a typed town or ZIP matched it (localityMatch true). With none matched
+     * the step finds its rows by nearness: the answer along the street the search shows where it is ranked (item 55,
+     * [AddressIndex.MATCH_ALONG]) and the houses of the typed street's name near there ([AddressIndex.nearByKey]). Each is
+     * that place's estimate, not the address the words give (with no town, "451 Some Road" could be any of the state's
+     * roads of the name), and the link's words open the search list instead, where that house leads.
      */
     private fun located(res: SearchResult): Boolean {
         val a = res.address ?: return false
-        if (res.tier == AddressIndex.MATCH_ALONG && a.localityMatch != true) return false
+        if (res.kind == SearchResult.Kind.ADDRESS && a.localityMatch != true) return false
         return (a.accuracy == AddressInfo.Accuracy.POINT || a.accuracy == AddressInfo.Accuracy.INTERPOLATED) && a.localityMatch != false && !a.stateMismatch
     }
 

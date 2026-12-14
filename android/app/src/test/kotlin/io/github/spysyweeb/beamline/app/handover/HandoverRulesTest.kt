@@ -166,9 +166,18 @@ class HandoverRulesTest {
     private fun resp(vararg rows: PackResult) = MultiSearchResponse("q", rows.toList(), listOf("us-pa"), true, null, false, 1.0)
 
     private fun address(id: Long, acc: AddressInfo.Accuracy, locality: Boolean? = true, mismatch: Boolean = false, lat: Double = 42.1290, street: String = "Example Street",
-                        tier: String = "address") =
-        row(id, "1600 $street", tier, lat = lat, sub = "Erie, PA 16501", kind = SearchResult.Kind.ADDRESS, cat = "address",
-            address = AddressInfo("1600", street, acc, localityMatch = locality, stateMismatch = mismatch))
+                        tier: String = "address", hn: String = "1600") =
+        row(id, "$hn $street", tier, lat = lat, sub = "Erie, PA 16501", kind = SearchResult.Kind.ADDRESS, cat = "address",
+            address = AddressInfo(hn, street, acc, localityMatch = locality, stateMismatch = mismatch))
+
+    /**
+     * A house the engine located, as the engine gives it: its street row (kind STREET, the engine's tier) at the house's
+     * point, no town matched (localityMatch not set); [acc] INTERPOLATED for the row it shows for the whole number of a
+     * typed letter number.
+     */
+    private fun engineHouse(id: Long, acc: AddressInfo.Accuracy = AddressInfo.Accuracy.POINT, lat: Double = 42.1290, hn: String = "1600") =
+        row(id, "$hn Example Street", "exact", lat = lat, sub = "Erie", kind = SearchResult.Kind.STREET, cat = "residential",
+            address = AddressInfo(hn, "Example Street", acc))
 
     /**
      * Item 55 (review 2): an answer along the street the search shows ("along_street", no town typed or the typed town not
@@ -188,9 +197,89 @@ class HandoverRulesTest {
         val inTown = resp(address(1, AddressInfo.Accuracy.INTERPOLATED, locality = true, tier = "along_street"))
         assertSame(inTown.results[0], HandoverRules.clearMatch("1600 Example Street, Erie", inTown))
         assertSame(inTown.results[0], HandoverRules.clearAddress("1600 Example Street, Erie", inTown))
-        // the lookup's own answer with no town typed (not along a street): as before
-        val noTown = resp(address(1, AddressInfo.Accuracy.INTERPOLATED, locality = null))
-        assertSame(noTown.results[0], HandoverRules.clearMatch("1600 Example Street", noTown))
+        // the house found by the street's name near where the search is ranked, no town typed (not along a street): not
+        // the words' address either
+        val noTown = resp(address(1, AddressInfo.Accuracy.INTERPOLATED, locality = null, tier = "exact_key"))
+        assertNull(HandoverRules.clearMatch("1600 Example Street", noTown))
+    }
+
+    private val byName = listOf("exact_key", "core_key", "highway_alternative")
+    private val houses = listOf(AddressInfo.Accuracy.POINT, AddressInfo.Accuracy.INTERPOLATED)
+
+    /**
+     * Words with a house number and a street and no town: a house the search finds by the typed street's name near where
+     * it is ranked (a row the address step adds, no town matched: localityMatch not set) is not the words' address, as
+     * the answer along the street shown is not; a point or an estimate, whatever the street match. The words open the
+     * search list, where that house leads. A town the address file does not know is read as none: the same.
+     */
+    @Test
+    fun aHouseFoundByTheStreetsNameNearbyIsNotALinksAddress() {
+        for (tier in byName) for (acc in houses) {
+            val near = resp(address(1, acc, locality = null, tier = tier))
+            assertNull(HandoverRules.clearMatch("1600 Example Street", near), "$tier $acc")
+            assertNull(HandoverRules.clearAddress("1600 Example Street", near), "$tier $acc")
+            assertEquals(TextAct.Search, decide("1600 Example Street", near), "$tier $acc")
+            assertNull(HandoverRules.clearAddress("1600 Example Street, Exampleton", near), "$tier $acc")
+            assertEquals(TextAct.Search, decide("1600 Example Street, Exampleton", near), "$tier $acc")
+        }
+    }
+
+    /** A guard: the same rows in a matched typed town or ZIP (localityMatch true) are the words' address, as before; outside it or in another state, not. */
+    @Test
+    fun theSameHouseInTheTypedTownIsALinksAddress() {
+        for (tier in byName) for (acc in houses) {
+            val inTown = resp(address(1, acc, locality = true, tier = tier))
+            assertSame(inTown.results[0], HandoverRules.clearMatch("1600 Example Street, Erie", inTown), "$tier $acc")
+            assertSame(inTown.results[0], HandoverRules.clearAddress("1600 Example Street, Erie", inTown), "$tier $acc")
+            assertEquals(TextAct.Clear(inTown.results[0]), decide("1600 Example Street, Erie, PA 16501", inTown), "$tier $acc")
+            assertNull(HandoverRules.clearMatch("1600 Example Street, Erie", resp(address(1, acc, locality = false, tier = tier))), "$tier $acc")
+            assertNull(HandoverRules.clearMatch("1600 Example Street, Erie", resp(address(1, acc, locality = false, mismatch = true, tier = tier))), "$tier $acc")
+        }
+    }
+
+    /**
+     * A house the engine located with no town typed (its street row at the house's point; with a typed letter number the
+     * row it shows for the whole number, an estimate) is the words' address, as before; a house found by the street's
+     * name nearby below it is no located address, so it does not make that house unclear, on another street or the same.
+     */
+    @Test
+    fun aHouseTheEngineLocatedStaysALinksAddress() {
+        val house = resp(engineHouse(1))
+        assertSame(house.results[0], HandoverRules.clearMatch("1600 Example Street", house))
+        assertEquals(TextAct.Clear(house.results[0]), decide("1600 Example Street", house))
+        val whole = resp(engineHouse(1, AddressInfo.Accuracy.INTERPOLATED, hn = "1600A"))
+        assertSame(whole.results[0], HandoverRules.clearMatch("1600A Example Street", whole))
+        assertEquals(TextAct.Clear(whole.results[0]), decide("1600A Example Street", whole))
+        val far = 42.1290 + 2000.0 / 111_195.0
+        val below = listOf(
+            address(2, AddressInfo.Accuracy.POINT, locality = null, tier = "exact_key", lat = far, street = "Other Street"),
+            address(2, AddressInfo.Accuracy.INTERPOLATED, locality = null, tier = "core_key", lat = 42.1290 + 90.0 / 111_195.0),
+            address(2, AddressInfo.Accuracy.POINT, locality = null, tier = "exact_key", lat = far),
+        )
+        for (b in below) {
+            val r = resp(engineHouse(1), b)
+            assertSame(r.results[0], HandoverRules.clearMatch("1600 Example Street", r), "${b.result.address}")
+            assertEquals(TextAct.Clear(r.results[0]), decide("1600 Example Street", r), "${b.result.address}")
+        }
+    }
+
+    /**
+     * A house found by the street's name nearby first and a house the engine located on the same street below it ("1600A"
+     * found by the name, the engine's "1600" next door; or the same number in a town far away): the first row is not the
+     * words' address and the engine's house below it is not taken in its stead, so the words open the search list.
+     */
+    @Test
+    fun aHouseFoundByTheStreetsNameFirstSendsTheWordsToTheList() {
+        val nextDoor = resp(address(1, AddressInfo.Accuracy.POINT, locality = null, tier = "exact_key", hn = "1600A"),
+            engineHouse(2, lat = 42.1290 + 20.0 / 111_195.0))
+        assertNull(HandoverRules.clearAddress("1600A Example Street", nextDoor))
+        assertNull(HandoverRules.clearMatch("1600A Example Street", nextDoor))
+        assertEquals(TextAct.Search, decide("1600A Example Street", nextDoor))
+        val farTown = resp(address(1, AddressInfo.Accuracy.INTERPOLATED, locality = null, tier = "exact_key"),
+            engineHouse(2, lat = 42.1290 + 50_000.0 / 111_195.0))
+        assertNull(HandoverRules.clearAddress("1600 Example Street", farTown))
+        assertNull(HandoverRules.clearMatch("1600 Example Street", farTown))
+        assertEquals(TextAct.Search, decide("1600 Example Street", farTown))
     }
 
     @Test
@@ -234,8 +323,8 @@ class HandoverRulesTest {
         assertNull(HandoverRules.clearMatch("1600 Example Street", resp(address(1, AddressInfo.Accuracy.STREET))))
         assertNull(HandoverRules.clearMatch("1600 Example Street", resp(address(1, AddressInfo.Accuracy.POINT, locality = false))))
         assertNull(HandoverRules.clearMatch("1600 Example Street", resp(address(1, AddressInfo.Accuracy.POINT, mismatch = true))))
-        // no town typed (localityMatch null) is located too
-        val noTown = resp(address(1, AddressInfo.Accuracy.POINT, locality = null))
+        // a house the engine located (its street row at the house's point), no town typed (localityMatch null): located too
+        val noTown = resp(engineHouse(1))
         assertSame(noTown.results[0], HandoverRules.clearMatch("1600 Example Street", noTown))
         assertNull(HandoverRules.clearMatch("1600 Example Street",
             resp(address(1, AddressInfo.Accuracy.POINT), address(2, AddressInfo.Accuracy.POINT, lat = 42.1290 + 2000.0 / 111_195.0))))

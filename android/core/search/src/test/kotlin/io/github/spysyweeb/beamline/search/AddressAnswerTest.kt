@@ -970,6 +970,32 @@ class AddressAnswerTest {
         }
     }
 
+    /**
+     * A guard of what a link's words rely on (the app opens a row the address step adds straight away only when a typed
+     * town or ZIP matched it): with no town typed, each leading row the step adds, by the typed street's name near where
+     * the search is ranked or along the street shown, is a row of its own (kind ADDRESS) that says no town matched
+     * (localityMatch and inPlace not set); the rows found by name carry the lookup's street match, the answer along the
+     * street shown the along tier.
+     */
+    @Test
+    fun withNoTownTheRowsTheStepAddsSayNoTownMatched() {
+        county().use { s ->
+            fun leading(q: String, vararg rows: SearchResult) =
+                shown(s.withAddress(response(q, *rows, poi()), 41.5, -77.6, ASKED)).filter { it.lead != null }
+            val elm = leading("120 example elm st", row(id = 285, name = "Example Elm Street", lon = -77.58))
+            val oak = leading("120 example oak st")
+            val route = leading("120 state route 998")
+            assertEquals(listOf("exact_key", "exact_key", AddressIndex.MATCH_ALONG), elm.map { it.tier })
+            assertEquals(listOf("exact_key", "core_key"), oak.map { it.tier })
+            assertEquals(listOf("exact_key", "highway_alternative"), route.map { it.tier })
+            for (r in elm + oak + route) {
+                assertEquals(SearchResult.Kind.ADDRESS, r.kind, r.title)
+                assertNull(r.address?.localityMatch, r.title)
+                assertNull(r.inPlace, r.title)
+            }
+        }
+    }
+
     /** The second place's street points: house 120 of "Example Pine Street" [km] kilometres south of the position. */
     private fun pine(km: Int) = 41.5 - km / 111.195
 
