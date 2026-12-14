@@ -58,15 +58,25 @@ import io.github.spysyweeb.beamline.search.address.ParsedAddress
  *    ([AddressIndex.nearByKey]): the streets of the typed key or a highway alternative, and of a
  *    compatible core when the typed street has a street type, a direction or a highway form; without
  *    one of those, only when the engine read no category and no brand in the text, and then the
- *    typed key only ("11 hill" leads nothing). One house once; the houses the engine located with an
- *    exact point of the typed key first, then the others, each part by [AddressOrder] from the
- *    ranking point; with words that begin known towns, the rows in a town that begins with them
- *    first, each group in that order. Up to [AddressOrder.MAX_LEAD] lead, first in the answer, the
- *    engine's rows after them without the same house; titled with the number and the street row's
- *    name when it is under the street's own name, else the data's ("12 N Main St", "120 Example
- *    Flynn Rd"), their own town and ZIP below; inPlace and localityMatch not set (a link's words open
- *    it straight away only in a matched typed town: app HandoverRules). No number row: the engine's
- *    answer as it is;
+ *    typed key only ("11 hill" leads nothing); a street found only as a highway alternative of the
+ *    typed key (another road class: "county road 998" for "state route 998") ranks as a street of a
+ *    compatible core. One house once. The order, by [AddressOrder] from the ranking point: first the
+ *    houses the engine located and the street's answer (the answer along the street shown, or the
+ *    row kept for that house in its stead, with the better street match of the two); a house the
+ *    engine located more than [NEAR_KM] away stays only as the first of them, and only when no number
+ *    row lies within [NEAR_KM] or it is the row the engine's answer puts first (its best score, with
+ *    no answer along the street shown); then each row of the lookup by key in its place among the
+ *    rows after the last house the engine located exactly on the typed key, never before such a
+ *    house; a far located house that a row of the lookup then passes is taken out too. A far located
+ *    house taken out leads nothing and stays the engine's own row. With words that begin known towns,
+ *    the rows in a town that begins with them first, each group in that order (the other towns' first
+ *    row is the first only when there is none of those). Up to [AddressOrder.MAX_LEAD] lead, first in
+ *    the answer; the street's answer always has a place when two or more lead (the last, in the stead
+ *    of the row there); the engine's rows after them without the same house; titled with the number
+ *    and the street row's name when it is under the street's own name, else the data's ("12 N Main
+ *    St", "120 Example Flynn Rd"), their own town and ZIP below; inPlace and localityMatch not set (a
+ *    link's words open it straight away only in a matched typed town: app HandoverRules). No number
+ *    row: the engine's answer as it is;
  *  - with a town or ZIP of the pack's state typed, the number rows are gathered, none standing down
  *    for another: (a) the houses the engine located on the typed street (the typed key is one of the
  *    street's own keys or a highway alternative of it, or has its core with no part contradicting:
@@ -184,32 +194,59 @@ class SearchService(
             }
             // (c) the answer along the street shown, for the number as typed, unless it is a house the engine located; its
             // street match the better of its own key's and its street row's
-            alongStreet(idx, r, user, null, shape, number.text)?.let { (h, row, _) ->
-                if (!shown(h, row)) {
-                    rows += found(h, row, minOf(idx.streetMatch(typedKey, h.streetKey) ?: NEAR_SPELLING, keyMatch(idx, typedKey, row, shape) ?: NEAR_SPELLING))
-                }
+            val gathered = alongStreet(idx, r, user, null, shape, number.text)?.let { (h, row, _) ->
+                if (shown(h, row)) null
+                else found(h, row, minOf(idx.streetMatch(typedKey, h.streetKey) ?: NEAR_SPELLING, keyMatch(idx, typedKey, row, shape) ?: NEAR_SPELLING))
             }
-            // (d) the lookup by key within NEAR_KM of the ranking point, when the text may name a street
+            if (gathered != null) rows += gathered
+            // (d) the lookup by key within NEAR_KM of the ranking point, when the text may name a street; a street found only
+            // as a highway alternative of the typed key (another road class) ranks as a street of a compatible core
             val core = when {
                 idx.hasStreetForm(typedKey) -> true
                 r.parse.none { it.role == "category" || it.role == "brand" } -> false
                 else -> null
             }
             if (point != null && core != null) {
-                for (h in idx.nearByKey(typedKey, number.text, point.lat, point.lon, NEAR_KM, core)) rows += found(h, null, matchOf(h.match))
+                for (h in idx.nearByKey(typedKey, number.text, point.lat, point.lon, NEAR_KM, core)) {
+                    rows += found(h, null, if (h.match == "highway_alternative") 1 else matchOf(h.match))
+                }
             }
-            // the houses the engine located with an exact point of the typed key first, then the others; with an unfinished
-            // town, the rows in towns that begin with its words first, each group in that order
-            fun ordered(l: List<Found>): List<Found> = l.partition { it.row != null && it.exact && it.match == 0 }.toList()
-                .flatMap { part -> AddressOrder.sorted(part, { it.match }, { it.exact }, { kmFrom(point, it.lat, it.lon) }) }
             val all = oneHouseOnce(idx, rows)
+            // the street's answer: the answer along the street shown, or the row kept for that house in its stead, with the
+            // better street match of the two
+            val along = gathered?.let { c -> if (c in all) c else all.firstOrNull { sameHouse(idx, it, c) } }
+            val match: (Found) -> Int = { f -> if (f === along && gathered != null) minOf(f.match, gathered.match) else f.match }
+            val km: (Found) -> Double? = { kmFrom(point, it.lat, it.lon) }
+            fun sorted(l: List<Found>) = AddressOrder.sorted(l, match, { it.exact }, km)
+            // a house the engine located more than NEAR_KM away stays only as the first row, and only when no number row
+            // lies within NEAR_KM or it is the row the engine's answer puts first (its best score, no answer along the
+            // street shown); any other is left to the engine's own row
+            val far: (Found) -> Boolean = { f -> f.row != null && km(f)?.let { it > NEAR_KM } == true }
+            val noneNear = all.none { f -> km(f)?.let { it <= NEAR_KM } == true }
+            val enginesFirst = r.results.maxByOrNull { it.score }
+            fun nearOrFirst(l: List<Found>, first: Boolean) =
+                l.filterIndexed { i, f -> !far(f) || (first && i == 0 && (noneNear || (gathered == null && f.row === enginesFirst))) }
+            // first the houses the engine located and the street's answer; then each row of the lookup by key in its place
+            // among those after the last house the engine located exactly on the typed key, never before such a house
+            fun ordered(l: List<Found>, first: Boolean): List<Found> {
+                val released = nearOrFirst(sorted(l.filter { it.row != null || it === along }), first)
+                val wall = released.indexOfLast { it.row != null && it.exact && match(it) == 0 } + 1
+                return nearOrFirst(released.take(wall) + sorted(released.drop(wall) + l.filter { it.row == null && it !== along }), first)
+            }
+            // with an unfinished town, the rows in towns that begin with its words first, each group in that order (the
+            // other towns' first row is the first only when there is none of those)
             val order = reading.townPrefix?.let { prefix ->
-                all.partition { f ->
+                val (inTown, others) = all.partition { f ->
                     val towns = if (f.hit != null) listOf(f.hit.city, f.hit.municipality) else listOf(shape(f.row!!)?.municipality)
                     towns.any { it != null && idx.normalizer.placeKey(it).startsWith(prefix) }
-                }.toList().flatMap { ordered(it) }
-            } ?: ordered(all)
-            val leaders = order.take(minOf(AddressOrder.MAX_LEAD, lim))
+                }
+                ordered(inTown, true).let { head -> head + ordered(others, head.isEmpty()) }
+            } ?: ordered(all, true)
+            // up to MAX_LEAD lead; the street's answer always has a place when two or more lead (the last, in the stead of
+            // the row there)
+            val leaders = order.take(minOf(AddressOrder.MAX_LEAD, lim)).let { top ->
+                if (along != null && along in order && along !in top && top.size >= 2) top.dropLast(1) + along else top
+            }
             if (leaders.isEmpty()) return r
             val kept = keptAfter(idx, r, leaders, number, lim, shape)
             // scores: the engine's own row, unchanged, that already stands above every row kept keeps its score; every

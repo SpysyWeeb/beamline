@@ -773,8 +773,8 @@ class AlongStreetTest {
     /**
      * Review 2 (4): a long state route in pieces across municipalities (rows 101 and 103, joined end to end), the number
      * covered only by a census range under another spelling and another ZIP along the next piece; a road of the name
-     * 45 km away where the engine located a house 120 does not stop it. The house the engine located stays first (an
-     * address point of the typed street), the estimate along the road here second, the road of the name 1 km north third.
+     * 45 km away where the engine located a house 120 does not stop it, nor pass it: the estimate along the road here
+     * first, the road of the name 1 km north second; the far house stays the engine's own row, as it gave it.
      */
     @Test
     fun aLocatedHouseOnARoadFarAwayDoesNotStopTheLookupOnTheRoadHere() {
@@ -782,15 +782,14 @@ class AlongStreetTest {
             val far = street(id = 102, lat = 41.7999, lon = -77.2159, score = 2.2, acc = AddressInfo.Accuracy.POINT)
             val engine = response("120 example flinn road", far, street(), street(id = 103, lat = lat0, lon = -77.59), poi())
             val r = s.withAddress(engine, 41.5004, -77.5985, 10)
-            assertEquals(far.copy(lead = 1), r.results[0])
-            val a = r.results[1]
+            val a = r.results[0]
             assertEquals(AddressInfo("120", "Example Flynn Rd", AddressInfo.Accuracy.INTERPOLATED, null, false), a.address)
             assertEquals("Othertown, PA 16999", a.subtitle)
             assertTrue(metres(a, estLat, estLon) < 2.0)
-            assertEquals(2, a.lead)
-            assertTrue(metres(r.results[2], north) < 2.0)
-            assertEquals(3, r.results[2].lead)
-            assertEquals(listOf(101L, 103L, 5000L), r.results.drop(3).map { it.id })
+            assertEquals(1, a.lead)
+            assertTrue(metres(r.results[1], north) < 2.0)
+            assertEquals(2, r.results[1].lead)
+            assertEquals(engine.results, r.results.drop(2))
         }
         // the engine located the house on the road where the search is ranked: that row leading, as it is; the road of
         // the name 1 km north after it
