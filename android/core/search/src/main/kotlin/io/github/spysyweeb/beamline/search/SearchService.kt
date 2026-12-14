@@ -13,7 +13,10 @@ import io.github.spysyweeb.beamline.search.address.ParsedAddress
  *  - the engine answers first; it locates a house number only when the pack's address file has
  *    an exact point for it (address_rows) on one of its street results;
  *  - the step runs when the engine read a house number and the address parser (addrlib's port)
- *    reads a street; the reading is the parser's: its number ("12a", "5 1/2", "501-503" as typed),
+ *    reads a street; the reading is the parser's: its number ("12a", "5 1/2", "501-503" as typed;
+ *    a letter typed apart, the engine reading the digits alone, is the street's when a street row
+ *    the engine shows has the key of the letter and the parser's street among its own keys: "12 j
+ *    example ln" is house 12 on "J Example Lane", "12 a example st" with no such street is 12a),
  *    and its town after the last word is weighed ([reading]): a town of the address file in full
  *    is the town; with no space or comma after it, a known town and the beginning of the pack's
  *    state ("exampleton p") is that town in that state, a known town and 1 to 4 digits ("exampleton
@@ -118,7 +121,15 @@ class SearchService(
         val idx = addresses ?: return r
         val engineHn = r.houseNumber ?: return r
         val t0 = System.nanoTime()
-        val reading = reading(idx, r.query)   // the engine's cut text (rule S5)
+        val shapes = HashMap<Long, StreetShape?>()
+        val shape: (SearchResult) -> StreetShape? = { row -> shapes.getOrPut(row.id) { engine.streetShape(row.id) } }
+        val reading = reading(idx, r.query).let { rd ->   // the engine's cut text (rule S5)
+            // a letter typed apart from the number, the engine reading the digits alone: the street's when a street row the
+            // engine shows has the key of the letter and the parser's street ([letterOfTheStreet]), else the number's
+            val apart = rd.parsed.houseNumber?.let { idx.normalizer.houseNumber(it)?.text }?.let { LETTER_NUMBER.matchEntire(it) }
+            if (apart == null || idx.normalizer.houseNumber(engineHn)?.text != apart.groupValues[1]) return@let rd
+            letterOfTheStreet(idx, rd.parsed, apart.groupValues[1], apart.groupValues[2], r, shape)?.let { Reading(it, rd.townPrefix, rd.zipPrefix) } ?: rd
+        }
         val parsed = reading.parsed
         val typedKey = parsed.streetKey?.ifEmpty { null } ?: return r
         val hn = parsed.houseNumber?.let { idx.normalizer.houseNumber(it) } ?: return r
@@ -127,8 +138,6 @@ class SearchService(
         if (otherState && parsed.zip == null && parsed.city.isNullOrEmpty()) return r
         val number = Number(hn.text, hn.int.toString(), typedForm(parsed.input, hn.text), idx.normalizer.houseNumber(engineHn)?.text)
         val user = SearchEngine.validPosition(lat, lon)
-        val shapes = HashMap<Long, StreetShape?>()
-        val shape: (SearchResult) -> StreetShape? = { row -> shapes.getOrPut(row.id) { engine.streetShape(row.id) } }
         // the houses the engine located: an answer near one of them or near its street's line (a rural house 300 m back
         // from the road; the next piece's house by the line between them), or on its own row, is that house, shown already
         val located = r.results.filter { it.address?.accuracy == AddressInfo.Accuracy.POINT }
@@ -271,6 +280,21 @@ class SearchService(
         }
         val noTown = p.copy(city = null, cityKey = null)
         return if (open && idx.placesBeginning(key).isNotEmpty()) Reading(noTown, townPrefix = key) else Reading(noTown)
+    }
+
+    /**
+     * The parser's reading [p] of a number [digits] and a [letter] typed apart, the engine reading the digits alone: when a
+     * street row of the engine's answer [r] whose name begins with the letter has the key of "<letter> <the parser's
+     * street>" among its own keys ([ownKeys]), the number is the digits and the street that one ("12 j example ln": house
+     * 12 on "J Example Lane"); else null, the letter is the number's ("12 a example st": 12a).
+     */
+    private fun letterOfTheStreet(
+        idx: AddressIndex, p: ParsedAddress, digits: String, letter: String, r: SearchResponse, shape: (SearchResult) -> StreetShape?,
+    ): ParsedAddress? {
+        val street = "$letter ${p.street ?: return null}"
+        val key = idx.normalizer.streetKey(street)
+        val rows = r.results.filter { it.kind == SearchResult.Kind.STREET && foldText(it.address?.streetName ?: it.title).startsWith(letter) }
+        return if (rows.any { key in ownKeys(idx, it, shape) }) p.copy(houseNumber = digits, street = street, streetKey = key) else null
     }
 
     /**
@@ -679,6 +703,9 @@ class SearchService(
 
         /** The beginning of a ZIP typed after a town: 1 to 4 digits. */
         private val ZIP_PREFIX = Regex("[0-9]{1,4}")
+
+        /** A house number of digits and one letter ("12a"): the digits and the letter. */
+        private val LETTER_NUMBER = Regex("([0-9]+)([a-z])")
 
         fun open(searchDb: String, addressesDb: String?): SearchService {
             val eng = SearchEngine(searchDb, addressesDb)

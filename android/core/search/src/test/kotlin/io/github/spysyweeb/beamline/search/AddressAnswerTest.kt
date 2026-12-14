@@ -36,7 +36,10 @@ class AddressAnswerTest {
         return SearchService(SearchEngine(searchFile.path), AddressIndex(addressDb(d).path))
     }
 
-    /** Streets 101 (Exampleton), 102 (Exampleton Haven), 103 (Exampleville near), 104 (Exampleville far), 107 ("Example Mill Road", Exampleton). */
+    /**
+     * Streets 101 (Exampleton), 102 (Exampleton Haven), 103 (Exampleville near), 104 (Exampleville far), 107 ("Example Mill Road",
+     * Exampleton), 108 ("J Example Lane", Exampleton).
+     */
     private fun searchDb(d: File): File {
         val f = File(d, "search.sqlite")
         fun street(id: Long, name: String, key: String, muni: Long, lat: Double, lon: Double) = listOf(
@@ -63,6 +66,7 @@ class AddressAnswerTest {
             *street(103, "Example Street", "example st", 4, 41.45, -77.6).toTypedArray(),
             *street(104, "Example Street", "example st", 5, 41.9, -77.1).toTypedArray(),
             *street(107, "Example Mill Road", "example ml rd", 1, 41.51, -77.6).toTypedArray(),
+            *street(108, "J Example Lane", "j example ln", 1, 41.49, -77.62).toTypedArray(),
         )
         return f
     }
@@ -71,7 +75,8 @@ class AddressAnswerTest {
      * Localities 1 (Exampleton, 16998), 2 (Exampletown 16997, mail of Exampleton), 3 (Exampleton Haven), 4 and 5 (the
      * two Exampleville, near and far), 6 (Othertown, its own municipality), 7 (Exampleton's ZIP 16993, no place of the
      * search file). Streets 10 to 13 "Example Street" in Exampleton, Exampleton Haven, the far and the near Exampleville;
-     * 15 "Example Mill Road"; 16 "Side Lane", crossing Example Street. Houses 3 m north of Example Street's line.
+     * 15 "Example Mill Road"; 16 "Side Lane", crossing Example Street; 17 "J Example Lane" in Exampleton, south-west of
+     * Example Street, with a house 12. Houses 3 m north of Example Street's line.
      */
     private fun addressDb(d: File): File {
         val f = File(d, "addresses.sqlite")
@@ -103,7 +108,8 @@ class AddressAnswerTest {
                 "(12, 'Example Street', 'example st', 'example', 5, 1, 0, ${e6(41.9)}, ${e6(-77.1)}), " +
                 "(13, 'Example Street', 'example st', 'example', 4, 1, 0, ${e6(41.45)}, ${e6(-77.6)}), " +
                 "(15, 'Example Mill Road', 'example ml rd', 'example ml', 1, 1, 0, ${e6(41.51)}, ${e6(-77.6)}), " +
-                "(16, 'Side Lane', 'side ln', 'side', 1, 1, 0, ${e6(41.5025)}, ${e6(-77.6)})",
+                "(16, 'Side Lane', 'side ln', 'side', 1, 1, 0, ${e6(41.5025)}, ${e6(-77.6)}), " +
+                "(17, 'J Example Lane', 'j example ln', 'j example', 1, 1, 0, ${e6(41.49)}, ${e6(-77.62)})",
             "CREATE TABLE addresses(id INTEGER PRIMARY KEY, street_id INTEGER NOT NULL, hn TEXT NOT NULL, hn_int INTEGER, unit TEXT, lat_e6 INTEGER NOT NULL, lon_e6 INTEGER NOT NULL, source TEXT NOT NULL)",
             "INSERT INTO addresses VALUES " + listOf(
                 house(1, 10, "120", 41.5003, -77.6), house(2, 10, "14", 41.5003, -77.604), house(3, 10, "14a", 41.5003, -77.6042),
@@ -111,7 +117,7 @@ class AddressAnswerTest {
                 house(7, 10, "501", 41.5003, -77.596), house(8, 10, "150", 41.5003, -77.599), house(9, 11, "5", 41.5203, -77.6031),
                 house(10, 12, "120", 41.9003, -77.1), house(11, 13, "120", 41.4503, -77.6), house(12, 15, "130", 41.5103, -77.6),
                 // the corner house of Side Lane, 22 m from Example Street's line
-                house(13, 16, "140", 41.5002, -77.5999),
+                house(13, 16, "140", 41.5002, -77.5999), house(14, 17, "12", 41.4903, -77.62),
             ).joinToString(", "),
             "CREATE TABLE edges(id INTEGER PRIMARY KEY, geom BLOB NOT NULL)",
             "CREATE TABLE ranges(id INTEGER PRIMARY KEY, street_id INTEGER NOT NULL, edge_id INTEGER NOT NULL, side TEXT, hn_from INTEGER NOT NULL, " +
@@ -318,6 +324,40 @@ class AddressAnswerTest {
             assertEquals(AddressInfo.Accuracy.INTERPOLATED, first.address?.accuracy, "Estimated address")
             assertEquals(1, first.lead)
             assertTrue(metres(first, 41.5003, -77.602) < 1.0, "at house 12")
+        }
+    }
+
+    /** A letter typed apart from the number that begins the name of a street the engine shows is the street's, not the number's. */
+    @Test
+    fun aLetterThatBeginsTheStreetsNameIsNotTheNumbers() {
+        service().use { s ->
+            // the engine reads 12 and locates house 12 on "J Example Lane"; the parser alone reads 12J on "Example Lane"
+            fun lane() = row(id = 108, name = "J Example Lane", located = true, hn = "12", lat = 41.4903, lon = -77.62, score = 2.0)
+            val out = s.withAddress(response("12 j example ln exampleton", lane(), poi(), named = exampleton, hn = "12"), 41.4903, -77.62, ASKED)
+            val first = shown(out)[0]
+            assertEquals(108L, first.id, first.title)
+            assertEquals("12 J Example Lane", first.title)
+            assertEquals(AddressInfo.Accuracy.POINT, first.address?.accuracy)
+            assertEquals(1, first.lead)
+            assertEquals(true, first.inPlace)
+            assertTrue(out.results.none { it.title.startsWith("12J", ignoreCase = true) }, out.results.map { it.title }.toString())
+            // the same text with no town: the located row leads
+            val noTown = s.withAddress(response("12 j example ln", lane(), poi(), hn = "12"), 41.4903, -77.62, ASKED)
+            assertEquals(1, noTown.results.first { it.id == 108L }.lead)
+        }
+    }
+
+    /** A guard: a letter typed apart stays the number's when no street the engine shows is known by the letter and the typed street ("12 a example st" is 12A). */
+    @Test
+    fun aLetterTypedApartStaysTheNumbersWithoutSuchAStreet() {
+        service().use { s ->
+            // no "A Example Street" in the files; the engine reads 12 and locates house 12 on Example Street
+            val house = row(located = true, hn = "12", lat = 41.5003, lon = -77.602, score = 2.0)
+            val out = s.withAddress(response("12 a example st exampleton", house, poi(), named = exampleton, hn = "12"), 41.501, -77.6, ASKED)
+            // the list before: house 12's point titled with the number as typed, estimated, leading; then the cafe
+            val estimate = house.copy(title = "12a Example Street", lead = 1, inPlace = true, score = 0.5001,
+                address = AddressInfo("12a", "Example Street", AddressInfo.Accuracy.INTERPOLATED, true, false))
+            assertEquals(listOf(estimate, poi()), out.results)
         }
     }
 
