@@ -1,5 +1,6 @@
 package io.github.spysyweeb.beamline.search.address
 
+import io.github.spysyweeb.beamline.search.Geo
 import io.github.spysyweeb.beamline.search.Py
 import io.github.spysyweeb.beamline.search.RuleFiles
 import io.github.spysyweeb.beamline.search.StreetShape
@@ -232,17 +233,29 @@ class AddressIndex(
         return plans
     }
 
-    private fun keyCandidates(key: String, exactKind: String): Pair<List<Pair<Street, String>>, List<Pair<Street, String>>> {
-        val exact = ArrayList(streets("s.street_key = ?", listOf(key)).map { it to exactKind })
+    /**
+     * The streets of key [key] and its highway alternatives, and those of a compatible core; [box] ([nearByKey] only:
+     * lat_e6 from, to, lon_e6 from, to) keeps them to the streets whose stored position lies in it.
+     */
+    private fun keyCandidates(key: String, exactKind: String, box: List<Long>? = null): Pair<List<Pair<Street, String>>, List<Pair<Street, String>>> {
+        val inBox = if (box == null) "" else " AND s.lat_e6 BETWEEN ? AND ? AND s.lon_e6 BETWEEN ? AND ?"
+        val boxArgs = box.orEmpty()
+        val exact = ArrayList(streets("s.street_key = ?$inBox", listOf(key) + boxArgs).map { it to exactKind })
         val alts = normalizer.highwayAlternatives(key)
         if (alts.isNotEmpty()) {
             val k = if (exactKind == "exact_key") "highway_alternative" else exactKind
-            exact += streets("s.street_key IN (${alts.joinToString(",") { "?" }})", alts).map { it to k }
+            exact += streets("s.street_key IN (${alts.joinToString(",") { "?" }})$inBox", alts + boxArgs).map { it to k }
         }
         val coreKind = if (exactKind == "exact_key") "core_key" else exactKind
-        val core = streets("s.street_core = ? AND s.street_key != ?", listOf(normalizer.streetCore(key), key))
+        val core = streets("s.street_core = ? AND s.street_key != ?$inBox", listOf(normalizer.streetCore(key), key) + boxArgs)
             .filter { compatible(key, it.key) }.map { it to coreKind }
         return exact to core
+    }
+
+    /** Whether street key [key] has a street type, a direction (one letter too: "state s") or a highway form ("sr 136"). */
+    fun hasStreetForm(key: String): Boolean {
+        val (pre, typ, post) = parts(key)
+        return pre != null || typ != null || post != null || normalizer.highwayAlternatives(key).isNotEmpty()
     }
 
     /** (leading directional, trailing type, trailing directional) of a street key. */
@@ -400,6 +413,32 @@ class AddressIndex(
             if (mismatch) y = y.copy(stateMismatch = true, localityMatch = false)
             y
         }
+    }
+
+    /**
+     * Lookup by key near a point: the streets of the file whose key is [key], one of its highway alternatives, or (when
+     * [core]) a compatible core, and whose stored position lies within [withinKm] of the point: their points with number
+     * [hn]; for a street without one, its ranges that cover it, placed as the lookup places an estimate.
+     *
+     * NOT part of the Python reference. The number as [resolve] reads it (none or too large: nothing); points of the
+     * number, else of its whole number ([AddressHit.baseNumberOf]), and for a street key and ZIP without a point its
+     * ranges ([resolveStreets]); never a street's own position. The position box is in the queries, so that a common
+     * name does not read the whole state. localityMatch null.
+     */
+    fun nearByKey(key: String, hn: String, lat: Double, lon: Double, withinKm: Double, core: Boolean): List<AddressHit> {
+        if (key.isEmpty() || !lat.isFinite() || !lon.isFinite()) return emptyList()
+        val parsedHn = normalizer.houseNumber(hn) ?: return emptyList()
+        if (parsedHn.int > maxHouseNumber) return emptyList()
+        // a box that holds the circle: a degree of latitude counted as NEAR_BOX_KM_PER_DEG (under Geo's 111.2 km), the
+        // degree of longitude at the circle's edge nearer the pole
+        val dLat = withinKm / NEAR_BOX_KM_PER_DEG
+        val dLon = dLat / StrictMath.cos(Math.toRadians(minOf(89.0, kotlin.math.abs(lat) + dLat)))
+        val (exact, compatible) = keyCandidates(key, "exact_key", listOf(e6(lat - dLat), e6(lat + dLat), e6(lon - dLon), e6(lon + dLon)))
+        val near = (if (core) exact + compatible else exact).filter { (s, _) ->
+            s.latE6 != null && s.lonE6 != null && Geo.haversineKm(lat, lon, s.latE6 / 1e6, s.lonE6 / 1e6) <= withinKm
+        }
+        if (near.isEmpty()) return emptyList()
+        return resolveStreets(near, parsedHn.text, parsedHn.int.toLong(), null, null).filter { it.accuracy != "street" }
     }
 
     // ------------------------------------------------------------------ item 55: along a street the search shows
@@ -762,6 +801,9 @@ class AddressIndex(
         const val MATCH_ALONG = "along_street"
 
         private const val M_PER_DEG = 111_320.0
+
+        /** [nearByKey]: kilometres in a degree of latitude for its box, under the true 111.2 so that the box holds the circle. */
+        private const val NEAR_BOX_KM_PER_DEG = 111.0
 
         /**
          * S3 ([estimateHouse]): how near a range's edge must be to the point (ranking.json near_street.within_m, the

@@ -49,6 +49,8 @@ class AlongStreetTest {
         val pikeTown: Boolean = false, val pikePoint: Boolean = false,
         /** Audit F57 part 3: the "Example Long Road" piece (120-127) along whose line a census range covers 100-198. */
         val longRange: Long? = null,
+        /** The census range covering 120 along "Example Summit Road" (132), the third local name of state route 998. */
+        val routeRange: Boolean = false,
     )
 
     private var made = 0
@@ -189,9 +191,29 @@ class AlongStreetTest {
                     "INSERT INTO entry_rtree VALUES ($id, $la, $la, $w, $e)",
                 )
             }.toTypedArray(),
+            *routeRoad.flatMap { (id, p) ->
+                val (name, key, w) = p
+                val e = w + 0.01
+                listOf(
+                    "INSERT INTO entry VALUES ($id, 2, '$name', '${name.lowercase()}', 'pa 998|~route 998|~state route 998', 'secondary', 41.4, ${(w + e) / 2}, 0.4, 1, NULL, NULL, 'Exampleton Township, Example County')",
+                    "INSERT INTO street VALUES ($id, 1, 835, $id, '$key')",
+                    "INSERT INTO street_line VALUES ($id, X'${hex(lineBlob(listOf(41.4 to w, 41.4 to e)))}')",
+                    "INSERT INTO entry_rtree VALUES ($id, 41.4, 41.4, $w, $e)",
+                )
+            }.toTypedArray(),
         )
         return f
     }
+
+    /**
+     * State route 998 under three local names, end to end along 41.4 N, each piece 835 m: "Example Ridge Road" (130),
+     * "Example Valley Road" (131), "Example Summit Road" (132); every piece carries the route as another name. Entry id to
+     * (name, house-number join key, west end).
+     */
+    private val routeRoad = linkedMapOf(
+        130L to Triple("Example Ridge Road", "example rdg rd", -77.62), 131L to Triple("Example Valley Road", "example vly rd", -77.61),
+        132L to Triple("Example Summit Road", "example smt rd", -77.60),
+    )
 
     /**
      * Audit F57 part 3: "Example Long Road" in pieces end to end along 41.45 N, each about 330 m (120 to 124, then 126),
@@ -366,6 +388,12 @@ class AlongStreetTest {
             sql += "INSERT INTO edges VALUES (1005, X'${hex(edgeBlob(41.49998 to west, 41.49998 to east))}')"
             sql += "INSERT INTO ranges VALUES (6, 15, 1005, 'L', 100, 198, 100, 198, 'E', 'tiger')"
         }
+        if (x.routeRange) {
+            // "Example Summit Rd", the census's name of route 998's third piece (132): its range 3 m north of the line
+            sql += "INSERT INTO streets VALUES (90, 'Example Summit Rd', 'example smt rd', 'example smt', 2, 0, 1, ${e6(41.4)}, ${e6(-77.595)})"
+            sql += "INSERT INTO edges VALUES (1090, X'${hex(edgeBlob(41.40003 to -77.60, 41.40003 to -77.59))}')"
+            sql += "INSERT INTO ranges VALUES (90, 90, 1090, 'R', 100, 198, 100, 198, 'E', 'tiger')"
+        }
         exec(f, *sql.toTypedArray())
         return f
     }
@@ -392,10 +420,20 @@ class AlongStreetTest {
 
     private fun metres(r: SearchResult, lat: Double, lon: Double) = Geo.haversineKm(r.lat, r.lon, lat, lon) * 1000.0
 
-    /** No town typed and the engine located the house: its answer as it is, but the located row [located] (the best-scored) leads. */
-    private fun assertOnlyLeads(engine: SearchResponse, out: SearchResponse, located: Long) {
-        assertEquals(engine.results, out.results.map { it.copy(lead = null) })
-        assertEquals(out.results.map { if (it.id == located) 1 else null }, out.results.map { it.lead })
+    /**
+     * No town typed and the engine located the house [located]: that row first, as the engine gave it (its score too),
+     * leading; then the rows the lookup by key near the ranking point adds, leading in the order of [added] (where each
+     * lies); then the engine's other rows as they were.
+     */
+    private fun assertLocatedLeads(engine: SearchResponse, out: SearchResponse, located: Long, vararg added: Pair<Double, Double>) {
+        assertEquals(engine.results.first { it.id == located }.copy(lead = 1), out.results[0])
+        for ((i, p) in added.withIndex()) {
+            val a = out.results[1 + i]
+            assertEquals(SearchResult.Kind.ADDRESS, a.kind, "$i")
+            assertEquals(2 + i, a.lead, "$i")
+            assertTrue(metres(a, p.first, p.second) < 2.0, "$i: ${metres(a, p.first, p.second)} m")
+        }
+        assertEquals(engine.results.filter { it.id != located }, out.results.drop(1 + added.size))
         assertEquals(engine.houseNumber, out.houseNumber)
         assertEquals(engine.namedPlace, out.namedPlace)
     }
@@ -407,13 +445,27 @@ class AlongStreetTest {
     // where Hilltop Rd's range (2 m south of the line) puts 120: 10 m to its left (north)
     private val hilltopLat = 41.49998 + 10 / 111_195.0
 
-    /** (1) No town typed: OSM's name, the census's other spelling and ZIP: an estimated address goes first. */
+    // where the ranges of the roads of the name put 120 (20/98 of the way east, 10 m south of each edge): the road 1 km
+    // north (street 14), the road's next piece east (16), the road 300 m south (17) and Farville's (11)
+    private val north = 41.509 - 10 / 111_195.0 to estLon
+    private val next = 41.50003 - 10 / 111_195.0 to east + 0.02 * 20 / 98
+    private val south = 41.4973 - 10 / 111_195.0 to estLon
+    private val farville = 41.8 - 10 / 111_195.0 to -77.22 + 0.02 * 20 / 98
+
+    private fun metres(r: SearchResult, p: Pair<Double, Double>) = metres(r, p.first, p.second)
+
+    /**
+     * (1) No town typed: OSM's name, the census's other spelling and ZIP: an estimated address goes first. Ranked on the
+     * street, the roads of the name within 25 miles that hold the number lead after it, nearest first (the lookup by key
+     * near the ranking point: the road 1 km north, the next piece east); ranked at Farville, 45 km away, Farville's own
+     * house leads and the answer along the street shown is second.
+     */
     @Test
     fun anEstimatedAddressAlongTheStreetShownGoesFirst() {
         service().use { s ->
             val engine = response("120 example flinn road", street(), poi())
             // ranked near the crossing street and the parallel lane: their ranges are nearer, but not along the street
-            for ((lat, lon) in listOf(41.501 to -77.615, null to null, 41.8 to -77.21)) {
+            for ((lat, lon) in listOf(41.501 to -77.615, null to null)) {
                 val r = s.withAddress(engine, lat, lon, 10)
                 val a = r.results[0]
                 assertEquals(SearchResult.Kind.ADDRESS, a.kind, "$lat")
@@ -424,9 +476,26 @@ class AlongStreetTest {
                 assertTrue(a.id < 0)
                 // on the engine's scale: just above its best row (rule S4), the engine's rows kept after it
                 assertEquals(Py.round(1.2345 + 0.0001, 4), a.score)
-                assertEquals(listOf(101L, 5000L), r.results.drop(1).map { it.id })
+                assertEquals(1, a.lead)
+                val after = r.results.drop(1)
+                if (lat == null) {
+                    // no ranking point: the lookup by key near it does not run
+                    assertEquals(listOf(101L, 5000L), after.map { it.id })
+                } else {
+                    assertEquals(listOf(2, 3), after.take(2).map { it.lead })
+                    assertTrue(metres(after[0], north) < 2.0, "the road 1 km north second")
+                    assertTrue(metres(after[1], next) < 2.0, "the next piece third")
+                    assertEquals(listOf(101L, 5000L), after.drop(2).map { it.id })
+                }
                 assertEquals(if (lat == null) null else Py.round(Geo.haversineKm(lat, lon!!, a.lat, a.lon), 2), a.distanceKm)
             }
+            val far = s.withAddress(engine, 41.8, -77.21, 10).results
+            assertEquals("Farville, PA 16900", far[0].subtitle)
+            assertTrue(metres(far[0], farville) < 2.0)
+            assertEquals(1, far[0].lead)
+            assertTrue(metres(far[1], estLat, estLon) < 2.0, "the answer along the street shown second")
+            assertEquals(2, far[1].lead)
+            assertEquals(listOf(101L, 5000L), far.drop(2).map { it.id })
             // the limit holds: the address and the best engine row
             assertEquals(listOf(SearchResult.Kind.ADDRESS, SearchResult.Kind.STREET), s.withAddress(engine, null, null, 2).results.map { it.kind })
             // the same house as typed with the census's town: the same id
@@ -448,28 +517,52 @@ class AlongStreetTest {
         }
     }
 
-    /** (2) A same-named road with a range covering the number, 1 km off the line or 45 km away, never wins. */
+    /**
+     * (2) A same-named road with a range covering the number, 1 km off the line or 45 km away, is never looked along: the
+     * answer along the street shown is the street's own. The lookup by key near the ranking point finds such a road's
+     * house on its own (its own town on its second line), and the nearer of the two leads.
+     */
     @Test
     fun aSameNamedRoadElsewhereNeverWins() {
-        // ranked from the road 1 km north, from Farville's or from nowhere: the street's own answer (here a range under
-        // another name), never the same-named roads' that cover the number too
+        // the street's own answer is a range under another name (Hilltop Rd's)
         service(Extra(flynnRange = false, otherNameRange = true)).use { s ->
-            for ((lat, lon) in listOf(41.509 to -77.61, 41.8 to -77.21, null to null)) {
-                val a = s.withAddress(response("120 example flinn road", street(), poi()), lat, lon, 10).results[0]
-                assertEquals(SearchResult.Kind.ADDRESS, a.kind, "$lat")
-                assertEquals("Exampleton, PA 16998", a.subtitle, "$lat")
-                assertTrue(metres(a, hilltopLat, estLon) < 2.0, "$lat")
-            }
+            // ranked on the road 1 km north: that road's house (0.5 km) first, the street's own answer (1.1 km) second
+            val here = s.withAddress(response("120 example flinn road", street(), poi()), 41.509, -77.61, 10).results
+            assertTrue(metres(here[0], north) < 2.0)
+            assertEquals("exact_key", here[0].tier, "found by its key, not along the street shown")
+            assertEquals(1, here[0].lead)
+            assertTrue(metres(here[1], hilltopLat, estLon) < 2.0)
+            assertEquals(AddressIndex.MATCH_ALONG, here[1].tier)
+            assertEquals(2, here[1].lead)
+            // ranked at Farville: Farville's house first, the street's own answer second
+            val far = s.withAddress(response("120 example flinn road", street(), poi()), 41.8, -77.21, 10).results
+            assertEquals("Farville, PA 16900", far[0].subtitle)
+            assertTrue(metres(far[0], farville) < 2.0)
+            assertTrue(metres(far[1], hilltopLat, estLon) < 2.0)
+            assertEquals(2, far[1].lead)
+            // from nowhere: the street's own answer
+            val a = s.withAddress(response("120 example flinn road", street(), poi()), null, null, 10).results[0]
+            assertEquals(SearchResult.Kind.ADDRESS, a.kind)
+            assertEquals("Exampleton, PA 16998", a.subtitle)
+            assertTrue(metres(a, hilltopLat, estLon) < 2.0)
         }
-        // with nothing along the street: the engine's rows as they are
+        // with nothing along the street, ranked on the road 1 km north: that road's house leads, the next piece's second,
+        // the engine's rows after them as they are
         service(Extra(flynnRange = false)).use { s ->
             val engine = response("120 example flinn road", street(), poi())
-            assertSame(engine.results, s.withAddress(engine, 41.509, -77.61, 10).results)
+            val r = s.withAddress(engine, 41.509, -77.61, 10).results
+            assertTrue(metres(r[0], north) < 2.0)
+            assertTrue(metres(r[1], next) < 2.0)
+            assertEquals(listOf(1, 2), r.take(2).map { it.lead })
+            assertEquals(engine.results, r.drop(2))
         }
-        // with the street's own range there, ranked from the far road: still the one along the street shown
+        // with the street's own range there, ranked from the far road: Farville's house first, the one along the street
+        // shown second
         service().use { s ->
-            val a = s.withAddress(response("120 example flinn road", street()), 41.8, -77.21, 10).results[0]
-            assertTrue(metres(a, estLat, estLon) < 2.0)
+            val r = s.withAddress(response("120 example flinn road", street()), 41.8, -77.21, 10).results
+            assertTrue(metres(r[0], farville) < 2.0)
+            assertTrue(metres(r[1], estLat, estLon) < 2.0)
+            assertEquals(listOf(1, 2), r.take(2).map { it.lead })
         }
     }
 
@@ -493,16 +586,24 @@ class AlongStreetTest {
         }
     }
 
-    /** (1) The road's next piece (the next township's row of the same name, its box touching) is looked along too. */
+    /**
+     * (1) The road's next piece (the next township's row of the same name, its box touching) is looked along too: its
+     * answer (1.6 km away) is titled with the street row's name. The road of the name 1 km north, nearer, leads before it.
+     */
     @Test
     fun theNextPieceOfTheSameRoadCounts() {
         service(Extra(flynnRange = false)).use { s ->
             val engine = response("120 example flinn road", street(), street(id = 103, lat = lat0, lon = -77.59, score = 1.2), poi())
-            val a = s.withAddress(engine, 41.501, -77.615, 10).results[0]
+            val r = s.withAddress(engine, 41.501, -77.615, 10).results
+            assertTrue(metres(r[0], north) < 2.0)
+            assertEquals(1, r[0].lead)
+            val a = r[1]
             assertEquals(SearchResult.Kind.ADDRESS, a.kind)
+            assertEquals(AddressIndex.MATCH_ALONG, a.tier)
             assertEquals("120 Example Flinn Road", a.title)
             assertEquals("Exampleton, PA 16998", a.subtitle)
-            assertTrue(metres(a, 41.50003 - 10 / 111_195.0, east + 0.02 * 20 / 98) < 2.0)
+            assertTrue(metres(a, next) < 2.0)
+            assertEquals(2, a.lead)
         }
     }
 
@@ -648,7 +749,8 @@ class AlongStreetTest {
     /**
      * Review 2 (10): state route 999's highway alternative "twp 999" names a crossing township road: its house by the
      * corner (nearest the user) is not the route's house, nor its range on an edge of no length at the corner; the
-     * route's own census range is the answer, and with none, nothing.
+     * route's own census range is the answer, and with none along the street, the roads of the typed name nearby (the
+     * road 1 km north first, the next piece second), never the crossing road's house.
      */
     @Test
     fun aCrossingRoadOfTheRoutesNumberIsNotTheRoute() {
@@ -659,14 +761,20 @@ class AlongStreetTest {
         }
         service(Extra(routeCrossing = true, flynnRange = false)).use { s ->
             val engine = response("120 example flinn road", street(), poi())
-            assertSame(engine.results, s.withAddress(engine, 41.5006, -77.6121, 10).results)
+            val r = s.withAddress(engine, 41.5006, -77.6121, 10).results
+            assertTrue(metres(r[0], north) < 2.0)
+            assertTrue(metres(r[1], next) < 2.0)
+            assertEquals(listOf(1, 2), r.take(2).map { it.lead })
+            assertEquals(engine.results, r.drop(2))
+            assertTrue(r.none { metres(it, 41.5004, -77.6121) < 30.0 }, "not the crossing road's house")
         }
     }
 
     /**
      * Review 2 (4): a long state route in pieces across municipalities (rows 101 and 103, joined end to end), the number
      * covered only by a census range under another spelling and another ZIP along the next piece; a road of the name
-     * 45 km away where the engine located a house 120 does not stop it.
+     * 45 km away where the engine located a house 120 does not stop it. The house the engine located stays first (an
+     * address point of the typed street), the estimate along the road here second, the road of the name 1 km north third.
      */
     @Test
     fun aLocatedHouseOnARoadFarAwayDoesNotStopTheLookupOnTheRoadHere() {
@@ -674,35 +782,54 @@ class AlongStreetTest {
             val far = street(id = 102, lat = 41.7999, lon = -77.2159, score = 2.2, acc = AddressInfo.Accuracy.POINT)
             val engine = response("120 example flinn road", far, street(), street(id = 103, lat = lat0, lon = -77.59), poi())
             val r = s.withAddress(engine, 41.5004, -77.5985, 10)
-            val a = r.results[0]
+            assertEquals(far.copy(lead = 1), r.results[0])
+            val a = r.results[1]
             assertEquals(AddressInfo("120", "Example Flynn Rd", AddressInfo.Accuracy.INTERPOLATED, null, false), a.address)
             assertEquals("Othertown, PA 16999", a.subtitle)
             assertTrue(metres(a, estLat, estLon) < 2.0)
-            assertEquals(listOf(102L, 101L, 103L, 5000L), r.results.drop(1).map { it.id })
+            assertEquals(2, a.lead)
+            assertTrue(metres(r.results[2], north) < 2.0)
+            assertEquals(3, r.results[2].lead)
+            assertEquals(listOf(101L, 103L, 5000L), r.results.drop(3).map { it.id })
         }
-        // the engine located the house on the road where the search is ranked: as it is, that row leading
+        // the engine located the house on the road where the search is ranked: that row leading, as it is; the road of
+        // the name 1 km north after it
         service(Extra(nextRange = false)).use { s ->
             val here = street(acc = AddressInfo.Accuracy.POINT, lat = 41.4999, lon = -77.6158)
             val engine = response("120 example flinn road", here, street(id = 103, lat = lat0, lon = -77.59), poi())
-            assertOnlyLeads(engine, s.withAddress(engine, 41.5, -77.615, 10), 101L)
+            assertLocatedLeads(engine, s.withAddress(engine, 41.5, -77.615, 10), 101L, north)
         }
     }
 
     /**
      * Review 2 (5): a road of the name 300 m south (entry 105, Nextville), parallel, its ends nowhere near the street's
-     * line, is not the street's next piece; and the street's own answer wins over its joined piece's, even nearer the user.
+     * line, is not the street's next piece (nothing is looked along it); and the street's own answer wins over its joined
+     * piece's, even nearer the user, as the answer along the street. The lookup by key near the ranking point finds the
+     * roads of the name on their own, nearest first: the road 300 m south leads; the joined piece's house (0.4 km) leads
+     * before the street's own answer (1.3 km).
      */
     @Test
     fun onlyAJoinedPieceCountsAndTheStreetsOwnAnswerFirst() {
         service(Extra(flynnRange = false, southRange = true)).use { s ->
             val engine = response("120 example flinn road", street(lon = -77.6159), street(id = 105, lat = 41.4973, lon = -77.6159), poi())
-            assertSame(engine.results, s.withAddress(engine, 41.4995, -77.6159, 10).results)
+            val r = s.withAddress(engine, 41.4995, -77.6159, 10).results
+            assertTrue(r.none { it.tier == AddressIndex.MATCH_ALONG }, "nothing along the street shown")
+            assertTrue(metres(r[0], south) < 2.0)
+            assertTrue(metres(r[1], north) < 2.0)
+            assertTrue(metres(r[2], next) < 2.0)
+            assertEquals(listOf(1, 2, 3), r.take(3).map { it.lead })
+            assertEquals(engine.results, r.drop(3))
         }
         service().use { s ->
             val engine = response("120 example flinn road", street(lon = -77.6005), street(id = 103, lat = lat0, lon = east), poi())
-            val a = s.withAddress(engine, 41.5005, -77.6005, 10).results[0]
+            val r = s.withAddress(engine, 41.5005, -77.6005, 10).results
+            assertTrue(metres(r[0], next) < 2.0)
+            assertEquals("exact_key", r[0].tier, "the piece's house found by its key")
+            val a = r[1]
             assertEquals("Othertown, PA 16999", a.subtitle, "the street's own (Example Flynn Rd's), not the piece's")
+            assertEquals(AddressIndex.MATCH_ALONG, a.tier)
             assertTrue(metres(a, estLat, estLon) < 2.0)
+            assertEquals(listOf(1, 2), r.take(2).map { it.lead })
         }
     }
 
@@ -737,14 +864,14 @@ class AlongStreetTest {
     /**
      * Review 3 (2+3): a house the engine located is not shown twice: the road crosses into Nextville where the street
      * ends, its house 120 is 125 m past the line, the engine located it on the next piece (row 103); the street looked
-     * along (row 101, nearest the user) finds the same point.
+     * along (row 101, nearest the user) and the lookup by key find the same point. The located row leads, first.
      */
     @Test
     fun aHouseTheEngineLocatedIsNotShownTwice() {
         service(Extra(crossPoint = true)).use { s ->
             val located = street(id = 103, lat = 41.5003, lon = -77.5985, acc = AddressInfo.Accuracy.POINT, score = 2.2)
             val engine = response("120 example flinn road", street(lon = -77.6005), located, poi())
-            assertOnlyLeads(engine, s.withAddress(engine, 41.5005, -77.6005, 10), 103L)
+            assertLocatedLeads(engine, s.withAddress(engine, 41.5005, -77.6005, 10), 103L)
         }
     }
 
@@ -801,20 +928,25 @@ class AlongStreetTest {
 
     /**
      * Review 4 (1): the engine located 196 on the road's next piece, its point 300 m back from the road just past the
-     * line between the two: the street's own estimate of 196, 35 m from that piece's line, is that house, not added.
+     * line between the two: the street's own estimate of 196, 35 m from that piece's line, is that house, not added. The
+     * located row leads; the roads of the name nearby that hold 196 after it (the road 1 km north, the next piece's far
+     * end).
      */
     @Test
     fun aHouseLocatedOnAJoinedPieceIsNotEstimatedAgain() {
         service().use { s ->
             val located = street(id = 103, lat = 41.4973, lon = -77.5995, acc = AddressInfo.Accuracy.POINT, score = 2.2)
             val engine = response("196 example flinn road", street(lon = -77.6005), located, poi(), hn = "196")
-            assertOnlyLeads(engine, s.withAddress(engine, 41.5005, -77.6005, 10), 103L)
+            val at196 = 0.02 * 96 / 98
+            assertLocatedLeads(engine, s.withAddress(engine, 41.5005, -77.6005, 10), 103L,
+                north.first to west + at196, next.first to east + at196)
         }
     }
 
     /**
      * Review 5 (2): the road crosses the line between two counties, each piece with its own 120: the engine located the
-     * next piece's 120 (1.7 km away); the street's own census range still gives its own 120, first, the located row kept.
+     * next piece's 120 (1.7 km away); the street's own census range still gives its own 120 (60 m away), second: the
+     * located address point first, then the estimate, then the road of the name 1 km north.
      */
     @Test
     fun theOtherPiecesLocatedHouseOfTheNumberDoesNotHideThisOne() {
@@ -822,9 +954,13 @@ class AlongStreetTest {
             val located = street(id = 103, lat = 41.5003, lon = -77.5959, acc = AddressInfo.Accuracy.POINT, score = 2.2)
             val engine = response("120 example flinn road", street(lon = -77.6159), located, poi())
             val r = s.withAddress(engine, 41.5005, -77.6159, 10)
-            assertEquals(AddressIndex.MATCH_ALONG, r.results[0].tier)
-            assertTrue(metres(r.results[0], estLat, estLon) < 2.0)
-            assertEquals(listOf(101L, 103L, 5000L), r.results.drop(1).map { it.id })
+            assertEquals(located.copy(lead = 1), r.results[0])
+            assertEquals(AddressIndex.MATCH_ALONG, r.results[1].tier)
+            assertTrue(metres(r.results[1], estLat, estLon) < 2.0)
+            assertEquals(2, r.results[1].lead)
+            assertTrue(metres(r.results[2], north) < 2.0)
+            assertEquals(3, r.results[2].lead)
+            assertEquals(listOf(101L, 5000L), r.results.drop(3).map { it.id })
         }
     }
 
@@ -936,14 +1072,23 @@ class AlongStreetTest {
         }
     }
 
-    /** (5) Nothing changes when the engine already located the house, or the street is only a word of the query. */
+    /**
+     * (5) Nothing is looked along when the engine already located the house (its row leads as it is), or when the street
+     * is only a word of the query; the roads of the typed name nearby that hold the number lead after the located row, or
+     * on their own.
+     */
     @Test
     fun nothingChangesWhenTheEngineLocatedTheHouse() {
         service(Extra(flynnPoint = true)).use { s ->
             val located = response("120 example flinn road", street(acc = AddressInfo.Accuracy.POINT, lat = 41.4999), poi())
-            assertOnlyLeads(located, s.withAddress(located, 41.501, -77.615, 10), 101L)
+            assertLocatedLeads(located, s.withAddress(located, 41.501, -77.615, 10), 101L, north, next)
             val anyWord = response("120 example flinn road", street(tier = "any_word"), poi())
-            assertSame(anyWord.results, s.withAddress(anyWord, 41.501, -77.615, 10).results)
+            val r = s.withAddress(anyWord, 41.501, -77.615, 10).results
+            assertTrue(r.none { it.tier == AddressIndex.MATCH_ALONG })
+            assertTrue(metres(r[0], north) < 2.0)
+            assertTrue(metres(r[1], next) < 2.0)
+            assertEquals(listOf(1, 2), r.take(2).map { it.lead })
+            assertEquals(anyWord.results, r.drop(2))
             // no house number: untouched
             val plain = SearchResponse("example flinn road", emptyList(), listOf(street().copy(address = null)), 1.0, null, false)
             assertSame(plain, s.withAddress(plain, 41.501, -77.615, 10))
@@ -1043,15 +1188,63 @@ class AlongStreetTest {
 
     /**
      * Audit F57 part 3: a road of the name 3.3 km south (127), its range covering 120, joins none of the pieces: never looked
-     * along, not when the list shows it, nor when the user stands on it and the answer lacks it.
+     * along, not when the list shows it, nor when the user stands on it and the answer lacks it. The lookup by key near the
+     * ranking point finds its house on its own: it leads, with its own town on its second line.
      */
     @Test
     fun aRoadOfTheNameElsewhereStillNeverAnswers() {
         service(Extra(longRange = 127)).use { s ->
+            val at = longEstimate(127)
             val shown = response("120 example long road", long(120), long(121), long(122), long(127))
-            assertSame(shown.results, s.withAddress(shown, 41.4502, -77.618, 10).results)
             val lacks = response("120 example long road", long(120), long(121))
-            assertSame(lacks.results, s.withAddress(lacks, 41.4201, -77.618, 10).results)
+            for ((engine, user) in listOf(shown to (41.4502 to -77.618), lacks to (41.4201 to -77.618))) {
+                val r = s.withAddress(engine, user.first, user.second, 10).results
+                assertTrue(r.none { it.tier == AddressIndex.MATCH_ALONG }, "${user.first}: never looked along")
+                assertEquals("exact_key", r[0].tier)
+                assertTrue(metres(r[0], at) < 2.0, "${user.first}")
+                assertEquals("Exampleton, PA 16998", r[0].subtitle)
+                assertEquals(1, r[0].lead)
+                assertEquals(engine.results, r.drop(1))
+            }
+        }
+    }
+
+    /**
+     * Ranked on the street: the answer along the street shown (the census's other spelling, a near spelling of the typed
+     * key on a street row whose own key is the typed key) stands before the road of the typed name 1 km off, which leads
+     * second.
+     */
+    @Test
+    fun theAnswerAlongTheStreetShownStandsBeforeAFartherStreetOfTheName() {
+        service().use { s ->
+            val r = s.withAddress(response("120 example flinn road", street(), poi()), 41.501, -77.615, 10).results
+            assertEquals(AddressIndex.MATCH_ALONG, r[0].tier)
+            assertTrue(metres(r[0], estLat, estLon) < 2.0)
+            assertEquals(1, r[0].lead)
+            assertEquals("Exampleton, PA 16998", r[1].subtitle)
+            assertTrue(metres(r[1], north) < 2.0)
+            assertEquals(2, r[1].lead)
+        }
+    }
+
+    /**
+     * A road known by its route number under three local names (state route 998: "Example Ridge Road", "Example Valley
+     * Road", "Example Summit Road", joined end to end): the walk from the piece where the search is ranked follows the
+     * pieces that share the route with it, and the census range on the third piece answers.
+     */
+    @Test
+    fun aRoadOfThreeLocalNamesAndOneRouteNumberIsFollowed() {
+        service(Extra(routeRange = true)).use { s ->
+            fun piece(id: Long) = routeRoad.getValue(id).let { (name, _, w) -> street(id = id, name = name, lat = 41.4, lon = w + 0.005) }
+            val engine = response("120 state route 998", piece(130), piece(131), piece(132), poi())
+            val r = s.withAddress(engine, 41.4002, -77.618, 10).results
+            val a = r[0]
+            assertEquals(SearchResult.Kind.ADDRESS, a.kind, r.map { it.title }.toString())
+            assertEquals(AddressIndex.MATCH_ALONG, a.tier)
+            assertEquals("120 Example Summit Road", a.title)
+            assertEquals(AddressInfo.Accuracy.INTERPOLATED, a.address?.accuracy)
+            assertTrue(metres(a, 41.40003 - 10 / 111_195.0, -77.60 + 0.01 * 20 / 98) < 2.0, "${metres(a, 41.39994, -77.598)} m")
+            assertEquals(1, a.lead)
         }
     }
 }

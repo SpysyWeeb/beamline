@@ -461,28 +461,399 @@ class AddressAnswerTest {
         }
     }
 
-    /** A guard: with no town typed, the row listed first is the one listed first before (the best score). */
+    /**
+     * With no town typed: of two houses the engine located the nearer leads and the other is second, the house of the
+     * number in the near Exampleville (5.6 km) third; a house found along the street shown leads, its score as before.
+     */
     @Test
-    fun withNoTownTheChoiceIsTodays() {
+    fun withNoTownTheNearerLocatedHouseLeads() {
         service().use { s ->
             // two houses the engine located: the better-scored one in Exampleton Haven, the other nearer
             val haven = row(id = 102, located = true, lat = 41.5203, score = 2.5)
             val here = row(located = true, lat = 41.5003, score = 2.0)
             val engine = response("120 example st", haven, here, poi())
             val out = s.withAddress(engine, 41.5004, -77.6, ASKED)
-            assertEquals(engine.results, out.results.map { it.copy(lead = null) })
-            assertEquals(102L, shown(out)[0].id)
+            assertEquals(listOf(101L, 102L), out.results.take(2).map { it.id })
+            assertEquals(listOf(1, 2, 3), out.results.take(3).map { it.lead })
+            val third = out.results[2]
+            assertEquals(SearchResult.Kind.ADDRESS, third.kind)
+            assertTrue(metres(third, 41.4503, -77.6) < 1.0, "${metres(third, 41.4503, -77.6)} m from the near Exampleville's house")
+            assertEquals("Exampleville, PA 16990", third.subtitle)
+            assertEquals(listOf(5000L), out.results.drop(3).map { it.id })
+            assertEquals(listOf(101L, 102L), shown(out).take(2).map { it.id })
             // a house found along the street shown: first, as before
             val along = s.withAddress(response("150 example st", row(), poi(), hn = "150"), 41.5004, -77.599, ASKED)
             val first = shown(along)[0]
             assertEquals(SearchResult.Kind.ADDRESS, first.kind)
             assertEquals("150 Example Street", first.title)
             assertEquals(Py.round(1.2 + s.engine.rk.wHouseLocated, 4), first.score)
-            // a number the engine reads otherwise ("5" of "5 1/2"): its answer along the street first, as before; no row leads
-            val fraction = s.withAddress(response("5 1/2 example st", row(), poi(), hn = "5"), 41.5004, -77.603, ASKED)
-            assertEquals(listOf("5 Example Street", "Example Street"), fraction.results.take(2).map { it.title })
-            assertTrue(fraction.results.none { it.lead != null })
+            assertEquals(1, first.lead)
         }
+    }
+
+    /** No town typed and a number the engine reads otherwise ("5" of "5 1/2"): the number as typed is found, exact, leading. */
+    @Test
+    fun withNoTownANumberWithAFractionIsReadAsTyped() {
+        service().use { s ->
+            val out = s.withAddress(response("5 1/2 example st", row(), poi(), hn = "5"), 41.5004, -77.603, ASKED)
+            val first = shown(out)[0]
+            assertEquals("5 1/2 Example Street", first.title)
+            assertEquals(AddressInfo.Accuracy.POINT, first.address?.accuracy)
+            assertEquals(1, first.lead)
+            assertTrue(metres(first, 41.5003, -77.603) < 1.0)
+            assertTrue(out.results.none { it.title.startsWith("5 Example") }, out.results.map { it.title }.toString())
+        }
+    }
+
+    /** No town typed: the engine located the house 60 km away; it stays first, the houses of the name 5 and 10.6 km away after it. */
+    @Test
+    fun aHouseTheEngineLocatedFarAwayStaysFirstOverANearerSameNamedStreet() {
+        service().use { s ->
+            val far = row(id = 104, located = true, lat = 41.9003, lon = -77.1, score = 2.0)
+            val engine = response("120 example st", far, poi())
+            val out = s.withAddress(engine, 41.405, -77.6, ASKED).results
+            assertEquals(far.copy(lead = 1), out[0])
+            assertTrue(metres(out[1], 41.4503, -77.6) < 1.0, "the near Exampleville's house second")
+            assertEquals("Exampleville, PA 16990", out[1].subtitle)
+            assertTrue(metres(out[2], 41.5003, -77.6) < 1.0, "Exampleton's third")
+            assertEquals(listOf(2, 3), out.drop(1).take(2).map { it.lead })
+            assertEquals(listOf(5000L), out.drop(3).map { it.id })
+        }
+    }
+
+    /** A town typed that two places of the file are called: both houses lead (each in the typed place), the nearer first. */
+    @Test
+    fun bothTownsHousesLeadTheNearerFirst() {
+        service().use { s ->
+            val far = row(id = 104, lat = 41.9, lon = -77.1, score = 1.3)
+            val near = row(id = 103, lat = 41.45, lon = -77.6, score = 1.2)
+            val engine = response("120 example st exampleville", far, near, poi(), named = NamedPlace("Exampleville", 41.9, -77.1))
+            val list = shown(s.withAddress(engine, 41.452, -77.6, ASKED))
+            assertTrue(metres(list[0], 41.4503, -77.6) < 1.0)
+            assertTrue(metres(list[1], 41.9003, -77.1) < 1.0)
+            assertEquals(listOf("Exampleville, PA 16990", "Exampleville, PA 16890"), list.take(2).map { it.subtitle })
+            assertEquals(listOf(1, 2), list.take(2).map { it.lead })
+            assertEquals(listOf(true, true), list.take(2).map { it.inPlace })
+            assertEquals(listOf(true, true), list.take(2).map { it.address?.localityMatch })
+            assertTrue(list[1].score <= list[0].score)
+            assertTrue(list.drop(2).none { it.lead != null })
+        }
+    }
+
+    /** Words that begin a known town ("examplev"): the house in a town that begins with them leads, the nearer one in Exampleton second. */
+    @Test
+    fun rowsInTownsThatBeginWithTheTypedLettersComeFirst() {
+        service().use { s ->
+            val out = s.withAddress(response("120 example st examplev", row(), poi()), 41.501, -77.6, ASKED).results
+            assertTrue(metres(out[0], 41.4503, -77.6) < 1.0, out.map { it.title }.toString())
+            assertEquals("Exampleville, PA 16990", out[0].subtitle)
+            assertTrue(metres(out[1], 41.5003, -77.6) < 1.0)
+            assertEquals(listOf(1, 2), out.take(2).map { it.lead })
+            assertTrue(out.none { it.address?.localityMatch == false })
+        }
+    }
+
+    /** A town the address file does not know (left out of the reading): the house of the number nearby leads, with its own town. */
+    @Test
+    fun aTownTheAddressFileDoesNotKnowStillFindsTheHouseNearby() {
+        service().use { s ->
+            val engine = response("150 example st nowhereville", row(tier = "any_word"), poi(), hn = "150")
+            val first = s.withAddress(engine, 41.501, -77.6, ASKED).results[0]
+            assertEquals(SearchResult.Kind.ADDRESS, first.kind)
+            assertEquals("150 Example Street", first.title)
+            assertTrue(metres(first, 41.5003, -77.599) < 1.0)
+            assertEquals("Exampleton, PA 16998", first.subtitle)
+            assertEquals(1, first.lead)
+            assertNull(first.inPlace)
+            assertNull(first.address?.localityMatch)
+        }
+    }
+
+    /** The engine names a place the address file does not know: the house is looked for around it, not around the position 60 km away. */
+    @Test
+    fun aPlaceOnlyTheEngineKnowsIsWhereTheHouseIsLookedFor() {
+        service().use { s ->
+            val engine = response("120 example st nowhereville", row(tier = "any_word"), row(id = 104, lat = 41.9, lon = -77.1, tier = "any_word"), poi(),
+                named = NamedPlace("Nowhereville", 41.9, -77.1))
+            val out = s.withAddress(engine, 41.501, -77.6, ASKED)
+            val first = out.results[0]
+            assertEquals(1, first.lead)
+            assertTrue(metres(first, 41.9003, -77.1) < 1.0, "${metres(first, 41.9003, -77.1)} m from the far house")
+            assertTrue(out.results.none { metres(it, 41.5003, -77.6) < 1.0 && it.lead != null }, "Exampleton's house does not lead")
+            assertFalse(ListRule.noneIn(listed(out)))
+        }
+    }
+
+    /** A guard: a located house that already scores above every other row leads with its own score. */
+    @Test
+    fun aLocatedHouseThatScoresBestKeepsItsScore() {
+        service().use { s ->
+            val here = row(located = true, lat = 41.5003, score = 2.7)
+            val engine = response("120 example st", here, row(id = 103, lat = 41.45, score = 1.1), poi())
+            assertEquals(here.copy(lead = 1), s.withAddress(engine, 41.5004, -77.6, ASKED).results[0])
+        }
+    }
+
+    /** The lookup by key near the ranking point: a house of the typed street 14.5 km away (nine miles) leads, with its town. */
+    @Test
+    fun aHouseNineMilesOnLeadsWithItsTown() {
+        county().use { s ->
+            val engine = response("120 example ridge rd", row(id = 201, name = "Example Ridge Road"), poi())
+            val out = s.withAddress(engine, 41.5, -77.6, ASKED).results
+            val first = out[0]
+            assertEquals("120 Example Ridge Road", first.title)
+            assertEquals(AddressInfo.Accuracy.POINT, first.address?.accuracy)
+            assertEquals("Examplefield, PA 16980", first.subtitle)
+            assertEquals(1, first.lead)
+            assertEquals(engine.results, out.drop(1))
+        }
+    }
+
+    /** A guard: the only house of the number on the typed street lies 48 km away (thirty miles): the engine's answer as it is. */
+    @Test
+    fun aHouseThirtyMilesOnDoesNotLead() {
+        county().use { s ->
+            val engine = response("150 example ridge rd", row(id = 201, name = "Example Ridge Road"), poi(), hn = "150")
+            assertSame(engine, s.withAddress(engine, 41.5, -77.6, ASKED))
+        }
+    }
+
+    /** A census range under a name no street of the map has: its estimate leads, titled with the range's name. */
+    @Test
+    fun aRangeUnderANameNoMapStreetHasLeadsAnEstimate() {
+        county().use { s ->
+            val first = s.withAddress(response("120 example brook ln", poi()), 41.5, -77.6, ASKED).results[0]
+            assertEquals("120 Example Brook Ln", first.title)
+            assertEquals(AddressInfo.Accuracy.INTERPOLATED, first.address?.accuracy)
+            assertEquals("Exampleton, PA 16998", first.subtitle)
+            assertEquals(1, first.lead)
+            assertTrue(metres(first, 41.518 - 10 / 111_195.0, -77.61 + 0.02 * 20 / 98) < 2.0)
+        }
+    }
+
+    /** The typed street's address point 4 km away comes before an estimate 1 km away on a street of a compatible core. */
+    @Test
+    fun anExactPointBeatsANearerEstimateOnACompatibleStreet() {
+        county().use { s ->
+            val out = s.withAddress(response("120 example oak st", poi()), 41.5, -77.6, ASKED).results
+            assertEquals("120 Example Oak Street", out[0].title)
+            assertEquals(AddressInfo.Accuracy.POINT, out[0].address?.accuracy)
+            assertEquals("120 E Example Oak St", out[1].title)
+            assertEquals(AddressInfo.Accuracy.INTERPOLATED, out[1].address?.accuracy)
+            assertEquals(listOf(1, 2), out.take(2).map { it.lead })
+        }
+    }
+
+    /** An estimate 310 m from the address point of the same number on a street of its family is that house: one row, the point. */
+    @Test
+    fun anEstimateWithin500mOfTheExactPointOfItsFamilyIsThatHouse() {
+        county().use { s ->
+            val out = s.withAddress(response("150 example oak st", poi(), hn = "150"), 41.5, -77.6, ASKED).results
+            assertEquals("150 Example Oak Street", out[0].title)
+            assertEquals(AddressInfo.Accuracy.POINT, out[0].address?.accuracy)
+            assertEquals(1, out[0].lead)
+            assertEquals(listOf(5000L), out.drop(1).map { it.id })
+        }
+    }
+
+    /** A guard: a number and a word the engine reads as a category, with a street of those words 32 km away: nothing leads. */
+    @Test
+    fun aNumberAndACategoryWordLeadNothing() {
+        county().use { s ->
+            val engine = response("120 example gas", poi()).copy(parse = listOf(ParseLabel("gas", "category", matches = listOf("fuel"))))
+            assertSame(engine, s.withAddress(engine, 41.5, -77.6, ASKED))
+        }
+    }
+
+    /** A guard: a number and a bare common word ("11 hill", no street type), with "Hill Road" 300 m away holding 11: nothing leads. */
+    @Test
+    fun aNumberAndABareCommonWordLeadNothing() {
+        county().use { s ->
+            val engine = response("11 hill", poi(), hn = "11")
+            assertSame(engine, s.withAddress(engine, 41.5, -77.6, ASKED))
+        }
+    }
+
+    /** A guard: a brand whose name starts with a number ("5 Example Burgers"), with a street of its words holding 5: nothing leads. */
+    @Test
+    fun aBrandThatStartsWithANumberLeadsNothing() {
+        county().use { s ->
+            val engine = response("5 example burgers", poi(), hn = "5")
+                .copy(parse = listOf(ParseLabel("5 example burgers", "brand", matches = listOf("5 Example Burgers"))))
+            assertSame(engine, s.withAddress(engine, 41.5, -77.6, ASKED))
+        }
+    }
+
+    /** Four houses of the number on streets of the typed name 2, 4, 6 and 8 km away: the three nearest lead, the fourth is not shown. */
+    @Test
+    fun atMostThreeLead() {
+        county().use { s ->
+            val out = s.withAddress(response("120 example pine st", poi()), 41.5, -77.6, ASKED).results
+            assertEquals(4, out.size, out.map { it.title }.toString())
+            for ((i, km) in listOf(2, 4, 6).withIndex()) {
+                assertTrue(metres(out[i], pine(km), -77.6) < 1.0, "$km km")
+                assertEquals(i + 1, out[i].lead)
+            }
+            assertEquals(5000L, out[3].id)
+        }
+    }
+
+    /** Three leading rows: their scores never rise down the list and all stand above every other row's. */
+    @Test
+    fun leadingRowsScoreAboveTheRestInTheirOrder() {
+        county().use { s ->
+            // the engine located the house 4 km away; the houses 2 and 6 km away score higher when scored anew
+            val located = row(id = 260, name = "Example Pine Street", lat = pine(4), located = true, score = 2.0)
+            val out = s.withAddress(response("120 example pine st", located, poi(score = 1.5)), 41.5, -77.6, ASKED).results
+            val leading = out.take(3)
+            assertEquals(listOf(1, 2, 3), leading.map { it.lead })
+            assertEquals(260L, leading[0].id)
+            assertTrue(leading.zipWithNext().all { (a, b) -> b.score <= a.score }, leading.map { it.score }.toString())
+            assertTrue(out.drop(3).all { o -> leading.all { it.score > o.score } }, out.map { it.score }.toString())
+        }
+    }
+
+    /** A guard: a long road whose stored position lies 48 km away, its house 120 1 km from the position: nothing leads, nothing fails. */
+    @Test
+    fun aLongRoadStoredFarAwaySaysNothing() {
+        county().use { s ->
+            val engine = response("120 example cedar pike", poi())
+            assertSame(engine, s.withAddress(engine, 41.5, -77.6, ASKED))
+        }
+    }
+
+    /**
+     * A known town typed (Exampleton), its street without the number: the house of the number on the street of the name
+     * in Examplefield, 14.5 km away, never leads; it is the last row, with its note.
+     */
+    @Test
+    fun aKnownTownTypedKeepsOtherTownsHousesLast() {
+        county().use { s ->
+            val engine = response("120 example maple st exampleton", row(id = 270, name = "Example Maple Street", lat = 41.49), poi(),
+                named = NamedPlace("Exampleton", 41.5, -77.6))
+            val out = s.withAddress(engine, 41.49, -77.6, ASKED).results
+            assertTrue(out.none { (it.lead ?: 0) > 0 }, out.map { "${it.title} ${it.lead}" }.toString())
+            assertEquals(engine.results, out.dropLast(1))
+            val last = out.last()
+            assertEquals("120 Example Maple Street", last.title)
+            assertEquals("Examplefield, PA 16980", last.subtitle)
+            assertEquals(SearchResult.LEAD_LAST, last.lead)
+            assertEquals(false, last.address?.localityMatch)
+        }
+    }
+
+    /** The second place's street points: house 120 of "Example Pine Street" [km] kilometres south of the position. */
+    private fun pine(km: Int) = 41.5 - km / 111.195
+
+    /**
+     * A second made-up place, for the lookup by key near where the search is ranked: the position (41.5, -77.6) in
+     * Exampleton (16998), Examplefield (16980) 14.5 km north of it, Examplemoor (16970) 48 km north. Each test has its own
+     * street name; the search file shows "Example Ridge Road" (201) at the position, "Example Pine Street" (260) 4 km
+     * south and "Example Maple Street" (270) 1.1 km south.
+     */
+    private fun county(): SearchService {
+        val d = File(dir, "${made++}").also { it.mkdirs() }
+        searchFile = countySearchDb(d)
+        return SearchService(SearchEngine(searchFile.path), AddressIndex(countyAddressDb(d).path))
+    }
+
+    private fun countySearchDb(d: File): File {
+        val f = File(d, "search.sqlite")
+        fun street(id: Long, name: String, key: String, lat: Double, lon: Double) = listOf(
+            "INSERT INTO entry VALUES ($id, 2, '$name', '${name.lowercase()}', NULL, 'residential', $lat, $lon, 0.4, 1, NULL, NULL, 'Example County')",
+            "INSERT INTO street VALUES ($id, 1, 800, $id, '$key')",
+            "INSERT INTO street_line VALUES ($id, X'${MiniPack.lineBlob(lat to lon - 0.005, lat to lon + 0.005)}')",
+            "INSERT INTO entry_rtree VALUES ($id, $lat, $lat, ${lon - 0.005}, ${lon + 0.005})",
+        )
+        MiniPack.exec(f,
+            "CREATE TABLE category(id INTEGER PRIMARY KEY, code TEXT, label TEXT)",
+            "CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT)",
+            "INSERT INTO meta VALUES ('schema_version', '1'), ('addr_key', '{\"table_version\": \"2\"}'), ('state', 'PA')",
+            "CREATE TABLE entry(id INTEGER PRIMARY KEY, kind INTEGER NOT NULL, name TEXT NOT NULL, name_key TEXT NOT NULL, alt_keys TEXT, " +
+                "type TEXT, lat REAL NOT NULL, lon REAL NOT NULL, importance REAL NOT NULL, muni_id INTEGER, county_id INTEGER, brand_id INTEGER, subtitle TEXT)",
+            "CREATE TABLE street(entry_id INTEGER PRIMARY KEY, way_count INTEGER, length_m INTEGER, osm_way INTEGER, addr_key TEXT)",
+            "CREATE TABLE street_line(entry_id INTEGER PRIMARY KEY, line BLOB NOT NULL)",
+            "CREATE VIRTUAL TABLE entry_rtree USING rtree(id, minlat, maxlat, minlon, maxlon)",
+            "INSERT INTO entry VALUES (1, 1, 'Exampleton', 'exampleton', NULL, 'township', 41.5, -77.6, 0.5, NULL, NULL, NULL, 'Township, Example County, PA')",
+            *street(201, "Example Ridge Road", "example rdg rd", 41.5, -77.6).toTypedArray(),
+            *street(260, "Example Pine Street", "example pne st", pine(4), -77.6).toTypedArray(),
+            *street(270, "Example Maple Street", "example maple st", 41.49, -77.6).toTypedArray(),
+        )
+        return f
+    }
+
+    /**
+     * Localities 1 Exampleton, 2 Examplefield, 3 Examplemoor. Streets: "Example Ridge Road" in each (20, 21, 22; house 10
+     * at the position, 120 in Examplefield, 150 in Examplemoor); "Example Brook Ln" (30), 2 km north, a census range
+     * only; "Example Oak Street" (40: 120 4 km north, 150 1.3 km north) and "E Example Oak St" (41, 1 km north, a census
+     * range); "Example Cedar Pike" (50), stored in Examplemoor, its house 120 1 km north of the position; "Example Pine
+     * Street" (60 to 63) with a house 120 2, 4, 6 and 8 km south; "Example Maple Street" in Exampleton (70, house 10)
+     * and Examplefield (71, house 120); "Example Gas" (80) 32 km north with 120; "Example Burgers" (81) with 5;
+     * "Hill Road" (82) 300 m north with 11.
+     */
+    private fun countyAddressDb(d: File): File {
+        val f = File(d, "addresses.sqlite")
+        fun e6(v: Double) = Math.round(v * 1e6)
+        fun street(id: Int, name: String, key: String, core: String, loc: Int, lat: Double, lon: Double = -77.6) =
+            "($id, '$name', '$key', '$core', $loc, 1, 0, ${e6(lat)}, ${e6(lon)})"
+        fun house(id: Int, street: Int, hn: String, lat: Double, lon: Double = -77.6) =
+            "($id, $street, '$hn', ${hn.takeWhile { it.isDigit() }}, NULL, ${e6(lat)}, ${e6(lon)}, 'nad')"
+        val streets = listOf(
+            street(20, "Example Ridge Road", "example rdg rd", "example rdg", 1, 41.5), street(21, "Example Ridge Road", "example rdg rd", "example rdg", 2, 41.6305),
+            street(22, "Example Ridge Road", "example rdg rd", "example rdg", 3, 41.934), street(30, "Example Brook Ln", "example brk ln", "example brk", 1, 41.518),
+            street(40, "Example Oak Street", "example oak st", "example oak", 1, 41.52), street(41, "E Example Oak St", "e example oak st", "example oak", 1, 41.509),
+            street(50, "Example Cedar Pike", "example cedar pike", "example cedar", 3, 41.934),
+            street(70, "Example Maple Street", "example maple st", "example maple", 1, 41.49), street(71, "Example Maple Street", "example maple st", "example maple", 2, 41.6305, -77.61),
+            street(80, "Example Gas", "example gas", "example gas", 1, 41.79), street(81, "Example Burgers", "example burgers", "example burgers", 1, 41.505),
+            street(82, "Hill Road", "hl rd", "hl", 1, 41.503),
+        ) + (0..3).map { i -> street(60 + i, "Example Pine Street", "example pne st", "example pne", 1, pine(2 + 2 * i)) }
+        val houses = listOf(
+            house(1, 20, "10", 41.5003), house(2, 21, "120", 41.6305), house(3, 22, "150", 41.934),
+            house(4, 40, "120", 41.536), house(5, 40, "150", 41.5117, -77.5998), house(6, 50, "120", 41.509, -77.61),
+            house(7, 70, "10", 41.4903), house(8, 71, "120", 41.6305, -77.61), house(9, 80, "120", 41.79), house(10, 81, "5", 41.505),
+            house(11, 82, "11", 41.503),
+        ) + (0..3).map { i -> house(20 + i, 60 + i, "120", pine(2 + 2 * i)) }
+        MiniPack.exec(f,
+            "CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT)",
+            "INSERT INTO meta VALUES ('state', 'PA'), ('normalisation_table_version', '2')",
+            "CREATE TABLE places(place_key TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL, zip TEXT, county_fips TEXT, n INTEGER)",
+            "INSERT INTO places VALUES ('exampleton', 'Exampleton', 'municipality', '16998', '42999', 5), " +
+                "('examplefield', 'Examplefield', 'municipality', '16980', '42999', 5), ('examplemoor', 'Examplemoor', 'municipality', '16970', '42999', 5)",
+            "CREATE TABLE localities(id INTEGER PRIMARY KEY, zip TEXT, city TEXT, city_key TEXT, city_src TEXT, municipality TEXT, muni_key TEXT, county_fips TEXT NOT NULL)",
+            "INSERT INTO localities VALUES (1, '16998', 'Exampleton', 'exampleton', 'source', 'Exampleton', 'exampleton', '42999'), " +
+                "(2, '16980', 'Examplefield', 'examplefield', 'source', 'Examplefield', 'examplefield', '42999'), " +
+                "(3, '16970', 'Examplemoor', 'examplemoor', 'source', 'Examplemoor', 'examplemoor', '42999')",
+            "CREATE TABLE streets(id INTEGER PRIMARY KEY, street TEXT NOT NULL, street_key TEXT NOT NULL, street_core TEXT NOT NULL, locality_id INTEGER NOT NULL, " +
+                "n_points INTEGER NOT NULL, n_ranges INTEGER NOT NULL, lat_e6 INTEGER, lon_e6 INTEGER)",
+            "INSERT INTO streets VALUES " + streets.joinToString(", "),
+            "CREATE TABLE addresses(id INTEGER PRIMARY KEY, street_id INTEGER NOT NULL, hn TEXT NOT NULL, hn_int INTEGER, unit TEXT, lat_e6 INTEGER NOT NULL, lon_e6 INTEGER NOT NULL, source TEXT NOT NULL)",
+            "INSERT INTO addresses VALUES " + houses.joinToString(", "),
+            "CREATE TABLE edges(id INTEGER PRIMARY KEY, geom BLOB NOT NULL)",
+            "CREATE TABLE ranges(id INTEGER PRIMARY KEY, street_id INTEGER NOT NULL, edge_id INTEGER NOT NULL, side TEXT, hn_from INTEGER NOT NULL, " +
+                "hn_to INTEGER NOT NULL, hn_lo INTEGER NOT NULL, hn_hi INTEGER NOT NULL, parity TEXT, source TEXT NOT NULL)",
+            // 100-198 even on the right (south) of a line from west to east: Example Brook Ln's 2 km north, E Example Oak St's 1 km north
+            "INSERT INTO edges VALUES (1, X'${edge(41.518 to -77.61, 41.518 to -77.59)}'), (2, X'${edge(41.509 to -77.61, 41.509 to -77.59)}')",
+            "INSERT INTO ranges VALUES (1, 30, 1, 'R', 100, 198, 100, 198, 'E', 'tiger'), (2, 41, 2, 'R', 100, 198, 100, 198, 'E', 'tiger')",
+            "CREATE INDEX streets_key ON streets(street_key)",
+            "CREATE INDEX streets_core ON streets(street_core)",
+            "CREATE INDEX streets_locality ON streets(locality_id)",
+            "CREATE INDEX addresses_street_hn ON addresses(street_id, hn)",
+            "CREATE INDEX places_key ON places(place_key)",
+            "CREATE INDEX localities_zip ON localities(zip)",
+            "CREATE INDEX localities_city ON localities(city_key)",
+            "CREATE INDEX localities_muni ON localities(muni_key)",
+        )
+        return f
+    }
+
+    /** An edges.geom blob (hex): little-endian int32 (lon, lat) micro-degree pairs; points given as (lat, lon). */
+    private fun edge(vararg pts: Pair<Double, Double>): String {
+        val bb = java.nio.ByteBuffer.allocate(pts.size * 8).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        for ((la, lo) in pts) {
+            bb.putInt(Math.round(lo * 1e6).toInt())
+            bb.putInt(Math.round(la * 1e6).toInt())
+        }
+        return bb.array().joinToString("") { "%02x".format(it) }
     }
 
     private companion object {
