@@ -18,6 +18,10 @@ import kotlinx.serialization.json.put
  * (Until round 3 this read Windows' working set through a PowerShell child process.)
  */
 fun main(args: Array<String>) {
+    if (args.firstOrNull() == "gauge") {   // the address gauge's commands (GaugeMain)
+        GaugeMain.run(args.drop(1))
+        return
+    }
     require(args.size >= 4) { "usage: BenchMain <search.sqlite> <addresses.sqlite> <search_queries.json> <out.json>" }
     val (searchDb, addressesDb, queriesFile, outFile) = args
     val t0 = System.nanoTime()
