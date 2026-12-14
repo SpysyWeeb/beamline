@@ -244,6 +244,37 @@ class MultiPackTest {
     }
 
     @Test
+    fun aLowerRowOfAnotherPackInTheTypedPlaceStillLeadsAboveAHouseOnePackLocated() {
+        val pa = pack("us-pa", "PA", PA_BOUNDS, null)
+        val a = answer(located(1, 41.20, -80.10, 2.4, 0.1, lead = null), row(2, "Example Market", 41.21, -80.11, 1.5))
+        val b = answer(house(3, 41.30, -80.30, 1.3, 20.0, exact = false, lead = 1, inPlace = true), row(4, "Example Park", 41.31, -80.31, 1.0))
+        // merged by score, and pack by pack (another ranking): the estimate in the typed place leads, though the order of
+        // the other rows puts it after the house; the others as before
+        for (oh in listOf(pack("us-oh", "OH", OH_BOUNDS, null), pack("us-oh", "OH", OH_BOUNDS, null, ranking = "x"))) {
+            val (rows, _) = MultiPackSearch.merge(listOf(pa to a, oh to b), 100.0, 10)
+            assertEquals(listOf(3L, 1L, 2L, 4L), rows.map { it.result.id })
+            assertEquals(listOf(1, null, null, null), rows.map { it.result.lead })
+        }
+    }
+
+    @Test
+    fun aRowOfAnotherPackThatTheOrderPutsBeforeAHouseOnePackLocatedStillLeads() {
+        val pa = pack("us-pa", "PA", PA_BOUNDS, null)
+        // merged by score: the second pack's estimate scores higher than the house the first pack located
+        val a = answer(located(1, 41.20, -80.10, 1.2, 0.1, lead = null), row(2, "Example Market", 41.21, -80.11, 1.0))
+        val b = answer(house(3, 41.30, -80.30, 1.6, 20.0, exact = false, lead = 1), row(4, "Example Park", 41.31, -80.31, 0.5))
+        val (rows, _) = MultiPackSearch.merge(listOf(pa to a, pack("us-oh", "OH", OH_BOUNDS, null) to b), 100.0, 10)
+        assertEquals(listOf(3L, 1L, 2L, 4L), rows.map { it.result.id })
+        assertEquals(listOf(1, null, null, null), rows.map { it.result.lead })
+        // pack by pack (another ranking): the first pack's estimate, scored lower than the house the second pack located
+        val c = answer(house(3, 41.30, -80.30, 1.0, 20.0, exact = false, lead = 1), row(4, "Example Park", 41.31, -80.31, 0.5))
+        val d = answer(located(1, 41.20, -80.10, 2.4, 0.1, lead = null), row(2, "Example Market", 41.21, -80.11, 1.5))
+        val (packFirst, _) = MultiPackSearch.merge(listOf(pa to c, pack("us-oh", "OH", OH_BOUNDS, null, ranking = "x") to d), 100.0, 10)
+        assertEquals(listOf(3L, 4L, 1L, 2L), packFirst.map { it.result.id })
+        assertEquals(listOf(1, null, null, null), packFirst.map { it.result.lead })
+    }
+
+    @Test
     fun aRowInTheTypedPlaceLeadsBeforeANearerRowOfAPackThatReadNoTown() {
         val pa = pack("us-pa", "PA", PA_BOUNDS, null)
         val oh = pack("us-oh", "OH", OH_BOUNDS, null)

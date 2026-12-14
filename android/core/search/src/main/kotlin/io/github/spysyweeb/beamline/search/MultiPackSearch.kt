@@ -52,14 +52,11 @@ object MultiPackSearch {
         return Geo.haversineKm(p.lat, p.lon, lat, lon)
     }
 
-    /** How far from where the search is ranked a row the address step added may lie and still lead beside another pack's rows (25 miles). */
-    const val NEAR_KM = 40.0
-
     /**
      * S4: [answers] in the order of [packsToAsk]. Rows that lead ([SearchResult.lead] 1 to 3) come first. When rows of
      * two or more packs are merged, two rules first take `lead` from some of them, which then are ordinary rows: (1) a
      * row the address step added (kind ADDRESS) that is not in the typed place ([SearchResult.inPlace] not true) leads
-     * only within [NEAR_KM] of where the search is ranked: the place the words name (of the first answer that names
+     * only within [SearchService.NEAR_KM] of where the search is ranked: the place the words name (of the first answer that names
      * one), else the position (the row's distance); with neither it keeps its lead; a house an engine located (a street
      * row) leads at any distance. (2) When a pack's answer leads nothing and holds a house its engine located (a street
      * row with an address point), a leading row of another pack that is not in the typed place and that the order of
@@ -116,7 +113,7 @@ object MultiPackSearch {
     /**
      * The leading rows (indices into [rows]; [byPack] each pack's rows, [leadingByPack] its leading ones) that do not
      * lead when rows of two or more packs are merged ([merge], rules 1 and 2): a row the address step added, not in the
-     * typed place, more than [NEAR_KM] away ([km]); and a row of another pack, not in the typed place, that the order
+     * typed place, more than [SearchService.NEAR_KM] away ([km]); and a row of another pack, not in the typed place, that the order
      * of the ordinary rows ([byScore]) puts after a house the engine of a pack that leads nothing located.
      */
     private fun heldDown(
@@ -126,7 +123,7 @@ object MultiPackSearch {
         val leading = leadingByPack.flatten()
         val held = leading.filterTo(HashSet()) { i ->
             val x = rows[i].result
-            x.kind == SearchResult.Kind.ADDRESS && x.inPlace != true && km(x)?.let { it > NEAR_KM } == true
+            x.kind == SearchResult.Kind.ADDRESS && x.inPlace != true && km(x)?.let { it > SearchService.NEAR_KM } == true
         }
         for ((p, range) in byPack.withIndex()) {
             if (leadingByPack[p].isNotEmpty()) continue
