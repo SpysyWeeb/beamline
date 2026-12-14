@@ -54,17 +54,21 @@ object MultiPackSearch {
 
     /**
      * S4: [answers] in the order of [packsToAsk]. Rows that lead ([SearchResult.lead] 1 to 3) come first. When rows of
-     * two or more packs are merged, two rules first take `lead` from some of them, which then are ordinary rows: (1) a
-     * row the address step added (kind ADDRESS) that is not in the typed place ([SearchResult.inPlace] not true) leads
-     * only within [SearchService.NEAR_KM] of where the search is ranked: the place the words name (of the first answer that names
-     * one), else the position (the row's distance); with neither it keeps its lead; a house an engine located (a street
-     * row) leads at any distance. (2) When a pack's answer leads nothing and holds a house its engine located (a street
-     * row with an address point), a leading row of another pack that is not in the typed place and that the order of
-     * the ordinary rows puts after that house (merged by score: a lower score, or an equal score in a later pack; pack
-     * by pack: a later pack) does not lead. The leading rows left: those in the typed place first, then the others,
-     * each group with each pack's in its own order and the packs' merged by [AddressOrder.workingKm] of the row's
-     * distance (smaller first; of two equal the address point, then pack order; rows without a distance last); the
-     * first [AddressOrder.MAX_LEAD] keep `lead`, renumbered 1, 2, 3, and any further one becomes an ordinary row. Then
+     * two or more packs are merged, three rules take `lead` from some of them, which then are ordinary rows; (1) and (2)
+     * before the leading rows are put in order, (3) after. (1) A row the address step added (kind ADDRESS) that is not
+     * in the typed place ([SearchResult.inPlace] not true) leads only within [SearchService.NEAR_KM] of where the search
+     * is ranked: the place the words name (of the first answer that names one), else the position (the row's
+     * distance); with neither it keeps its lead. (2) When a pack's answer leads nothing and holds a house its engine
+     * located (a street row with an address point), a leading row of another pack that is not in the typed place and
+     * that the order of the ordinary rows puts after that house (merged by score: a lower score, or an equal score in a
+     * later pack; pack by pack: a later pack) does not lead. The leading rows left: those in the typed place first,
+     * then the others, each group with each pack's in its own order and the packs' merged by [AddressOrder.workingKm]
+     * of the row's distance (smaller first; of two equal the address point, then pack order; rows without a distance
+     * last). (3) A house an engine located (a street row: its address point, or the row it has for the whole number of a
+     * typed letter number) that is not in the typed place and lies more than [SearchService.NEAR_KM] from where the
+     * search is ranked (measured as in rule 1; a row without a distance is not far) keeps `lead` only as the first of
+     * these rows. Of the rows left the first
+     * [AddressOrder.MAX_LEAD] keep `lead`, renumbered 1, 2, 3, and any further one becomes an ordinary row. Then
      * the ordinary rows: when every asked pack has the same non-null searchRankingSha256 (or only one was asked) merged
      * by score (ties: pack order, then each pack's own order); otherwise pack by pack in that order, each in its own
      * order. Of the rows marked [SearchResult.LEAD_LAST] only the nearest stays (measured from the place the words
@@ -86,10 +90,17 @@ object MultiPackSearch {
         val km = { x: SearchResult -> if (place != null) Geo.haversineKm(place.lat, place.lon, x.lat, x.lon) else x.distanceKm }
         val held = heldDown(rows, byPack, leadingByPack, byScore, km)
         val left = leadingByPack.map { l -> l.filter { it !in held } }
-        val leading = byWorkingKm(left.map { l -> l.filter { rows[it].result.inPlace == true } }, rows) +
+        val inOrder = byWorkingKm(left.map { l -> l.filter { rows[it].result.inPlace == true } }, rows) +
             byWorkingKm(left.map { l -> l.filter { rows[it].result.inPlace != true } }, rows)
+        // a far house an engine located leads only as the first of them (rule 3)
+        val farBehind = if (byPack.count { !it.isEmpty() } < 2) emptyList() else inOrder.drop(1).filter { i ->
+            val x = rows[i].result
+            x.kind == SearchResult.Kind.STREET && x.inPlace != true &&
+                km(x)?.let { it > SearchService.NEAR_KM } == true
+        }
+        val leading = inOrder - farBehind.toSet()
         val head = leading.take(AddressOrder.MAX_LEAD)
-        val demoted = held + leading.drop(AddressOrder.MAX_LEAD)
+        val demoted = held + farBehind + leading.drop(AddressOrder.MAX_LEAD)
         val lastAt = rows.indices.filter { rows[it].result.lead == SearchResult.LEAD_LAST }.minByOrNull { km(rows[it].result) ?: Double.MAX_VALUE }
         val first = head.mapIndexed { n, i -> rows[i].withLead(n + 1) }
         val last = listOfNotNull(lastAt?.let { rows[it] })
