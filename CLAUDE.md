@@ -45,8 +45,11 @@ release goes out. This file is how work on it is done; read it before changing a
   "all the same" and "all unchanged". Prefer additive changes with defaults.
 - Every fix has a test that fails on the code before the fix and passes after (JVM where possible).
 - Privacy (PV1-PV8): no log line names a place, a position, a query, a tag value or an OSM id. Before every
-  push: `python android/scripts/check_private_logs.py scan` (0 breaches) and
-  `python android/scripts/check_network_rule.py scan` (0 findings). No new network classes or dependencies
+  push: `python android/scripts/check_private_logs.py scan` (0 breaches),
+  `python android/scripts/check_network_rule.py scan` (0 findings) and
+  `python android/scripts/check_network_rule.py privacy` (0 private addresses in tracked files; a sample
+  address in a test comes from a documentation range such as 192.0.2.x). These are the steps of the `scans`
+  job in `.github/workflows/checks.yml`; after a push, read that run. No new network classes or dependencies
   without the owner.
 - Nothing personal of the owner goes into tracked files, tests, commit messages or the public issues: no
   home position, real destinations or addresses the owner searched, no identity, accounts, device serials,
