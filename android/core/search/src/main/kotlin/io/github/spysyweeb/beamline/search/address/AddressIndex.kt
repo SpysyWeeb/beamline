@@ -699,6 +699,26 @@ class AddressIndex(
 
     private val servedCache = java.util.concurrent.ConcurrentHashMap<String, Set<String>>()
 
+    /** Whether [placeKey] is the place key of a town or municipality of this file in full (the places table). */
+    fun isKnownPlace(placeKey: String?): Boolean = placeKey != null && placeKey in knownPlaces
+
+    /** The place keys of this file that begin with [prefix] (a place key's beginning: "exampl", "new ca"), in order. */
+    fun placesBeginning(prefix: String): List<String> =
+        if (prefix.isEmpty()) emptyList() else placeOrder.subSet(prefix, prefix + Char.MAX_VALUE).toList()
+
+    private val placeOrder: java.util.TreeSet<String> by lazy { java.util.TreeSet(knownPlaces) }
+
+    /**
+     * How the street key [key] stands to the typed key [typed]: 0 the same key or one of its highway alternatives, 1 the
+     * same core with no part contradicting ([compatible]: "example st" for "e example st"), null another street. Two keys
+     * with a match are streets of one family.
+     */
+    fun streetMatch(typed: String, key: String): Int? = when {
+        key == typed || key in normalizer.highwayAlternatives(typed) -> 0
+        normalizer.streetCore(key) == normalizer.streetCore(typed) && compatible(typed, key) -> 1
+        else -> null
+    }
+
     /** Item 55: whether answer [h] is filed under the town or ZIP typed in [p] (its ZIP, postal town or municipality). */
     fun filedIn(h: AddressHit, p: ParsedAddress): Boolean {
         val z = p.zip?.ifEmpty { null }

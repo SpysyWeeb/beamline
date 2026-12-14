@@ -392,6 +392,14 @@ class AlongStreetTest {
 
     private fun metres(r: SearchResult, lat: Double, lon: Double) = Geo.haversineKm(r.lat, r.lon, lat, lon) * 1000.0
 
+    /** No town typed and the engine located the house: its answer as it is, but the located row [located] (the best-scored) leads. */
+    private fun assertOnlyLeads(engine: SearchResponse, out: SearchResponse, located: Long) {
+        assertEquals(engine.results, out.results.map { it.copy(lead = null) })
+        assertEquals(out.results.map { if (it.id == located) 1 else null }, out.results.map { it.lead })
+        assertEquals(engine.houseNumber, out.houseNumber)
+        assertEquals(engine.namedPlace, out.namedPlace)
+    }
+
     // where the census range puts 120: 20/98 of the way east, 10 m to its right (south) of the edge 4 m north of the line
     private val estLat = 41.50004 - 10 / 111_195.0
     private val estLon = west + 20.0 / 98.0 * (east - west)
@@ -672,11 +680,11 @@ class AlongStreetTest {
             assertTrue(metres(a, estLat, estLon) < 2.0)
             assertEquals(listOf(102L, 101L, 103L, 5000L), r.results.drop(1).map { it.id })
         }
-        // the engine located the house on the road where the search is ranked: as it is
+        // the engine located the house on the road where the search is ranked: as it is, that row leading
         service(Extra(nextRange = false)).use { s ->
             val here = street(acc = AddressInfo.Accuracy.POINT, lat = 41.4999, lon = -77.6158)
             val engine = response("120 example flinn road", here, street(id = 103, lat = lat0, lon = -77.59), poi())
-            assertSame(engine, s.withAddress(engine, 41.5, -77.615, 10))
+            assertOnlyLeads(engine, s.withAddress(engine, 41.5, -77.615, 10), 101L)
         }
     }
 
@@ -736,7 +744,7 @@ class AlongStreetTest {
         service(Extra(crossPoint = true)).use { s ->
             val located = street(id = 103, lat = 41.5003, lon = -77.5985, acc = AddressInfo.Accuracy.POINT, score = 2.2)
             val engine = response("120 example flinn road", street(lon = -77.6005), located, poi())
-            assertSame(engine, s.withAddress(engine, 41.5005, -77.6005, 10))
+            assertOnlyLeads(engine, s.withAddress(engine, 41.5005, -77.6005, 10), 103L)
         }
     }
 
@@ -800,7 +808,7 @@ class AlongStreetTest {
         service().use { s ->
             val located = street(id = 103, lat = 41.4973, lon = -77.5995, acc = AddressInfo.Accuracy.POINT, score = 2.2)
             val engine = response("196 example flinn road", street(lon = -77.6005), located, poi(), hn = "196")
-            assertSame(engine, s.withAddress(engine, 41.5005, -77.6005, 10))
+            assertOnlyLeads(engine, s.withAddress(engine, 41.5005, -77.6005, 10), 103L)
         }
     }
 
@@ -838,15 +846,38 @@ class AlongStreetTest {
     }
 
     /**
-     * Review 4 (1, 2): a typed town where the engine located the house (its point 300 m back from the road): left as it
-     * is, the town's lookup not run, no estimate above the exact address.
+     * Review 4 (1, 2): a typed town where the engine located the house (its point 300 m back from the road) on the typed
+     * street, typed with the census's spelling, which OSM's road carries along its line: that row leads, in the typed
+     * town, no estimate above the exact address, the engine's other rows after it.
      */
     @Test
-    fun aTypedTownWhereTheEngineLocatedTheHouseIsLeftAlone() {
+    fun aTypedTownWhereTheEngineLocatedTheHouseLeads() {
         service().use { s ->
             val located = street(acc = AddressInfo.Accuracy.POINT, lat = 41.4973, lon = -77.6159, score = 2.2)
             val engine = response("120 example flynn rd othertown", located, poi())
-            assertSame(engine, s.withAddress(engine, 41.501, -77.615, 10))
+            val r = s.withAddress(engine, 41.501, -77.615, 10)
+            val first = r.results[0]
+            assertEquals(101L, first.id)
+            assertEquals(1, first.lead)
+            assertEquals(true, first.inPlace)
+            assertEquals(true, first.address?.localityMatch)
+            assertEquals(AddressInfo.Accuracy.POINT, first.address?.accuracy)
+            assertEquals(listOf(5000L), r.results.drop(1).map { it.id })
+        }
+    }
+
+    /**
+     * A guard: a house the engine located on a road whose line carries only another street's number (the census's
+     * "Example Flynn Rd") is not the typed street's: "Mill Lane", 100 m north, leads with its own estimate.
+     */
+    @Test
+    fun aHouseLocatedOnAnotherRoadDoesNotLeadATypedTown() {
+        service().use { s ->
+            val located = street(acc = AddressInfo.Accuracy.POINT, lat = 41.4973, lon = -77.6159, score = 2.2)
+            val r = s.withAddress(response("120 mill lane exampleton", located, poi()), 41.501, -77.615, 10)
+            assertEquals("120 Mill Lane", r.results[0].title)
+            assertEquals(1, r.results[0].lead)
+            assertTrue(r.results.none { it.id == 101L && it.lead != null }, r.results.map { "${it.title} ${it.lead}" }.toString())
         }
     }
 
@@ -910,7 +941,7 @@ class AlongStreetTest {
     fun nothingChangesWhenTheEngineLocatedTheHouse() {
         service(Extra(flynnPoint = true)).use { s ->
             val located = response("120 example flinn road", street(acc = AddressInfo.Accuracy.POINT, lat = 41.4999), poi())
-            assertSame(located, s.withAddress(located, 41.501, -77.615, 10))
+            assertOnlyLeads(located, s.withAddress(located, 41.501, -77.615, 10), 101L)
             val anyWord = response("120 example flinn road", street(tier = "any_word"), poi())
             assertSame(anyWord.results, s.withAddress(anyWord, 41.501, -77.615, 10).results)
             // no house number: untouched

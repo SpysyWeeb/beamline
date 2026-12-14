@@ -12,14 +12,23 @@ import io.github.spysyweeb.beamline.search.address.ParsedAddress
  *
  *  - the engine answers first; it locates a house number only when the pack's address file has
  *    an exact point for it (address_rows) on one of its street results;
- *  - when the query has a house number, the engine located none, and the address lookup
- *    (addrlib's port) finds a point or an interpolated position for a street in the typed town
- *    or ZIP, that answer goes first as an ADDRESS result;
- *  - when the lookup only finds the street in another town (localityMatch = false, or a typed
- *    state other than the pack's), its answer goes last, marked as a guess;
- *  - with no town or ZIP typed, the lookup by name is not used (it would pick a street of that
- *    name anywhere in the state, not near the user); instead (docs/next-round.md item 55, 0.1.42)
- *    the number is looked up along the street the engine shows where the search is ranked, by
+ *  - the step runs when the engine read a house number and the address parser (addrlib's port)
+ *    reads a street; the reading is the parser's: its number ("12a", "5 1/2", "501-503" as typed),
+ *    and its town after the last word is weighed ([reading]): a town of the address file in full
+ *    is the town; with no space or comma after it, a known town and the beginning of the pack's
+ *    state ("exampleton p") is that town in that state, a known town and 1 to 4 digits ("exampleton
+ *    pa 169") is that town, its rows whose ZIP begins with them first; words that only begin known
+ *    towns ("exampl") are no town, and the step goes on as with none, its rows in towns that begin
+ *    with them first; any other words are left out. Another state typed: the engine's answer as it
+ *    is. The result row that leads carries [SearchResult.lead] (rule S4 merges and the list rule
+ *    keep it first, never cut);
+ *  - a number row is a row with the typed number: an exact point with it, an estimate, or, when no
+ *    row in the typed place has the number as typed, the point or estimate of its leading whole
+ *    number ("12" for "12a", "501" for "501-503"), then titled with the number as typed and shown
+ *    as estimated (never a title with a number that was not typed);
+ *  - with no town or ZIP typed (or none read), the lookup by name is not used (it would pick a street
+ *    of that name anywhere in the state, not near the user); instead (docs/next-round.md item 55,
+ *    0.1.42) the number is looked up along the street the engine shows where the search is ranked, by
  *    place and not by name ([AddressIndex.alongStreet]: points and census or OSM ranges whose
  *    geometry lies along its line, in any spelling and any ZIP, "Example Flynn Rd" in the next
  *    town's ZIP for OSM's "Example Flinn Road"; points only of its own name or its join key's core
@@ -38,29 +47,45 @@ import io.github.spysyweeb.beamline.search.address.ParsedAddress
  *    town: app HandoverRules); not when the engine located a house within [ALONG_SAME_HOUSE_M] of
  *    it or of its street's line, or on the answer's own row (that house is in the list already: a
  *    rural house 300 m back from the road). A road of the name elsewhere is never looked along,
- *    not even one the list shows; another state named: nothing, as before;
- *  - with a town or ZIP of the pack's state typed: a house the engine located in or near that
- *    place is the answer (nothing more, the town's lookup not run); else, when the lookup locates
- *    no house there (only the street, nothing, or a guess elsewhere: a census range filed under
- *    the next town's ZIP), the same along the street rows in that place: in a municipality it is
- *    or whose mail it takes (a borough's postal town serving the township around it), or within
- *    [ALONG_TOWN_KM] of the place the words name ([ALONG_POSTAL_KM] for a postal town or a ZIP),
- *    each looked along: the nearest row's answer, which only a row joined to it or in its
- *    municipality may beat, in place of the guess; localityMatch true when the street's municipality
- *    is one the place serves or the answer is filed under it, then first, else false and after the
- *    engine's rows. With no answer: as before (nothing beside a house the engine located). A typed
- *    town that locates the house: as before, unless the engine located that house. A "town" that is
- *    the end of the street's own name ("Carlisle Pike", "Lincoln Way West": the parser read "pike" or
- *    "west" as a place), with no ZIP typed and no place named by the engine, whose lookup located no
- *    house there: as with no town typed, along the street rows whose name ends with those words
- *    (0.1.44, audit F57);
- *  - the address result's score is on the engine's scale, so that rule S4's merge by score across
- *    packs keeps exact addresses first (next run, part 1: "247 Main Street, Conneaut", exact in
- *    Ohio, ranked below an estimated "247 Main St, Conneautville" from Pennsylvania because the
- *    lookup's own score, 4-9, was used): first and exact (a point) = the best engine score kept +
- *    ranking.json weights.house_located (like an engine-located house); first and estimated (or
- *    street only) = that best score + 0.0001 (first in its pack, below any exact address); last =
- *    the lowest engine score kept - 0.0001 (0 when the engine found nothing).
+ *    not even one the list shows. Then the row listed first (the best score; of equal scores the
+ *    first) leads when it has the typed number (that answer, or a house the engine located on the
+ *    typed street); nothing else of it changes. A number the engine reads otherwise ("5" of
+ *    "5 1/2") is looked along as the engine reads it, as before, and no row leads. With words that
+ *    begin known towns, the number row that leads is one in a town that begins with them, else any,
+ *    each by [AddressOrder];
+ *  - with a town or ZIP of the pack's state typed, the number rows are gathered, none standing down
+ *    for another: (a) the houses the engine located on the typed street (the typed key is one of the
+ *    street's own keys or a highway alternative of it, or has its core with no part contradicting:
+ *    [AddressIndex.streetMatch]; or the road under another spelling, when a range or point of the
+ *    typed street with the number lies along its line, the census's "Example Flynn Rd" along OSM's
+ *    "Example Flinn Road": that house is the typed street's), whatever their match tier; (b) the
+ *    lookup by name in the typed town or ZIP ([AddressIndex.resolve], [RESOLVE_LIMIT] answers of its
+ *    first tier that locates the number: every place of the name answers); (c) the answer along the
+ *    street rows in that place: in a municipality it is or whose mail it takes (a borough's postal
+ *    town serving the township around it), or within [ALONG_TOWN_KM] of the place the words name
+ *    ([ALONG_POSTAL_KM] for a postal town or a ZIP), each looked along: the nearest row's answer,
+ *    which only a row joined to it or in its municipality may beat. A row is in the typed place when
+ *    it is filed under it or its municipality
+ *    is one the place serves (a located house: its street's municipality); one house once (the same
+ *    number within [AddressOrder.SAME_HOUSE_M], or a point and an estimate of one street family within
+ *    [AddressOrder.SAME_FAMILY_M]: the point kept; of two of one kind the engine's row, else the
+ *    lookup's); ordered by [AddressOrder] (the street match, then the distance from the position with
+ *    the credit of a point). The first in the place leads: inPlace and localityMatch true, the
+ *    engine's rows after it without the same house (a house the engine located there is that row,
+ *    as the engine gave it). None in the place: a "town" that is the end of the street's own name
+ *    ("Carlisle Pike", "Lincoln Way West": the parser read "pike" or "west" as a place), with no ZIP
+ *    typed and no place named by the engine, is looked along as with no town typed, along the street
+ *    rows whose name ends with those words (0.1.44, audit F57), that answer leading; else the one
+ *    number row outside the place (the answer along a street within reach, else the lookup's answer
+ *    elsewhere nearest the place the words name, not a house the engine located) is kept last
+ *    ([SearchResult.LEAD_LAST]), localityMatch false. No number row: the engine's answer as it is;
+ *  - the score of a row this step adds or moves is on the engine's scale, so that rule S4's merge by
+ *    score across packs keeps exact addresses first (next run, part 1: "247 Main Street, Conneaut",
+ *    exact in Ohio, ranked below an estimated "247 Main St, Conneautville" from Pennsylvania because
+ *    the lookup's own score, 4-9, was used): leading and exact (a point) = the best engine score kept +
+ *    ranking.json weights.house_located (like an engine-located house); leading and estimated = that
+ *    best score + 0.0001; last = the lowest engine score kept - 0.0001 (0 when the engine found
+ *    nothing). With no town typed the leading row keeps its score.
  * Address results get a stable negative id (FNV-1a 64 of street key, number and ZIP).
  *
  * The input cap (rule S5) is the engine's own: it searches the first ranking.json
@@ -87,13 +112,17 @@ class SearchService(
 
     /** The rule of the class comment applied to the engine's answer [r] for the same position and [lim] (tests hand it one). */
     internal fun withAddress(r: SearchResponse, lat: Double?, lon: Double?, lim: Int): SearchResponse {
-        val q = r.query   // the engine's cut text (rule S5)
         val idx = addresses ?: return r
-        if (r.houseNumber == null) return r
+        val engineHn = r.houseNumber ?: return r
         val t0 = System.nanoTime()
-        val parsed = idx.parse(q)
+        val reading = reading(idx, r.query)   // the engine's cut text (rule S5)
+        val parsed = reading.parsed
+        val typedKey = parsed.streetKey?.ifEmpty { null } ?: return r
+        val hn = parsed.houseNumber?.let { idx.normalizer.houseNumber(it) } ?: return r
+        // another state typed: the engine's answer
+        if (parsed.state?.lowercase()?.let { st -> idx.state != null && st != idx.state } == true) return r
+        val number = Number(hn.text, hn.int.toString(), typedForm(parsed.input, hn.text), idx.normalizer.houseNumber(engineHn)?.text)
         val user = SearchEngine.validPosition(lat, lon)
-        val otherState = parsed.state?.lowercase()?.let { st -> idx.state != null && st != idx.state } == true
         val shapes = HashMap<Long, StreetShape?>()
         val shape: (SearchResult) -> StreetShape? = { row -> shapes.getOrPut(row.id) { engine.streetShape(row.id) } }
         // the houses the engine located: an answer near one of them or near its street's line (a rural house 300 m back
@@ -106,40 +135,221 @@ class SearchService(
             }
         }
         if (parsed.zip == null && parsed.city.isNullOrEmpty()) {
-            // item 55: no town or ZIP typed: the number along the street the engine shows where the search is ranked
-            // (another state named: nothing, as before)
-            if (otherState) return r
-            return alongFirst(idx, r, user, null, lim, t0, shape, shown) ?: r
+            // item 55: no town or ZIP typed: the number along the street the engine shows where the search is ranked, as
+            // before (the engine's number); a row leads only when it has the number as typed ("5" of "5 1/2" does not)
+            val (out, hit) = alongFirst(idx, r, user, lim, t0, shape, shown, engineHn) ?: (r to null)
+            val rows = if (number.engine != number.text) emptyList() else out.results.indices.filter { i ->
+                val row = out.results[i]
+                row.kind == SearchResult.Kind.ADDRESS || (row.address?.accuracy == AddressInfo.Accuracy.POINT && keyMatch(idx, typedKey, row, shape) != null)
+            }
+            val lead = if (reading.townPrefix == null) {
+                // the row listed first: the best score, of equal scores the first
+                val best = out.results.indices.maxWithOrNull(compareBy<Int> { out.results[it].score }.thenByDescending { it })
+                rows.firstOrNull { it == best }
+            } else {
+                // an unfinished town: a number row in a town that begins with its words, else any
+                val found = rows.map { i ->
+                    val row = out.results[i]
+                    val h = hit?.takeIf { row.kind == SearchResult.Kind.ADDRESS }
+                    val towns = if (h != null) listOf(h.city, h.municipality) else listOf(shape(row)?.municipality)
+                    val inTowns = towns.any { it != null && idx.normalizer.placeKey(it).startsWith(reading.townPrefix) }
+                    Triple(i, inTowns, if (h != null) idx.streetMatch(typedKey, h.streetKey) ?: NEAR_SPELLING else keyMatch(idx, typedKey, row, shape)!!)
+                }
+                fun ordered(l: List<Triple<Int, Boolean, Int>>) = AddressOrder.sorted(l, { it.third },
+                    { out.results[it.first].address?.accuracy == AddressInfo.Accuracy.POINT }, { kmFrom(user, out.results[it.first].lat, out.results[it.first].lon) })
+                (ordered(found.filter { it.second }) + ordered(found.filter { !it.second })).firstOrNull()?.first
+            }
+            lead ?: return out
+            return out.copy(results = out.results.mapIndexed { i, row -> if (i == lead) row.copy(lead = 1) else row })
         }
         val key = idx.typedPlaceKey(parsed)
         val typed = Typed(parsed, idx.servedMunicipalities(key, parsed.zip), r.namedPlace?.let { LatLon(it.lat, it.lon) },
             if (key == null || idx.isPostalPlace(key)) ALONG_POSTAL_KM else ALONG_TOWN_KM)
-        // a house the engine located in or near the typed place is the answer: nothing more, the town's lookup not run
-        if (located.any { inPlace(idx, typed, it, shape) }) return r
-        val hit = idx.resolve(parsed, 1).firstOrNull()
-        val inTown = hit != null && hit.accuracy != "street" && hit.localityMatch == true && !hit.stateMismatch
-        // a typed town that locates the house: as before, unless the engine located that house already
-        if (inTown && shown(hit!!, null)) return r
-        // item 55: one of the pack's state where the lookup locates no house: along the street shown in or near that town
-        if (!inTown && !otherState) alongFirst(idx, r, user, typed, lim, t0, shape, shown)?.let { return it }
+        val inside = ArrayList<Found>()    // number rows in the typed place
+        val outside = ArrayList<Found>()   // number rows outside it: the one kept last
+        // (a) the houses the engine located on the typed street, whatever their match tier
+        if (number.engine == number.text || number.engine == number.whole) {
+            for (row in located) {
+                if (idx.municipalityKey(shape(row)?.municipality) !in typed.served) continue
+                val (m, key) = onTypedStreet(idx, typedKey, row, number.engine, shape) ?: continue
+                inside += Found(row, null, null, m, row.lat, row.lon, true, number.engine != number.text, number.engine, key, null)
+            }
+        }
+        // (b) the lookup by name in the typed town or ZIP: its answers with the number in the town, the others outside it
+        for (h in idx.resolve(parsed, RESOLVE_LIMIT)) {
+            if (h.houseNumber == null || h.accuracy == "street" || h.stateMismatch) continue
+            val f = found(h, null, matchOf(h.match))
+            if (h.localityMatch == true) inside += f else outside += f
+        }
+        // (c) the answer along the street rows in the typed place; outside it (within reach) the one kept last first
+        alongStreet(idx, r, user, typed, shape, number.text)?.let { (h, row, m) ->
+            val f = found(h, row, idx.streetMatch(typedKey, h.streetKey) ?: NEAR_SPELLING)
+            if (m == true) inside += f else outside.add(0, f)
+        }
+        val leader = oneHouseOnce(idx, inside).let { l ->
+            AddressOrder.sorted(l, { it.match }, { it.exact }, { kmFrom(user, it.lat, it.lon) })
+        }.let { l -> reading.zipPrefix?.let { z -> l.firstOrNull { it.zip == null || it.zip.startsWith(z) } } ?: l.firstOrNull() }
+        val ms = { Py.round(r.ms + (System.nanoTime() - t0) / 1e6, 2) }
+        if (leader != null) {
+            // the engine's rows follow, without the same house
+            val kept = r.results.filter { row ->
+                row.id != leader.row?.id && !(row.address?.accuracy == AddressInfo.Accuracy.POINT && number.engine != null &&
+                    sameHouse(idx, leader, Found(row, null, null, 0, row.lat, row.lon, true, false, number.engine, ownKeys(idx, row, shape)[0], null)))
+            }.take(lim - 1)
+            val res = rowOf(leader, number, user).let { it.copy(lead = 1, inPlace = true, address = it.address?.copy(localityMatch = true)) }
+            return r.copy(results = listOf(res.copy(score = scoreOf(res, true, kept))) + kept, ms = ms())
+        }
         // audit F57 part 3, case A: the "town" may be the end of the street's own name ("4750 carlisle pike": "pike" is a
         // place too); the engine named no place and the town has no house: as with no town typed, along the street rows
         // whose name ends with those words (a real town after the street never ends a street row's name)
-        if (!inTown && !otherState && parsed.zip == null && r.namedPlace == null) {
+        if (parsed.zip == null && r.namedPlace == null && number.engine == number.text) {
             val words = parsed.city
-            alongFirst(idx, r, user, null, lim, t0, shape, shown) { row -> endsWithWords(row.title, words) }?.let { return it }
+            alongFirst(idx, r, user, lim, t0, shape, shown, engineHn) { row -> endsWithWords(row.title, words) }?.let { (out, _) ->
+                return out.copy(results = listOf(out.results[0].copy(lead = 1)) + out.results.drop(1))
+            }
         }
-        // no answer of the town there: as before, nothing beside a house the engine located
-        if (!inTown && located.isNotEmpty()) return r
-        if (hit == null) return r
-        if (hit.accuracy == "street" && hit.houseNumber == null) return r   // only the street: the engine has it
+        // none in the typed place: the one number row outside it, last (the answer along a street within reach, else the
+        // lookup's answer nearest the place the words name), not a house the engine located
+        val candidates = oneHouseOnce(idx, outside).filter { f ->
+            located.none { l -> number.engine != null && sameHouse(idx, f, Found(l, null, null, 0, l.lat, l.lon, true, false, number.engine, ownKeys(idx, l, shape)[0], null)) }
+        }
+        val named = typed.named
+        val last = candidates.firstOrNull { it.street != null }
+            ?: (if (named == null) candidates.firstOrNull() else candidates.minByOrNull { Geo.haversineKm(named.lat, named.lon, it.lat, it.lon) })
+            ?: return r
         val kept = r.results.take(lim - 1)
-        val first = hit.localityMatch == true && !hit.stateMismatch
-        val res = toResult(hit, user).let { it.copy(score = scoreOf(it, first, kept)) }
-        val merged = if (first) listOf(res) + kept else kept + res
-        val ms = Py.round(r.ms + (System.nanoTime() - t0) / 1e6, 2)
-        return r.copy(results = merged, ms = ms)
+        val res = rowOf(last, number, user).let { it.copy(lead = SearchResult.LEAD_LAST, address = it.address?.copy(localityMatch = false)) }
+        return r.copy(results = kept + res.copy(score = scoreOf(res, false, kept)), ms = ms())
     }
+
+    /**
+     * The reading of the typed text [parsed]: [townPrefix] the words of a town not yet typed out (rows in towns that begin
+     * with them first), [zipPrefix] the first digits of a ZIP (rows whose ZIP begins with them first).
+     */
+    private class Reading(val parsed: ParsedAddress, val townPrefix: String? = null, val zipPrefix: String? = null)
+
+    /**
+     * The parser's reading of [q] after the words that follow the street (its town, [ParsedAddress.city]): a town of the
+     * address file in full is the town; when the text does not end in a space or a comma, a known town and the beginning
+     * of the pack's state name or code is that town in that state, a known town and 1 to 4 digits that town and the
+     * beginning of its ZIP (also when the parser read them as a state and a ZIP too short), and words that only begin
+     * known towns are no town ([Reading.townPrefix]); any other words are left out of the reading.
+     */
+    private fun reading(idx: AddressIndex, q: String): Reading {
+        val p = idx.parse(q)
+        val words = p.city?.split(' ')?.filter { it.isNotEmpty() }.orEmpty()
+        if (words.isEmpty()) return Reading(p)
+        val open = !(q.endsWith(' ') || q.endsWith(','))
+        val key = idx.normalizer.placeKey(p.city)
+        if (idx.isKnownPlace(key)) return Reading(p, zipPrefix = p.zipInvalid?.takeIf { open && ZIP_PREFIX.matches(it) })
+        if (open && words.size > 1) {
+            val last = words.last()
+            var head = words.dropLast(1)
+            // "exampleton pa 16": the state before the digits
+            if (ZIP_PREFIX.matches(last) && head.size > 1 && idx.normalizer.t.states[head.last()] == idx.state) head = head.dropLast(1)
+            val town = head.joinToString(" ")
+            val tk = idx.normalizer.placeKey(town)
+            if (idx.isKnownPlace(tk)) {
+                if (ZIP_PREFIX.matches(last)) return Reading(p.copy(city = town, cityKey = tk, state = p.state ?: idx.state), zipPrefix = last)
+                if (p.state == null && idx.normalizer.t.states.any { (name, code) -> code == idx.state && name.startsWith(last) }) {
+                    return Reading(p.copy(city = town, cityKey = tk, state = idx.state))
+                }
+            }
+        }
+        val noTown = p.copy(city = null, cityKey = null)
+        return if (open && idx.placesBeginning(key).isNotEmpty()) Reading(noTown, townPrefix = key) else Reading(noTown)
+    }
+
+    /**
+     * The typed number: [text] as the parser reads it ("12a", "5 1/2", "501-503"), [whole] its leading whole number, [typed]
+     * as it was typed ("12A"), [engine] the engine's reading of the first word ("5" of "5 1/2"; the number of every
+     * house the engine located).
+     */
+    private class Number(val text: String, val whole: String, val typed: String, val engine: String?)
+
+    /** How [hn] was written in [input] (its case), else [hn]. */
+    private fun typedForm(input: String, hn: String): String =
+        Regex("(?<![A-Za-z0-9])" + Regex.escape(hn) + "(?![A-Za-z0-9])", RegexOption.IGNORE_CASE).find(input)?.value ?: hn
+
+    /**
+     * A number row: the house the engine located ([row]) or the lookup's answer ([hit]; [street] the street row it was
+     * looked along), its street match ([AddressOrder]), where it is, whether it is an exact point of the number as typed,
+     * whether it stands for the leading whole number ([whole]: then estimated), the number of the house it is ([house]),
+     * its street key and ZIP.
+     */
+    private class Found(
+        val row: SearchResult?, val hit: AddressHit?, val street: SearchResult?, val match: Int, val lat: Double, val lon: Double,
+        val point: Boolean, val whole: Boolean, val house: String, val key: String, val zip: String?,
+    ) {
+        val exact: Boolean get() = point && !whole
+    }
+
+    private fun found(h: AddressHit, street: SearchResult?, match: Int) =
+        Found(null, h, street, match, h.lat, h.lon, h.accuracy == "point", h.baseNumberOf != null, h.houseNumber!!, h.streetKey, h.zip)
+
+    /** The lookup's street match ([AddressHit.match]) as [AddressOrder] ranks it. */
+    private fun matchOf(match: String): Int = when (match) {
+        "exact_key", "highway_alternative" -> 0
+        "core_key" -> 1
+        else -> NEAR_SPELLING
+    }
+
+    /** A street row's own keys: its join key and the keys of its other names (not the search pack's derived ones). */
+    private fun ownKeys(idx: AddressIndex, row: SearchResult, shape: (SearchResult) -> StreetShape?): List<String> {
+        val s = shape(row) ?: return listOf(idx.normalizer.streetKey(row.address?.streetName ?: row.title))
+        return (listOf(s.addrKey ?: idx.normalizer.streetKey(s.name)) + s.altKeys.map { idx.normalizer.streetKey(it) }).filter { it.isNotEmpty() }
+            .ifEmpty { listOf("") }
+    }
+
+    /** How a street row stands to the typed key ([AddressIndex.streetMatch], its closest own key), or null: another street. */
+    private fun keyMatch(idx: AddressIndex, typedKey: String, row: SearchResult, shape: (SearchResult) -> StreetShape?): Int? =
+        ownKeys(idx, row, shape).mapNotNull { idx.streetMatch(typedKey, it) }.minOrNull()
+
+    /**
+     * How the street of a house the engine located ([row]) stands to the typed key, with the key the house is known by: its
+     * own keys ([keyMatch]; then its join key), else the typed street's key when a range or point of that street with the
+     * house's number [hn] lies along the row's line ([AddressIndex.alongStreet]: one road under two spellings, the census's
+     * "Example Flynn Rd" along OSM's "Example Flinn Road"); null: another street.
+     */
+    private fun onTypedStreet(idx: AddressIndex, typedKey: String, row: SearchResult, hn: String, shape: (SearchResult) -> StreetShape?): Pair<Int, String>? {
+        keyMatch(idx, typedKey, row, shape)?.let { return it to ownKeys(idx, row, shape)[0] }
+        val s = shape(row) ?: return null
+        return hitsAlong(idx, row.id, hn, s).mapNotNull { h -> idx.streetMatch(typedKey, h.streetKey)?.let { it to h.streetKey } }.minByOrNull { it.first }
+    }
+
+    /** One house once: the same number within [AddressOrder.SAME_HOUSE_M], or a point and an estimate of one street family within [AddressOrder.SAME_FAMILY_M]. */
+    private fun sameHouse(idx: AddressIndex, a: Found, b: Found): Boolean {
+        if (a.house != b.house) return false
+        val m = Geo.haversineKm(a.lat, a.lon, b.lat, b.lon) * 1000.0
+        return m <= AddressOrder.SAME_HOUSE_M || (a.exact != b.exact && m <= AddressOrder.SAME_FAMILY_M && idx.streetMatch(a.key, b.key) != null)
+    }
+
+    /**
+     * [rows] with one row per house ([sameHouse]): a point before an estimate, of two of one kind the engine's row, else
+     * the first gathered; the leading whole number's rows only when no row has the number as typed.
+     */
+    private fun oneHouseOnce(idx: AddressIndex, rows: List<Found>): List<Found> {
+        val typed = rows.filter { !it.whole }
+        val kept = ArrayList<Found>()
+        for (f in typed.ifEmpty { rows }.sortedWith(compareBy({ if (it.exact) 0 else 1 }, { if (it.row != null) 0 else 1 }))) {
+            if (kept.none { sameHouse(idx, it, f) }) kept += f
+        }
+        return kept
+    }
+
+    /** The row shown for [f]: the engine's row, else the lookup's answer; titled with the number as typed and estimated for the whole number. */
+    private fun rowOf(f: Found, number: Number, user: LatLon?): SearchResult {
+        f.row?.let { row ->
+            if (!f.whole) return row
+            val name = row.address?.streetName ?: row.title
+            return row.copy(title = "${number.typed} $name", address = AddressInfo(number.typed, name, AddressInfo.Accuracy.INTERPOLATED, null, false))
+        }
+        val h = f.hit!!
+        val name = if (f.street != null && h.alongName == AddressIndex.NAME_OWN) f.street.title else h.street
+        return toResult(if (f.whole) h.copy(houseNumber = number.typed, accuracy = "interpolated") else h, user, name)
+    }
+
+    private fun kmFrom(user: LatLon?, lat: Double, lon: Double): Double? = user?.let { Geo.haversineKm(it.lat, it.lon, lat, lon) }
 
     /**
      * Item 55: the town or ZIP typed ([parsed]): the municipalities it is or whose mail it takes ([served],
@@ -162,23 +372,22 @@ class SearchService(
     private fun lineM(s: StreetShape, lat: Double, lon: Double): Double = AlongStreet.nearest(s.lines, lat, lon)?.get(0) ?: Double.MAX_VALUE
 
     /**
-     * Item 55: [r] with the answer along the street it shows ([alongStreet]): first, or after the engine's rows when a
-     * typed town did not match it (localityMatch false); null without one, or when it is a house the engine located
-     * ([shown]). Titled with the street row's name when the answer is under the street's own name, else with the data's
-     * (so that "12 N Main St" or "120 Example Flynn Rd" says where the number was found).
+     * Item 55, no town typed: [r] with the answer along the street it shows for number [hn] ([alongStreet]) first, and that
+     * answer; null without one, or when it is a house the engine located ([shown]). Titled with the street row's name when
+     * the answer is under the street's own name, else with the data's (so that "12 N Main St" or "120 Example Flynn Rd"
+     * says where the number was found); localityMatch null.
      */
     private fun alongFirst(
-        idx: AddressIndex, r: SearchResponse, user: LatLon?, typed: Typed?, lim: Int, t0: Long,
-        shape: (SearchResult) -> StreetShape?, shown: (AddressHit, SearchResult?) -> Boolean,
+        idx: AddressIndex, r: SearchResponse, user: LatLon?, lim: Int, t0: Long,
+        shape: (SearchResult) -> StreetShape?, shown: (AddressHit, SearchResult?) -> Boolean, hn: String,
         only: ((SearchResult) -> Boolean)? = null,
-    ): SearchResponse? {
-        val (hit, row, match) = alongStreet(idx, r, user, typed, shape, only) ?: return null
+    ): Pair<SearchResponse, AddressHit>? {
+        val (hit, row, _) = alongStreet(idx, r, user, null, shape, hn, only) ?: return null
         if (shown(hit, row)) return null
         val kept = r.results.take(lim - 1)
         val name = if (hit.alongName == AddressIndex.NAME_OWN) row.title else hit.street
-        val first = match != false
-        val res = toResult(hit, user, name).let { it.copy(address = it.address?.copy(localityMatch = match), score = scoreOf(it, first, kept)) }
-        return r.copy(results = if (first) listOf(res) + kept else kept + res, ms = Py.round(r.ms + (System.nanoTime() - t0) / 1e6, 2))
+        val res = toResult(hit, user, name).let { it.copy(address = it.address?.copy(localityMatch = null), score = scoreOf(it, true, kept)) }
+        return r.copy(results = listOf(res) + kept, ms = Py.round(r.ms + (System.nanoTime() - t0) / 1e6, 2)) to hit
     }
 
     /** The address result's score on the engine's scale (see the class comment). */
@@ -190,8 +399,8 @@ class SearchService(
     }
 
     /**
-     * Item 55: the house number of [r] along the street it shows where the search is ranked: the answer, that street's
-     * row, and the localityMatch to show (null with no town typed; with one, true when the street's municipality is one
+     * Item 55: house number [hn] along the street [r] shows where the search is ranked: the answer, that street's row,
+     * and whether it is in the typed town (null with no town typed; with one, true when the street's municipality is one
      * the typed place serves or the answer is filed under it, else false); or null.
      *
      * The street rows looked at: those (not an any_word match: a street that only shares a word with the query) with the
@@ -204,8 +413,7 @@ class SearchService(
      * [ALONG_MAX_PIECES] looked along in all (the street included), a piece shorter than [ALONG_STUB_M] passed through
      * without being looked along or counted (audit F57). [only]: the street rows that may be looked along (case A of
      * [withAddress]). With a town or ZIP typed, the
-     * rows in the typed place ([inPlace]), nearest the place named first (none: null, the lookup's answer as before;
-     * the nearest located: null), [ALONG_MAX_STREETS] at most, each looked along (a borough's own piece of the road need
+     * rows in the typed place ([inPlace]), nearest the place named first (none: null; the nearest located: null), [ALONG_MAX_STREETS] at most, each looked along (a borough's own piece of the road need
      * not join the township's piece its postal town serves): the answer of the nearest row with one, which only a row
      * joined to that row's street or in its municipality may beat (a match of the typed town first), never a road of the
      * name in another of the town's municipalities for a closer name. Of a street's answers: the
@@ -214,10 +422,9 @@ class SearchService(
      * the street's point without it).
      */
     private fun alongStreet(
-        idx: AddressIndex, r: SearchResponse, user: LatLon?, typed: Typed?, shape: (SearchResult) -> StreetShape?,
+        idx: AddressIndex, r: SearchResponse, user: LatLon?, typed: Typed?, shape: (SearchResult) -> StreetShape?, hn: String,
         only: ((SearchResult) -> Boolean)? = null,
     ): Triple<AddressHit, SearchResult, Boolean?>? {
-        val hn = r.houseNumber ?: return null
         val streets = r.results.filter { it.kind == SearchResult.Kind.STREET && it.address != null && it.tier != "any_word" }
         val tier = streets.firstOrNull()?.tier
         val same = streets.filter { it.tier == tier && (only == null || only(it)) }
@@ -450,6 +657,15 @@ class SearchService(
         const val ALONG_SAME_HOUSE_M = 200.0
         const val ALONG_LINE_STEP_M = 25.0
         private const val ALONG_CACHE = 64
+
+        /** How many answers of the lookup by name are read in a typed town or ZIP (every place of the name answers). */
+        const val RESOLVE_LIMIT = 20
+
+        /** The street match of a near spelling or another name along the street ([AddressOrder]: after the key and the core). */
+        private const val NEAR_SPELLING = 2
+
+        /** The beginning of a ZIP typed after a town: 1 to 4 digits. */
+        private val ZIP_PREFIX = Regex("[0-9]{1,4}")
 
         fun open(searchDb: String, addressesDb: String?): SearchService {
             val eng = SearchEngine(searchDb, addressesDb)
