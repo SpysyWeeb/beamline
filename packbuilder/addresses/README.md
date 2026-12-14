@@ -157,9 +157,12 @@ VIEW address_rows(id, hn, street, street_key, unit, city, municipality, zip, cou
   ('North Main Street' and 'N Main St' -> `n main st`; 'PA 8', 'State Route 8', 'SR 0008' -> `sr 8`).
   `street_core` drops leading/trailing directionals and the trailing type (`main`), for loose matching.
 - `hn` is canonical: lower-case letter suffix without space ('123a'), ranges '123-125', fractions '123 1/2'.
-- `city` is the source's city when it has one (OSM `addr:city`, NAD `Post_City`), else the most
-  common source city of the row's ZIP (`city_src='zip'`), else the municipality.
-- `municipality` is the TIGER/Line 2026 county subdivision (township, borough, city) the point lies in.
+- `city` is the row's mail town when a postal field gives one (OSM `addr:city`, NAD `Post_City`; a
+  municipality field never does), else the most common of those towns among the points of the row's ZIP
+  (`city_src='zip'`), else empty (`city`, `city_key` and `city_src` NULL; the app then shows the municipality).
+- `municipality` is the TIGER/Line 2026 county subdivision (township, borough, city) the point lies in; for a
+  TIGER range, the one its edge's middle vertex lies in, else the one that holds the largest share of the edge's
+  length, else the nearest within 200 m.
 - `source`: `osm` (OSM point, node/way/relation), `nad` (NAD point that OSM lacks), `scranton911`
   (Scranton 911 point that neither has); in `ranges`: `tiger` or `osm` (addr:interpolation).
 - `zip_src`: `source`, `nad` / `scranton911` (OSM point matched to such a point), `tiger_street` / `tiger_edge`

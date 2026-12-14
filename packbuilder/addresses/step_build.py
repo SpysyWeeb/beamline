@@ -69,7 +69,7 @@ CREATE TABLE localities (
   zip TEXT,                 -- 5-digit ZIP or NULL
   city TEXT,                -- city / postal city as written by the source, else derived (see city_src)
   city_key TEXT,            -- normalize.place_key(city)
-  city_src TEXT,            -- 'source' | 'zip' (most common city of this ZIP) | 'municipality'
+  city_src TEXT,            -- 'source' | 'zip' (most common city of this ZIP); NULL with no city
   municipality TEXT,        -- TIGER county subdivision name (township, borough, city)
   muni_key TEXT,
   county_fips TEXT NOT NULL -- 5-digit county FIPS
@@ -185,13 +185,14 @@ def nad_unit(r):
 
 
 def load_nad_rows(db):
-    """NAD rows in the generic extra-source shape (hn, street, unit, city, zip, lon, lat, id)."""
+    """NAD rows in the generic extra-source shape (hn, street, unit, city, zip, lon, lat, id). The town is the
+    mail town (Post_City) only: the municipality field (Inc_Muni) never stands in for it."""
     con = sqlite3.connect(db)
     con.row_factory = sqlite3.Row
     out = []
     for r in con.execute("SELECT * FROM nad"):
         out.append({"id": r["UUID"], "hn": nad_hn(r), "street": nad_street(r), "unit": nad_unit(r),
-                    "city": city_ok(r["Post_City"]) or city_ok(r["Inc_Muni"]), "zip": r["Zip_Code"],
+                    "city": city_ok(r["Post_City"]), "zip": r["Zip_Code"],
                     "lon": r["Longitude"], "lat": r["Latitude"]})
     con.close()
     return out
@@ -200,6 +201,37 @@ def load_nad_rows(db):
 def city_ok(c):
     """Source city, or None for placeholders ('Not stated'), digits-only values ('19428'); 'Franklin, PA' -> 'Franklin'."""
     return source_city(c, STATE)
+
+
+def zip_towns(pts):
+    """The town of each ZIP: the most common town among the points of that ZIP. A point's town comes only from a
+    postal field (the map's addr:city, the federal Post_City, a layer's own postal town), so a municipality
+    name is never counted."""
+    zc = collections.defaultdict(collections.Counter)
+    for p in pts:
+        if p["zip"] and p["city"]:
+            zc[p["zip"]][p["city"].strip().title() if p["city"].isupper() else p["city"].strip()] += 1
+    return {z: c.most_common(1)[0][0] for z, c in zc.items()}
+
+
+def make_locality(zip_city, cs_by_geoid, loc_rows):
+    """locality(zip, town, town source, county subdivision, county) -> the id of its row of the localities table,
+    appended to loc_rows when it is new. A row without a town of its own takes its ZIP's town; with none, it has
+    no town (city, city_key and city_src empty): the municipality never stands in for it."""
+    loc_ids = {}
+
+    def locality(z, city, city_src, cous, cf):
+        muni = cs_by_geoid[cous][1] if cous in cs_by_geoid else None
+        if not city and z and z in zip_city:
+            city, city_src = zip_city[z], "zip"
+        key = (z, city, muni, cf)
+        lid = loc_ids.get(key)
+        if lid is None:
+            lid = loc_ids[key] = len(loc_rows) + 1
+            loc_rows.append((lid, z, city, place_key(city) if city else None, city_src if city else None,
+                             muni, place_key(muni) if muni else None, cf))
+        return lid
+    return locality
 
 
 def write_slim(full: Path, slim: Path) -> None:
@@ -468,31 +500,10 @@ def main():
         stats["points_without_zip"] = sum(1 for p in pts if not p["zip"])
         print(f"[build] ZIP fill done ({time.time() - t0:.0f}s)", flush=True)
 
-        # postal city per ZIP: most common source city among points with that ZIP
-        zc = collections.defaultdict(collections.Counter)
-        for p in pts:
-            if p["zip"] and p["city"]:
-                zc[p["zip"]][p["city"].strip().title() if p["city"].isupper() else p["city"].strip()] += 1
-        zip_city = {z: c.most_common(1)[0][0] for z, c in zc.items()}
-
         # ------------------------------------------------ localities and streets
-        loc_ids, street_ids = {}, {}
+        street_ids = {}
         loc_rows, street_rows = [], []
-
-        def locality(z, city, city_src, cous, cf):
-            muni = cs_by_geoid[cous][1] if cous in cs_by_geoid else None
-            if not city:
-                if z and z in zip_city:
-                    city, city_src = zip_city[z], "zip"
-                elif muni:
-                    city, city_src = muni, "municipality"
-            key = (z, city, muni, cf)
-            lid = loc_ids.get(key)
-            if lid is None:
-                lid = loc_ids[key] = len(loc_rows) + 1
-                loc_rows.append((lid, z, city, place_key(city) if city else None, city_src if city else None,
-                                 muni, place_key(muni) if muni else None, cf))
-            return lid
+        locality = make_locality(zip_towns(pts), cs_by_geoid, loc_rows)
 
         def street_id(name, k, lid, lat, lon):
             key = (name, lid)

@@ -17,9 +17,9 @@ import numpy as np
 import shapefile
 
 from common import SOURCES, STATE_INFO, STATE_KEY, WORK, Step, dl_file, file_mb
-from addrlib.geo import encode_line
+from addrlib.geo import decode_line, encode_line
 from addrlib.normalize import house_number, street_key
-from geoassign import assign, load_cousubs
+from geoassign import assign, assign_lines, load_cousubs
 
 
 def main():
@@ -71,12 +71,15 @@ def main():
                     rows.append((tlid, side, name, k, ha, hb, a, b, rec[f"PARITY{side}"] or None,
                                  rec[f"ZIP{side}"] or None, rec[f"PLUS4{side}"] or None))
             con.executemany("INSERT INTO ranges VALUES (?,?,?,?,?,?,?,?,?,?,?)", rows)
-        # municipality of each edge by its middle vertex
+        # municipality of each edge: the one its middle vertex lies in; else the one that holds the largest share
+        # of its length, else the nearest within 200 m (geoassign.assign_lines)
         tl = list(edges)
         lon = np.array([edges[t][4] for t in tl])
         lat = np.array([edges[t][5] for t in tl])
         cs = load_cousubs()
         mi = assign(cs, lon, lat)
+        miss = np.flatnonzero(mi < 0)
+        mi[miss] = assign_lines(cs, [decode_line(edges[tl[i]][3]) for i in miss])
         con.executemany("INSERT INTO edges VALUES (?,?,?,?,?,?,?,?)",
                         [(t, edges[t][0], cs[mi[i]][0] if mi[i] >= 0 else None, edges[t][1], edges[t][2],
                           edges[t][3], edges[t][4], edges[t][5]) for i, t in enumerate(tl)])

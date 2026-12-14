@@ -13,6 +13,7 @@ from shapely.geometry import shape
 from common import KX, SOURCES, dl_file
 
 M_PER_DEG = 111_320.0
+LINE_NEAREST_M = 200.0  # assign_lines: an edge in no polygon takes the nearest one within this distance
 
 
 def to_xy(lon, lat):
@@ -54,5 +55,31 @@ def assign(polys, lon, lat):
     tree = shapely.STRtree([p[-1] for p in polys])
     pi, gi = tree.query(pts, predicate="within")
     res = np.full(len(pts), -1, dtype=np.int64)
-    res[pi] = gi  # a point on a shared border gets one of the two
+    res[pi] = gi  # a point on a shared border is within neither: -1
+    return res
+
+
+def assign_lines(polys, lines):
+    """Index into polys for each line (one list of (lon, lat) per line), -1 if none: the polygon that holds the
+    largest share of the line's length; with none, the nearest within LINE_NEAREST_M metres. For a street edge whose
+    middle vertex lies in no polygon (on a shared border, `assign` finds none)."""
+    res = np.full(len(lines), -1, dtype=np.int64)
+    if not len(lines):
+        return res
+    geoms = np.array([shapely.LineString(np.column_stack(to_xy([p[0] for p in ln], [p[1] for p in ln])))
+                      for ln in lines], dtype=object)
+    shapes = np.array([p[-1] for p in polys], dtype=object)
+    tree = shapely.STRtree(shapes)
+    li, pi = tree.query(geoms, predicate="intersects")
+    if len(li):
+        inside = shapely.length(shapely.intersection(geoms[li], shapes[pi]))
+        order = np.lexsort((-inside, li))  # per line, the longest share first
+        first = np.ones(len(order), dtype=bool)
+        first[1:] = li[order][1:] != li[order][:-1]
+        best = order[first & (inside[order] > 0)]
+        res[li[best]] = pi[best]
+    rest = np.flatnonzero(res < 0)
+    if len(rest):
+        ri, pi = tree.query_nearest(geoms[rest], max_distance=LINE_NEAREST_M / M_PER_DEG, all_matches=False)
+        res[rest[ri]] = pi
     return res
