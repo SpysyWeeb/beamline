@@ -69,6 +69,10 @@ working set). The 8.5 GB national NAD text file (`files.nad_txt`, fetched with 4
 resumable range requests) is in no state's file list, so `step_download.py --only nad`
 fetches nothing; a state would need `nad_txt` in its `extra_files`.
 
+The osm step puts the point of an address taken from a building outline at the outline's
+centre of area, and its metrics' `pin_check` counts, for a seeded 2,000 of those outlines,
+how many points lie inside their own outline and within 10 m of it (`n`, `inside`, `within_10m`).
+
 ### The state, its files and the lock file
 
 The state's facts come from the state table every builder reads,

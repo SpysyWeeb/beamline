@@ -11,38 +11,78 @@ Reads the state's extract, e.g. data/osm/pennsylvania-261114.osm.pbf (waits unti
   3. the outer member ways of the address relations, for their centroids.
 Each point is then assigned a county (Census cartographic boundary) and a
 county subdivision (TIGER COUSUB). Output: <data>/work/osm_<state>.sqlite (common.py: the state, the folders)
+The metrics' "pin_check" counts, of a seeded sample of the closed ways with a house number, how many
+centres lie inside their own outline and within 10 m of it (PinCheck).
 """
 from __future__ import annotations
 
+import math
+import random
 import sqlite3
 import time
 
 import numpy as np
 import osmium
+import shapely
 
 from common import STATE_KEY, WORK, Step, file_mb, wait_for_osm, MAX_THREADS
-from geoassign import assign, load_counties, load_cousubs
+from geoassign import M_PER_DEG, assign, load_counties, load_cousubs
 
 ADDR_KEYS = ("addr:housenumber", "addr:street", "addr:place", "addr:unit", "addr:city",
              "addr:postcode", "addr:state", "addr:flats")
+PIN_CHECK_N = 2000
+PIN_CHECK_SEED = 1
 
 
 def centroid(coords):
-    """Polygon centroid for a closed ring, else vertex mean. coords: [(lon, lat)]."""
+    """Polygon centroid for a closed ring, else vertex mean. coords: [(lon, lat)].
+    The ring's corners are taken relative to its first corner: on whole degrees the products of the
+    area sums are near 3,200 and floating-point rounding swamps the small differences that matter."""
     if len(coords) >= 4 and coords[0] == coords[-1]:
-        kx = np.cos(np.radians(coords[0][1]))
+        lon0, lat0 = coords[0]
+        kx = np.cos(np.radians(lat0))
         a = cx = cy = 0.0
         for (x0, y0), (x1, y1) in zip(coords[:-1], coords[1:]):
-            x0 *= kx
-            x1 *= kx
+            x0 = (x0 - lon0) * kx
+            x1 = (x1 - lon0) * kx
+            y0 -= lat0
+            y1 -= lat0
             c = x0 * y1 - x1 * y0
             a += c
             cx += (x0 + x1) * c
             cy += (y0 + y1) * c
         if abs(a) > 1e-14:
-            return (cx / (3 * a)) / kx, cy / (3 * a)
+            return lon0 + (cx / (3 * a)) / kx, lat0 + cy / (3 * a)
     n = len(coords)
     return sum(c[0] for c in coords) / n, sum(c[1] for c in coords) / n
+
+
+class PinCheck:
+    """The step's check of its own outline centres: a seeded sample of up to PIN_CHECK_N closed ways
+    (reservoir sampling, so that only the sample is kept), each stored centre measured against its own
+    outline by shapely in metres (0 inside). counts() gives counts only."""
+
+    def __init__(self, n=PIN_CHECK_N, seed=PIN_CHECK_SEED):
+        self.n, self.rng, self.seen, self.kept = n, random.Random(seed), 0, []
+
+    def add(self, coords, lon, lat):
+        self.seen += 1
+        if len(self.kept) < self.n:
+            self.kept.append((coords, lon, lat))
+        else:
+            j = self.rng.randrange(self.seen)
+            if j < self.n:
+                self.kept[j] = (coords, lon, lat)
+
+    def counts(self):
+        inside = within = 0
+        for coords, lon, lat in self.kept:
+            k = math.cos(math.radians(lat)) * M_PER_DEG
+            d = shapely.Polygon([((x - lon) * k, (y - lat) * M_PER_DEG) for x, y in coords]).distance(
+                shapely.Point(0.0, 0.0))
+            inside += d == 0
+            within += d <= 10
+        return {"n": len(self.kept), "inside": inside, "within_10m": within}
 
 
 def pool():
@@ -76,6 +116,7 @@ def main():
         rows = []
         interp = []
         nodes_hn = {}
+        pins = PinCheck()
         fp = (osmium.FileProcessor(str(pbf), osmium.osm.NODE | osmium.osm.WAY, thread_pool=pool())
               .with_locations()
               .with_filter(osmium.filter.KeyFilter("addr:housenumber", "addr:interpolation")))
@@ -93,6 +134,8 @@ def main():
                 if "addr:housenumber" in o.tags:
                     lon, lat = centroid(coords)
                     rows.append(("w", o.id, tagdict(o), lon, lat, "building" in o.tags))
+                    if len(coords) >= 4 and coords[0] == coords[-1]:
+                        pins.add(coords, lon, lat)
                 if "addr:interpolation" in o.tags and len(coords) >= 2:
                     interp.append((o.id, o.tags.get("addr:interpolation"), tagdict(o),
                                    o.nodes[0].ref, o.nodes[-1].ref, coords))
@@ -163,6 +206,7 @@ def main():
             "pbf": pbf.name, "objects_with_housenumber": len(rows),
             "by_type": {t: sum(1 for r in rows if r[0] == t) for t in "nwr"},
             "inside_state_counties": n_in, "interpolation_ways": len(interp),
+            "pin_check": pins.counts(),
             "pass_s": [round(t1 - t0), round(t2 - t1), round(t3 - t2), round(t4 - t3)],
             "work_db_mb": file_mb(db),
         })
