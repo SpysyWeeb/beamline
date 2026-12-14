@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from addrlib.geo import encode_line, decode_line, interpolate, haversine_m  # noqa: E402
 from addrlib.normalize import (street_key, street_core, house_number, place_key, zip_parts,  # noqa: E402
                                highway_alternatives, unit_text, key_variants, fix_type_typo,
-                               source_city, is_placeholder_housenumber)
+                               source_city, is_placeholder_housenumber, tables)
 from addrlib.parser import parse  # noqa: E402
 from addrlib.lookup import AddressIndex, osa_distance  # noqa: E402
 
@@ -102,6 +102,10 @@ class StreetKeys(unittest.TestCase):
         self.assertEqual(unit_text("Apt.", "4B"), "apt 4b")
         self.assertEqual(unit_text("Suite", "200"), "ste 200")
 
+    def test_the_table_version_is_2(self):
+        # every address file carries this number, and a released app refuses a file whose number is not its own
+        self.assertEqual(tables().raw["version"], 2)
+
 
 class Parser(unittest.TestCase):
     places = {"erie", "state college", "spring city", "pittsburgh", "gibsonia", "wexford", "lower burrell"}
@@ -128,10 +132,72 @@ class Parser(unittest.TestCase):
         self.check("123 A St Erie", house_number="123", street_key="a st", city_key="erie")
         self.check("123 N Main St", house_number="123", street_key="n main st")
 
-    def check(self, text, **want):
-        got = parse(text, self.places)
+    def check(self, text, known=None, **want):
+        got = parse(text, self.places if known is None else known)
         for k, v in want.items():
             self.assertEqual(got[k], v, f"{text!r}: {k} = {got[k]!r}, want {v!r}")
+
+    # made-up places; 'washington' and 'indiana' stand for towns named like a state, 'pa' for a place keyed like
+    # a state's code (packs have one)
+    made_up = {"exampleton", "washington", "indiana", "pa"}
+
+    def check_made_up(self, text, **want):
+        self.check(text, self.made_up, **want)
+
+    def test_a_zip_plus_four_at_the_end(self):
+        for text in ("626 example st exampleton pa 99999-1011", "626 example st exampleton pa 99999 1011"):
+            self.check_made_up(text, street_key="example st", city_key="exampleton", state="pa", zip="99999",
+                               zip4="1011")
+        # four digits that do not end the input are the house number of a locality-first address
+        self.check_made_up("exampleton pa 99999 1234 example st", house_number="1234", street_key="example st",
+                           city_key="exampleton", zip="99999", zip4=None)
+
+    def test_a_country_at_the_end_is_dropped(self):
+        for country in ("usa", "us", "u.s.", "u.s.a.", "united states", "united states of america"):
+            self.check_made_up(f"626 example st exampleton pa {country}", street_key="example st",
+                               city_key="exampleton", state="pa", zip=None)
+
+    def test_a_unit_after_the_number_is_set_aside(self):
+        for typed, unit in (("apt 4", "apt 4"), ("apartment 4", "apt 4"), ("unit 4", "unit 4"), ("ste 4", "ste 4"),
+                            ("suite 4", "ste 4"), ("# 4", "# 4"), ("fl 2", "fl 2"), ("floor 2", "fl 2"),
+                            ("lot 12", "lot 12"), ("bldg 3", "bldg 3"), ("building 3", "bldg 3"), ("rm 5", "rm 5"),
+                            ("room 5", "rm 5"), ("trlr 7", "trlr 7")):
+            self.check_made_up(f"626 example st {typed} exampleton pa", house_number="626", street_key="example st",
+                               unit=unit, city_key="exampleton", state="pa")
+        # at the end: after the street, the town, the ZIP or the state
+        self.check_made_up("626 example st apt 4", street_key="example st", unit="apt 4", city_key=None)
+        self.check_made_up("626 example st exampleton apt 4", street_key="example st", unit="apt 4",
+                           city_key="exampleton")
+        self.check_made_up("626 example st exampleton pa 99999 apt 4", street_key="example st", unit="apt 4",
+                           city_key="exampleton", state="pa", zip="99999")
+        self.check_made_up("626 example st exampleton 99999 apt 4", street_key="example st", unit="apt 4",
+                           city_key="exampleton", zip="99999")
+        self.check_made_up("626 example st exampleton pa apt 4", street_key="example st", unit="apt 4",
+                           city_key="exampleton", state="pa")
+        # 'fl' before a ZIP is the state, not a floor
+        self.check_made_up("626 example st exampleton fl 99999", street_key="example st", unit=None,
+                           city_key="exampleton", state="fl", zip="99999")
+
+    def test_a_state_code_that_is_also_a_street_type(self):
+        self.check_made_up("12 example ct", street_key="example ct", state=None)
+        self.check_made_up("12 example st ct", street_key="example st", state="ct")
+        self.check_made_up("12 example ln exampleton ct", street_key="example ln", city_key="exampleton", state="ct")
+        # a street named like a place: the place is the street's own name, not a town before the code
+        self.check_made_up("12 exampleton ct", street_key="exampleton ct", state=None)
+
+    def test_a_state_name_that_is_also_a_known_town(self):
+        self.check_made_up("363 example ridge rd washington", street_key="example rdg rd", city_key="washington",
+                           state=None)
+        self.check_made_up("5 example st exampleton indiana", street_key="example st", city_key="exampleton",
+                           state="in")
+        self.check_made_up("200 example st ohio", street_key="example st", state="oh")
+        # only a state's name: its code stays the state though a place has that key
+        self.check_made_up("exampleton pa 99999", street=None, city_key="exampleton", state="pa", zip="99999")
+
+    def test_numbers_with_a_letter_a_fraction_or_a_range(self):
+        self.check_made_up("12a example st", house_number="12a", street_key="example st")
+        self.check_made_up("5 1/2 example st", house_number="5 1/2", street_key="example st")
+        self.check_made_up("501-503 n 3rd st", house_number="501-503", street_key="n 3rd st")
 
     def test_examples(self):
         self.check("123 n main st apt 4, erie pa 16501", house_number="123", street_key="n main st",

@@ -82,8 +82,14 @@ class AddressUnitTest {
         assertEquals(2, AddressNormalizer.osaDistance("main", "elm", 1))
     }
 
-    private fun check(text: String, vararg want: Pair<String, String?>) {
-        val got: ParsedAddress = parser.parse(text, places)
+    // made-up places; "washington" and "indiana" stand for towns named like a state, "pa" for a place keyed like
+    // a state's code (packs have one)
+    private val madeUp = setOf("exampleton", "washington", "indiana", "pa")
+
+    private fun checkMadeUp(text: String, vararg want: Pair<String, String?>) = check(text, *want, known = madeUp)
+
+    private fun check(text: String, vararg want: Pair<String, String?>, known: Set<String> = places) {
+        val got: ParsedAddress = parser.parse(text, known)
         val m = mapOf("house_number" to got.houseNumber, "street" to got.street, "street_key" to got.streetKey,
             "unit" to got.unit, "city" to got.city, "city_key" to got.cityKey, "state" to got.state, "zip" to got.zip,
             "zip4" to got.zip4, "zip_invalid" to got.zipInvalid)
@@ -124,6 +130,74 @@ class AddressUnitTest {
         check("123 St Clair Ave Erie", "street_key" to "saint clair ave", "city_key" to "erie")
         check("12345 Main St", "house_number" to "12345", "zip" to null)
         check("100 Park Ridge Rd State College PA", "street_key" to "park rdg rd", "city_key" to "state college")
+    }
+
+    @Test
+    fun aZipPlusFourAtTheEnd() {
+        for (text in listOf("626 example st exampleton pa 99999-1011", "626 example st exampleton pa 99999 1011")) {
+            checkMadeUp(text, "street_key" to "example st", "city_key" to "exampleton", "state" to "pa", "zip" to "99999",
+                "zip4" to "1011")
+        }
+        // four digits that do not end the input are the house number of a locality-first address
+        checkMadeUp("exampleton pa 99999 1234 example st", "house_number" to "1234", "street_key" to "example st",
+            "city_key" to "exampleton", "zip" to "99999", "zip4" to null)
+    }
+
+    @Test
+    fun aCountryAtTheEndIsDropped() {
+        for (country in listOf("usa", "us", "u.s.", "u.s.a.", "united states", "united states of america")) {
+            checkMadeUp("626 example st exampleton pa $country", "street_key" to "example st", "city_key" to "exampleton",
+                "state" to "pa", "zip" to null)
+        }
+    }
+
+    @Test
+    fun aUnitAfterTheNumberIsSetAside() {
+        for ((typed, unit) in listOf("apt 4" to "apt 4", "apartment 4" to "apt 4", "unit 4" to "unit 4", "ste 4" to "ste 4",
+            "suite 4" to "ste 4", "# 4" to "# 4", "fl 2" to "fl 2", "floor 2" to "fl 2", "lot 12" to "lot 12",
+            "bldg 3" to "bldg 3", "building 3" to "bldg 3", "rm 5" to "rm 5", "room 5" to "rm 5", "trlr 7" to "trlr 7")
+        ) {
+            checkMadeUp("626 example st $typed exampleton pa", "house_number" to "626", "street_key" to "example st",
+                "unit" to unit, "city_key" to "exampleton", "state" to "pa")
+        }
+        // at the end: after the street, the town, the ZIP or the state
+        checkMadeUp("626 example st apt 4", "street_key" to "example st", "unit" to "apt 4", "city_key" to null)
+        checkMadeUp("626 example st exampleton apt 4", "street_key" to "example st", "unit" to "apt 4", "city_key" to "exampleton")
+        checkMadeUp("626 example st exampleton pa 99999 apt 4", "street_key" to "example st", "unit" to "apt 4",
+            "city_key" to "exampleton", "state" to "pa", "zip" to "99999")
+        checkMadeUp("626 example st exampleton 99999 apt 4", "street_key" to "example st", "unit" to "apt 4",
+            "city_key" to "exampleton", "zip" to "99999")
+        checkMadeUp("626 example st exampleton pa apt 4", "street_key" to "example st", "unit" to "apt 4",
+            "city_key" to "exampleton", "state" to "pa")
+        // 'fl' before a ZIP is the state, not a floor
+        checkMadeUp("626 example st exampleton fl 99999", "street_key" to "example st", "unit" to null,
+            "city_key" to "exampleton", "state" to "fl", "zip" to "99999")
+    }
+
+    @Test
+    fun aStateCodeThatIsAlsoAStreetType() {
+        checkMadeUp("12 example ct", "street_key" to "example ct", "state" to null)
+        checkMadeUp("12 example st ct", "street_key" to "example st", "state" to "ct")
+        checkMadeUp("12 example ln exampleton ct", "street_key" to "example ln", "city_key" to "exampleton", "state" to "ct")
+        // a street named like a place: the place is the street's own name, not a town before the code
+        checkMadeUp("12 exampleton ct", "street_key" to "exampleton ct", "state" to null)
+    }
+
+    @Test
+    fun aStateNameThatIsAlsoAKnownTown() {
+        checkMadeUp("363 example ridge rd washington", "street_key" to "example rdg rd", "city_key" to "washington",
+            "state" to null)
+        checkMadeUp("5 example st exampleton indiana", "street_key" to "example st", "city_key" to "exampleton", "state" to "in")
+        checkMadeUp("200 example st ohio", "street_key" to "example st", "state" to "oh")
+        // only a state's name: its code stays the state though a place has that key
+        checkMadeUp("exampleton pa 99999", "street" to null, "city_key" to "exampleton", "state" to "pa", "zip" to "99999")
+    }
+
+    @Test
+    fun numbersWithALetterAFractionOrARange() {
+        checkMadeUp("12a example st", "house_number" to "12a", "street_key" to "example st")
+        checkMadeUp("5 1/2 example st", "house_number" to "5 1/2", "street_key" to "example st")
+        checkMadeUp("501-503 n 3rd st", "house_number" to "501-503", "street_key" to "n 3rd st")
     }
 
     @Test

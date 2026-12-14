@@ -1,6 +1,9 @@
 package io.github.spysyweeb.beamline.search.address
 
 import io.github.spysyweeb.beamline.search.Py
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 /** Fields of a typed address (addrlib.parser.parse output). */
 data class ParsedAddress(
@@ -23,6 +26,10 @@ data class ParsedAddress(
  */
 class AddressParser(private val n: AddressNormalizer) {
     private val t = n.t
+
+    /** A state's name is its longest spelling in the table. */
+    private val stateNames: Set<String> =
+        t.raw["states"]!!.jsonObject.values.map { v -> v.jsonArray.map { it.jsonPrimitive.content }.maxBy { it.length } }.toSet()
 
     /** (token, comma-part index, typed-word index) */
     private data class Tok(val s: String, val part: Int, val word: Int)
@@ -105,6 +112,32 @@ class AddressParser(private val n: AddressNormalizer) {
         return canon to k + 1
     }
 
+    /**
+     * Where a unit with its identifier that ends the input starts ('... exampleton pa apt 4'), else toks.size.
+     * Never a designator that is also a state ('exampleton fl 99999' is Florida).
+     */
+    private fun trailingUnit(toks: List<Tok>, knownPlaces: Set<String>?): Int {
+        val every = toks.indices.toList()
+        for (k in toks.size - 2 downTo 2) {
+            if (toks[k].s in t.states) continue
+            val got = unit(toks, every, k, knownPlaces, false)
+            if (got != null && got.second == toks.size && ' ' in got.first) return k
+        }
+        return toks.size
+    }
+
+    /** Whether the state words [seq], starting at token [s], name the state (rule 3 of parser.py). */
+    private fun readsAsState(toks: List<Tok>, s: Int, seq: List<String>, knownPlaces: Set<String>?): Boolean {
+        val word = seq.joinToString(" ")
+        val streetType = seq.size == 1 && word.length == 2 && word in t.types
+        val place = !knownPlaces.isNullOrEmpty() && word in stateNames && n.placeKey(word) in knownPlaces
+        if (!(streetType || place)) return true
+        if (streetType && t.types[toks[s - 1].s] in t.strongTypes) return true
+        // a place right before it, two words after the start ('12 example ln exampleton ct'; '12 exampleton ct' is Court)
+        return !knownPlaces.isNullOrEmpty() &&
+            (2 until s).any { j -> n.placeKey(toks.subList(j, s).joinToString(" ") { it.s }) in knownPlaces }
+    }
+
     /** Parses a typed address. [knownPlaces]: optional set of place keys (AddressNormalizer.placeKey). */
     fun parse(text: String, knownPlaces: Set<String>? = null): ParsedAddress {
         var res = ParsedAddress(input = text)
@@ -121,16 +154,21 @@ class AddressParser(private val n: AddressNormalizer) {
         var state: String? = null
         var city: String? = null
 
+        val end = trailingUnit(toks, knownPlaces)
+
         // 2. ZIP
         var zipI: Int? = null
-        for (i in toks.size - 1 downTo 1) {
+        for (i in end - 1 downTo 1) {
             val tok = toks[i].s
             if (ZIP_RE.matches(tok)) {
+                val plus4 = i + 1 < end && ZIP5_RE.matches(tok) && PLUS4_RE.matches(toks[i + 1].s) &&
+                    (partEnd(toks, i + 1) || i + 2 == end)
                 val prevState = toks[i - 1].s in t.states
-                if (partEnd(toks, i) || prevState) {
-                    val digits = tok.replace("-", "")
+                if (partEnd(toks, i) || i + 1 == end || prevState || plus4) {
+                    val digits = tok.replace("-", "") + (if (plus4) toks[i + 1].s else "")
                     zip = digits.take(5); zip4 = digits.drop(5).ifEmpty { null }
                     used[i] = true
+                    if (plus4) used[i + 1] = true
                     zipI = i
                     break
                 }
@@ -143,7 +181,7 @@ class AddressParser(private val n: AddressNormalizer) {
 
         // 3. state (longest multi-word match)
         var stateSpan: IntRange? = null
-        loop@ for (i in toks.size - 1 downTo 1) {
+        loop@ for (i in end - 1 downTo 1) {
             if (used[i]) continue
             for (seq in t.stateMulti) {
                 val k = seq.size
@@ -152,10 +190,11 @@ class AddressParser(private val n: AddressNormalizer) {
                 if (span.map { it.s } != seq || (i - k + 1..i).any { used[it] }) continue
                 if (span.map { it.part }.toSet().size != 1) continue
                 val beforeZip = zipI != null && zipI == i + 1
-                val atEnd = (i + 1 until toks.size).all { used[it] } || partEnd(toks, i)
+                val atEnd = (i + 1 until end).all { used[it] } || partEnd(toks, i)
                 if (!(beforeZip || atEnd)) continue
                 // an ambiguous token right after a house number is a street word
                 if (k == 1 && seq[0] in t.ambiguousStates && i - 1 >= 0 && HN_RE.matches(toks[i - 1].s) && i - 1 == 0) continue
+                if (!readsAsState(toks, i - k + 1, seq, knownPlaces)) continue
                 stateSpan = (i - k + 1)..i
                 break@loop
             }
@@ -344,6 +383,8 @@ class AddressParser(private val n: AddressNormalizer) {
         private val KEEP_DASH = Regex("[0-9]+-[0-9]+[a-z]?|[0-9]{5}-[0-9]{4}|[0-9]+-[a-z]")
         private val HN_RE = Regex("[0-9]+[a-z]?|[0-9]+-[0-9]+[a-z]?|[0-9]+-[a-z]")
         private val ZIP_RE = Regex("[0-9]{5}(-[0-9]{4})?|[0-9]{9}")
+        private val ZIP5_RE = Regex("[0-9]{5}")
+        private val PLUS4_RE = Regex("[0-9]{4}")
         private val BAD_ZIP_RE = Regex("[0-9]{3,4}|[0-9]{6,8}")
         private val UNIT_ID_RE = Regex("[a-z0-9]{1,6}(-[a-z0-9]{1,4})?")
         private val ORD_RE = Regex("([0-9]+)(st|nd|rd|th)")

@@ -13,14 +13,21 @@ and the order of the rules below.
 Grammar, in the order it is applied:
   1. tokenise; remember which comma-separated part and which typed word each
      token came from ('a-1' is one word split into 'a', '1'). A trailing
-     country ('usa', 'united states') is dropped.
-  2. ZIP: a 5-digit or ZIP+4 token that ends a part, ends the input or follows
-     a state; never the first token (a leading number is a house number), except
-     when it is the whole input. A 3-4 or 6-8 digit number right after a final
-     state is a mistyped ZIP: kept in 'zip_invalid', not used.
+     country ('usa', 'united states') is dropped. A unit with its identifier
+     that ends the input ('... exampleton pa apt 4') counts as after the end in
+     steps 2 and 3, so the ZIP and the state before it are still read.
+  2. ZIP: a 5-digit or ZIP+4 token ('99999 1234' too) that ends a part, ends
+     the input or follows a state; never the first token (a leading number is a
+     house number), except when it is the whole input. A 3-4 or 6-8 digit
+     number right after a final state is a mistyped ZIP: kept in 'zip_invalid',
+     not used.
   3. state: a state name/abbreviation (multi-word allowed) that ends a part,
      ends the input or comes right before the ZIP; ambiguous tokens such as
-     'pa', 'in', 'oh' are accepted only in those positions.
+     'pa', 'in', 'oh' are accepted only in those positions. A two-letter code
+     that is also a street type ('ct' Court) is the state only right after a
+     strong street type or a known place ('12 example st ct'), else a street
+     word; a state's name that is also a known place is that place, unless a
+     known place stands right before it.
   4. house number: first token of the street block (digits with optional
      letter, '123-125', '123 1/2'; '123 A Main St' -> '123a').
   5. units, after at least one street word: designator + identifier ('apt 4',
@@ -47,6 +54,8 @@ from .normalize import ascii_fold, find_highway, house_number, place_key, street
 
 _HN_RE = re.compile(r"^\d+[a-z]?$|^\d+-\d+[a-z]?$|^\d+-[a-z]$")
 _ZIP_RE = re.compile(r"^\d{5}(-\d{4})?$|^\d{9}$")
+_ZIP5_RE = re.compile(r"^\d{5}$")
+_PLUS4_RE = re.compile(r"^\d{4}$")
 _BAD_ZIP_RE = re.compile(r"^\d{3,4}$|^\d{6,8}$")
 _UNIT_ID_RE = re.compile(r"^[a-z0-9]{1,6}(-[a-z0-9]{1,4})?$")
 _ORD_RE = re.compile(r"^(\d+)(st|nd|rd|th)$")
@@ -140,6 +149,36 @@ def _unit(toks, sidx, k, known_places, after_unit):
     return canon, k + 1
 
 
+def _trailing_unit(toks, known_places):
+    """Where a unit with its identifier that ends the input starts ('... exampleton pa apt 4'), else
+    len(toks). Never a designator that is also a state ('exampleton fl 99999' is Florida)."""
+    t = tables()
+    every = list(range(len(toks)))
+    for k in range(len(toks) - 2, 1, -1):
+        if toks[k][0] in t.states:
+            continue
+        got = _unit(toks, every, k, known_places, False)
+        if got and got[1] == len(toks) and " " in got[0]:
+            return k
+    return len(toks)
+
+
+def _reads_as_state(toks, s, seq, known_places):
+    """Whether the state words seq, starting at token s, name the state (rule 3)."""
+    t = tables()
+    word = " ".join(seq)
+    street_type = len(seq) == 1 and len(word) == 2 and word in t.types
+    names = {max(v, key=len) for v in t.raw["states"].values()}  # a state's name is its longest spelling
+    place = bool(known_places) and word in names and place_key(word) in known_places
+    if not (street_type or place):
+        return True
+    if street_type and t.types.get(toks[s - 1][0]) in t.strong_types:
+        return True
+    # a place right before it, two words after the start ('12 example ln exampleton ct'; '12 exampleton ct' is Court)
+    return bool(known_places) and any(place_key(" ".join(x[0] for x in toks[j:s])) in known_places
+                                      for j in range(2, s))
+
+
 def parse(text: str, known_places=None) -> dict:
     """Parse a typed address. known_places: optional set of place keys (normalize.place_key)."""
     t = tables()
@@ -155,16 +194,22 @@ def parse(text: str, known_places=None) -> dict:
         res["zip"], res["zip4"] = digits[:5], (digits[5:] or None)
         return res
 
+    end = _trailing_unit(toks, known_places)
+
     # 2. ZIP
     zip_i = None
-    for i in range(len(toks) - 1, 0, -1):
+    for i in range(end - 1, 0, -1):
         tok = toks[i][0]
         if _ZIP_RE.match(tok):
+            plus4 = (i + 1 < end and _ZIP5_RE.match(tok) and _PLUS4_RE.match(toks[i + 1][0])
+                     and (_part_end(toks, i + 1) or i + 2 == end))
             prev_state = toks[i - 1][0] in t.states
-            if _part_end(toks, i) or prev_state:
-                digits = tok.replace("-", "")
+            if _part_end(toks, i) or i + 1 == end or prev_state or plus4:
+                digits = tok.replace("-", "") + (toks[i + 1][0] if plus4 else "")
                 res["zip"], res["zip4"] = digits[:5], (digits[5:] or None)
                 used[i] = True
+                if plus4:
+                    used[i + 1] = True
                 zip_i = i
                 break
     if zip_i is None and len(toks) >= 3 and _BAD_ZIP_RE.match(toks[-1][0]) and toks[-2][0] in t.states:
@@ -173,7 +218,7 @@ def parse(text: str, known_places=None) -> dict:
 
     # 3. state (longest multi-word match)
     state_span = None
-    for i in range(len(toks) - 1, 0, -1):
+    for i in range(end - 1, 0, -1):
         if used[i]:
             continue
         for seq in t.state_multi:
@@ -186,12 +231,14 @@ def parse(text: str, known_places=None) -> dict:
             if len({x[1] for x in toks[i - n + 1:i + 1]}) != 1:
                 continue
             before_zip = zip_i is not None and zip_i == i + 1
-            at_end = all(used[i + 1:]) or _part_end(toks, i)
+            at_end = all(used[i + 1:end]) or _part_end(toks, i)
             if not (before_zip or at_end):
                 continue
             # an ambiguous token right after a house number is a street word
             if n == 1 and seq[0] in t.ambiguous_states and i - 1 >= 0 and _HN_RE.match(toks[i - 1][0]) \
                     and i - 1 == 0:
+                continue
+            if not _reads_as_state(toks, i - n + 1, seq, known_places):
                 continue
             state_span = (i - n + 1, i + 1)
             break
