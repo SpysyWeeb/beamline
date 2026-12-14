@@ -23,7 +23,8 @@ run      Restores the slower-changing inputs from the store, fetches this week's
          "max_age_days" old, said in the log and in run.json "extracts"), refreshes an input whose
          publisher has a newer file (config "inputs"), builds the map, routing, search and house-number
          parts, assembles each state's pack (format 3), checks it (read_pack.py --verify, the search
-         tests, the test routes, not much smaller than the published pack) and writes the catalog site
+         tests, the test routes, not much smaller than the published pack; the counts of
+         build/check_addresses.py, which decide only as config "address_check" says) and writes the catalog site
          (packbuilder/catalog/build_catalog.py --check) into data/out/site. Nothing is published.
          The comma side, kept apart: the pack's three comma-only parts (packbuilder/comma:
          search-code.tar, the frozen release of the search code with this week's ranking.json and
@@ -629,7 +630,9 @@ def head_last_modified(url: str) -> str:
 def refresh_inputs(run: dict, idx: dict, its: list[dict] | None = None) -> None:
     """Upstream items: fetched again when the publisher has a newer file and the kept one is old enough.
     max_age items: fetched again when older than max_age_days (the kept copy stays if that fails).
-    Of its (default all items)."""
+    The school list of the address check (fetch "school-list"): fetched when neither the store nor data/
+    has it, kept only with its pinned SHA-256 (build/check_addresses.py --fetch-schools); when that fails
+    there is none, and the address check skips its schools. Of its (default all items)."""
     manifest_p = REPO / "data/map/work/data/sources/manifest.json"
     manifest = json.loads(manifest_p.read_text(encoding="utf-8")) if manifest_p.exists() else {}
     refreshed, kept = [], []
@@ -667,6 +670,13 @@ def refresh_inputs(run: dict, idx: dict, its: list[dict] | None = None) -> None:
                     kept.append(f"{it['name']} (refresh failed, the kept copy is used)")
                 backup.unlink(missing_ok=True)
                 _ = base
+        elif it.get("fetch") == "school-list" and it["name"] not in idx["assets"] and item_identity(it) is None:
+            rc = step(run, f"fetch-{it['name']}", [sys.executable, "build/check_addresses.py", "--fetch-schools",
+                                                   repo_arg(REPO / it["path"])], check=False)
+            if rc == 0 and item_identity(it) is not None:
+                refreshed.append(it["name"])
+            else:
+                kept.append(f"{it['name']} (not fetched, see its log: the address check skips its schools)")
     run["inputs_refreshed"], run["inputs_kept_on_failure"] = refreshed, kept
     print(f"== inputs refreshed: {refreshed or 'none'}; kept: {kept or 'none'}", flush=True)
 
@@ -1586,6 +1596,36 @@ def state_check(run: dict, st: str, pack: Path, report: Path | None, first: bool
     return res
 
 
+def address_check(run: dict, st: str, pack: Path) -> dict:
+    """build/check_addresses.py with the address builder's Python: the pins' share within 10 m of their
+    outline (the osm step's metrics) and a seeded draw of public schools asked of the pack's house-number
+    file (config "address_check"). Its counts are kept; it decides only when "report_only" is false, and
+    then only a share it measured under the state's floor fails: a missing school list or pin count, or
+    no report, never does."""
+    cfg = CONFIG["address_check"]
+    item = next(it for it in shared_items() if it.get("fetch") == "school-list")
+    out = OUT / "checks" / f"addresses-{st}.json"
+    out.unlink(missing_ok=True)
+    rc = step(run, f"check-addresses-{st}", [py("addresses"), "build/check_addresses.py", "--state", st,
+                                             "--addresses-db", repo_arg(pack / "addresses.sqlite"),
+                                             "--osm-metrics", repo_arg(DATA / f"addresses-{st}" / "metrics" / "osm.json"),
+                                             "--schools", repo_arg(REPO / item["path"]), "--seed", str(cfg["seed"]),
+                                             "--out", repo_arg(out)], check=False)
+    rep = read_json_or_none(out)
+    if not isinstance(rep, dict):
+        return {"ok": True, "decides": False, "why": f"check_addresses.py (exit {rc}) left no report that can be read"}
+    res = {"pins": rep.get("pins"), "schools": rep.get("schools")}
+    shares = {"number_found": (res["schools"] or {}).get("share_number_found"),
+              "pins_within_10m": (res["pins"] or {}).get("share_within_10m")}
+    floors = (cfg.get("floors") or {}).get(st) or {}
+    under = [f"{k} {shares[k]} is under its floor {f}" for k, f in sorted(floors.items())
+             if isinstance(shares.get(k), (int, float)) and shares[k] < f]
+    res.update(ok=not under, decides=cfg.get("report_only") is not True)
+    if under:
+        res["why"] = "; ".join(under)
+    return res
+
+
 def checks(run: dict, a) -> None:
     results = {}
     ok = True
@@ -1627,6 +1667,7 @@ def checks(run: dict, a) -> None:
         if r["first_publish"] and "generated" not in r["routes"]:
             r["routes"] = {**r["routes"], "ok": False, "why": "the state's first publish needs the generated trips"}
         r["state"] = state_check(run, st, pack, report, r["first_publish"])
+        r["address_check"] = address_check(run, st, pack)
         # not much smaller than the published pack of this state
         shrink = {"ok": True, "note": "no published catalog: skipped"}
         if entry:
@@ -1644,7 +1685,8 @@ def checks(run: dict, a) -> None:
         # the phone's checks only: the comma parts are checked apart (check_comma), and their failure
         # never holds back the phone's pack
         st_ok = (r["read_pack_verify"] and r["search_inputs"] and r["routes"].get("ok") and r["state"]["ok"]
-                 and shrink["ok"] and all(v["ok"] for k, v in r.items() if k.startswith("search ")))
+                 and shrink["ok"] and all(v["ok"] for k, v in r.items() if k.startswith("search "))
+                 and (r["address_check"]["ok"] or not r["address_check"]["decides"]))
         r["ok"] = bool(st_ok)
         ok &= r["ok"]
         results[st] = r

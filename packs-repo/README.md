@@ -115,8 +115,10 @@ lines list them), with one entry point for the building (`build/weekly.py`):
    slower-changing inputs come from the `inputs` release; each is fetched from its publisher again
    only when the publisher has a newer file and the kept copy is at least four weeks old (water and
    land polygons, Natural Earth, QRank), or never (the Census, TIGER/Line and NAD files and the time
-   zones, which the builders pin by version or SHA-256). The Scranton points are fetched again every
-   four weeks. Only the inputs that a published build used are saved back to the release. A release
+   zones, which the builders pin by version or SHA-256; and the public school list of the address
+   check below, which the `inputs` job fetches once, from the address and with the SHA-256 that
+   `build/config.json` "address_check" names, and keeps only when the checksum matches). The
+   Scranton points are fetched again every four weeks. Only the inputs that a published build used are saved back to the release. A release
    is used rather than the Actions cache because the cache drops an entry not used for 7 days (a
    weekly run is right at that edge, and a failed week would lose it) and holds 10 GB, while a
    release keeps its files until they are replaced.
@@ -160,6 +162,15 @@ lines list them), with one entry point for the building (`build/weekly.py`):
    than the published one (95 % of its size, 90 % of each part; `--allow-smaller` from the
    "Run workflow" button passes a deliberate change). On a state's first publish every check that
    can run must run and pass (the size comparison has nothing to compare with and is passed over).
+   The address check (`build/check_addresses.py`) counts how well the pack's house numbers answer: of
+   the house-number build's own check of the points it takes from building outlines, how many lie
+   within 10 m of their building; and for up to 500 public schools of the state (NCES EDGE's public
+   school list, drawn by a fixed seed), whether the builder's own lookup finds each school's address
+   as an exact point near the school, an estimate near it, the number somewhere else, the street
+   only, or nothing. It writes counts only, never an address, into the state's result. For now it
+   decides nothing (`build/config.json` "address_check" "report_only"); later each state may get a
+   floor there, under which the state fails like any other check. A school list or a pin count that
+   is missing is never a failure: that part says "skipped" or "not measured".
    Apart from these, the comma files are checked:
    all there and keeping their rules (`packbuilder/comma/check.py`: the search code is the pinned
    release and, unpacked and imported in a separate Python the way StarPilot loads it, finds known
@@ -292,6 +303,7 @@ everything is written under `data/` (ignored by git).
 | `build/config.json` | the states, threads, memory, the fetch and routing jobs' settings, the checks' thresholds, the kept inputs |
 | `build/check_routes.py`, `build/route_checks.json` | the test routes and the generated trips |
 | `build/check_state.py` | the pack against the state table |
+| `build/check_addresses.py` | the address check: the pins and the public schools, counts only |
 | `build/privacy_scan.py` | the privacy scan |
 | `build/release_to_archive.py` | a release's files to the app's pack archive |
 | `build/setup_ubuntu.sh` | the system packages (the workflow's and a local machine's) |

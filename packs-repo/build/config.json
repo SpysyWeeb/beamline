@@ -51,6 +51,18 @@
     "tolerance": 0.25,
     "max_end_gap_m": 500
   },
+  "address_check": {
+    "_comment": "build/check_addresses.py, run on each state's pack after the other checks, counts only: (i) of the osm step's own check of its outline centres (its metrics' pin_check), the share within 10 m of the outline; (ii) up to 500 public schools of the state drawn by the seed from the school list below, each address asked of the pack's address file with the address builder's own lookup: an exact point within 150 m of the list's position, an estimate within 250 m, the number at another place, the street only, nothing; 'number found' is the number in an exact point or an estimate wherever it lies. report_only true: the counts go into the state's result and decide nothing. floors: {state: {'number_found' or 'pins_within_10m': a share from 0 to 1}}; with report_only false a share under its state's floor fails the state. A missing school list or pin count is never a failure. The school list is the input item with fetch 'school-list': the inputs job fetches it from url only when the store lacks it, and keeps it only with this SHA-256.",
+    "seed": 2028,
+    "report_only": true,
+    "floors": {},
+    "school_list": {
+      "publisher": "NCES EDGE (U.S. Department of Education, National Center for Education Statistics, Education Demographic and Geographic Estimates): Public School Geocodes",
+      "data_year": "2024-2025",
+      "url": "https://nces.ed.gov/programs/edge/data/EDGE_GEOCODE_PUBLICSCH_2425.zip",
+      "sha256": "9dc51ecd5cdf6e38bdb679f7ac95e2bf73ee3fb48718b8612cf830800cffb288"
+    }
+  },
   "inputs": {
     "_comment": "The slower-changing inputs, kept between weekly runs in the release tagged 'inputs' (see README). policy: pinned = fetched once (the builders pin them by version or SHA-256) and reused; upstream = fetched again when the publisher has a newer file and the kept copy is at least min_age_days old; max_age = fetched again when the kept copy is older than max_age_days (the kept copy is used if that fails). A 'dir' item travels as one tar.",
     "items": [
@@ -62,6 +74,7 @@
       {"name": "map-sources-manifest.json", "path": "data/map/work/data/sources/manifest.json", "kind": "file", "policy": "companion"},
       {"name": "map-census.tar", "path": "data/map/work/data/census", "kind": "dir", "policy": "pinned"},
       {"name": "routing-timezones.zip", "path": "data/routing/downloads/2026d-timezones-with-oceans-1970.shapefile.zip", "kind": "file", "policy": "pinned"},
+      {"name": "nces-schools-2425.zip", "path": "data/address-check/nces-schools-2425.zip", "kind": "file", "policy": "pinned", "fetch": "school-list"},
       {"name": "addresses-{state}-download.tar", "path": "data/addresses-{state}", "kind": "dir", "policy": "pinned", "per_state": true,
        "include": ["download/*.zip", "download/*.xlsx", "download/addrfeat/*", "metrics/download.json"]},
       {"name": "addresses-{state}-nad.tar.gz", "path": "data/addresses-{state}", "kind": "dir", "policy": "pinned", "per_state": true, "compress": true, "only_if_step": "nad",

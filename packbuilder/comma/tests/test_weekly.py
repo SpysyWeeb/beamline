@@ -4541,6 +4541,8 @@ class SharedInputs(WeeklyTest):
         super().setUp()
         self.patch(weekly, "REPO", self.tmp)
         self.patch(weekly, "now_utc", lambda: datetime(2026, 11, 30, 9, 17, tzinfo=timezone.utc))
+        # the map sources only: the school list of the address check has its own tests (test_check_addresses.py)
+        weekly.CONFIG["inputs"]["items"] = [it for it in weekly.CONFIG["inputs"]["items"] if it.get("fetch") != "school-list"]
         self.qrank = weekly.DATA / "map/work/data/sources/qrank.csv.gz"
         self.manifest = self.qrank.with_name("manifest.json")
         self.census = weekly.DATA / "map/work/data/census/states.zip"
