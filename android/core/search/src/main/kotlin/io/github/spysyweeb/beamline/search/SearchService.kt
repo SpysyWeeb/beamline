@@ -19,9 +19,12 @@ import io.github.spysyweeb.beamline.search.address.ParsedAddress
  *    state ("exampleton p") is that town in that state, a known town and 1 to 4 digits ("exampleton
  *    pa 169") is that town, its rows whose ZIP begins with them first; words that only begin known
  *    towns ("exampl") are no town, and the step goes on as with none, its rows in towns that begin
- *    with them first; any other words are left out. Another state typed: the engine's answer as it
- *    is. The result row that leads carries [SearchResult.lead] (rule S4 merges and the list rule
- *    keep it first, never cut);
+ *    with them first; any other words are left out. Another state typed: with no town or ZIP, or
+ *    when the engine located a house, the engine's answer as it is; else the lookup's first answer
+ *    ([AddressIndex.resolve]) when it has the number (a point or an estimate; titled as a number
+ *    row below), after the engine's rows with the lowest score and its note (stateMismatch,
+ *    localityMatch false), no row leading. The result row that leads carries [SearchResult.lead]
+ *    (rule S4 merges and the list rule keep it first, never cut);
  *  - a number row is a row with the typed number: an exact point with it, an estimate, or, when no
  *    row in the typed place has the number as typed, the point or estimate of its leading whole
  *    number ("12" for "12a", "501" for "501-503"), then titled with the number as typed and shown
@@ -119,8 +122,9 @@ class SearchService(
         val parsed = reading.parsed
         val typedKey = parsed.streetKey?.ifEmpty { null } ?: return r
         val hn = parsed.houseNumber?.let { idx.normalizer.houseNumber(it) } ?: return r
-        // another state typed: the engine's answer
-        if (parsed.state?.lowercase()?.let { st -> idx.state != null && st != idx.state } == true) return r
+        val otherState = parsed.state?.lowercase()?.let { st -> idx.state != null && st != idx.state } == true
+        // another state typed with no town or ZIP: the engine's answer
+        if (otherState && parsed.zip == null && parsed.city.isNullOrEmpty()) return r
         val number = Number(hn.text, hn.int.toString(), typedForm(parsed.input, hn.text), idx.normalizer.houseNumber(engineHn)?.text)
         val user = SearchEngine.validPosition(lat, lon)
         val shapes = HashMap<Long, StreetShape?>()
@@ -133,6 +137,15 @@ class SearchService(
                 Geo.haversineKm(l.lat, l.lon, h.lat, h.lon) * 1000.0 <= ALONG_SAME_HOUSE_M ||
                     shape(l)?.let { lineM(it, h.lat, h.lon) <= ALONG_SAME_HOUSE_M } == true || l.id == row?.id
             }
+        }
+        if (otherState) {
+            // another state typed with a town or ZIP: when the engine located no house, the lookup's first answer with the
+            // number (a point or an estimate) after the engine's rows, the lowest score, with its note; no row leads
+            if (located.isNotEmpty()) return r
+            val h = idx.resolve(parsed, 1).firstOrNull()?.takeIf { it.houseNumber != null && it.accuracy != "street" } ?: return r
+            val kept = r.results.take(lim - 1)
+            val res = rowOf(found(h, null, matchOf(h.match)), number, user)
+            return r.copy(results = kept + res.copy(score = scoreOf(res, false, kept)), ms = Py.round(r.ms + (System.nanoTime() - t0) / 1e6, 2))
         }
         if (parsed.zip == null && parsed.city.isNullOrEmpty()) {
             // item 55: no town or ZIP typed: the number along the street the engine shows where the search is ranked, as

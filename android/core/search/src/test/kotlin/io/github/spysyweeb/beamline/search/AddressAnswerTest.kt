@@ -394,6 +394,33 @@ class AddressAnswerTest {
         }
     }
 
+    /** Another state typed with a town, the engine locating no house: the town's house after the engine's rows, with its note. */
+    @Test
+    fun anotherStateTypedWithATownKeepsTheHouseWithItsNote() {
+        service().use { s ->
+            val engine = response("120 example st exampleton oh", row(), poi())
+            val out = s.withAddress(engine, 41.501, -77.6, ASKED)
+            assertEquals(engine.results, out.results.take(2))
+            assertEquals(3, out.results.size, out.results.map { it.title }.toString())
+            val house = out.results[2]
+            assertEquals("120 Example Street", house.title)
+            assertEquals(true, house.address?.stateMismatch)
+            assertEquals(false, house.address?.localityMatch)
+            assertNull(house.lead)
+            assertTrue(engine.results.all { house.score < it.score }, "${house.score}")
+            assertTrue(shown(out).any { it.id == house.id })
+        }
+    }
+
+    /** A guard: another state typed with a town, where the engine located the house: the engine's answer as it is. */
+    @Test
+    fun anotherStateTypedWhereTheEngineLocatedTheHouseAddsNothing() {
+        service().use { s ->
+            val engine = response("120 example st exampleton oh", row(located = true, lat = 41.5003, score = 2.0), poi())
+            assertSame(engine, s.withAddress(engine, 41.501, -77.6, ASKED))
+        }
+    }
+
     /** A guard: with no town typed, the row listed first is the one listed first before (the best score). */
     @Test
     fun withNoTownTheChoiceIsTodays() {
