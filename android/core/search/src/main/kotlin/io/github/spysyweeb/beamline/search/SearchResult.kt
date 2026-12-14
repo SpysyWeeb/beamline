@@ -33,8 +33,15 @@ data class SearchResult(
      * that cannot be told, and for rows that are not an entry's (an address answer, a crossing). Python's in_place.
      */
     val inPlace: Boolean? = null,
+    /** 1, 2, 3: a leading address row, in this order. [LEAD_LAST]: the address guess outside the typed town,
+     *  kept as the last row shown. null: any other row. */
+    val lead: Int? = null,
 ) {
     enum class Kind(val code: String) { PLACE("place"), STREET("street"), POI("poi"), ADDRESS("address") }
+
+    companion object {
+        const val LEAD_LAST = -1
+    }
 }
 
 /** House-number details of an address result. */

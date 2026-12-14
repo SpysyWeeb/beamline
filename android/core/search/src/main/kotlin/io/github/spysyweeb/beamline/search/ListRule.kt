@@ -14,16 +14,37 @@ object ListRule {
      * on_map.max_results within on_map.within_km, 25 miles, or the nearest on_map.nearest_when_none_within when
      * none is that close, [nearestOnMap]), then the rows that only matched by name, within 25 miles, nearest
      * first (P2, 0.1.40). Any other answer (a name, a street, an address): the engine's best merge.limit, its
-     * best match first and the others nearest first (P6, 0.1.40, [bestThenNearest]). "Nearest" is measured
-     * from the place the words name when they name one ("coffee in corry"), else from the ranking position.
+     * best match first and the others nearest first (P6, 0.1.40, [bestThenNearest]); when address rows lead
+     * ([SearchResult.lead]), [leadsFirst]. "Nearest" is measured from the place the words name when they name one
+     * ("coffee in corry"), else from the ranking position.
      */
     fun shaped(r: MultiSearchResponse, rules: SearchAppRules): MultiSearchResponse {
         val first = r.results.firstOrNull()?.result ?: return r
         val km = distanceFor(r)
-        if (first.tier !in CLASS_TIERS) return r.copy(results = bestThenNearest(r.results.take(rules.mergeLimit), km))
+        if (first.tier !in CLASS_TIERS) return r.copy(results = leadsFirst(r.results, km, rules.mergeLimit))
         val (own, other) = r.results.partition { it.result.tier in CLASS_TIERS }
         val head = nearestOnMap(own, km, rules)
         return r.copy(results = (head + withinNearest(other, km, rules)).take(rules.mapMaxResults))
+    }
+
+    /**
+     * An answer not led by a category or a brand: the leading address rows (lead 1, 2, 3) in their order; then the
+     * engine's best of the other rows, as many as fill [limit] together with the leading rows and the row kept last,
+     * nearest first (with a leading row all of them; with none [bestThenNearest]: the best kept first); then the row
+     * kept last ([SearchResult.LEAD_LAST]). With neither, the engine's best [limit] by [bestThenNearest].
+     */
+    private fun leadsFirst(items: List<PackResult>, km: (PackResult) -> Double?, limit: Int): List<PackResult> {
+        val leading = items.filter { (it.result.lead ?: 0) > 0 }.sortedBy { it.result.lead }
+        val last = items.firstOrNull { it.result.lead == SearchResult.LEAD_LAST }
+        if (leading.isEmpty() && last == null) return bestThenNearest(items.take(limit), km)
+        val room = (limit - leading.size - (if (last != null) 1 else 0)).coerceAtLeast(0)
+        val others = items.filter { (it.result.lead ?: 0) <= 0 && it !== last }.take(room)
+        val rest = if (leading.isNotEmpty()) {
+            others.withIndex().sortedWith(compareBy({ km(it.value) ?: Double.MAX_VALUE }, { it.index })).map { it.value }
+        } else {
+            bestThenNearest(others, km)
+        }
+        return leading + rest + listOfNotNull(last)
     }
 
     /** P6: how far a row is for the order and the 25 miles: from the place the words name, else the engine's distance from the ranking position. */

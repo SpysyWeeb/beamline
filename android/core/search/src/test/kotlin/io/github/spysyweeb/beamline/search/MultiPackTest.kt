@@ -48,6 +48,12 @@ class MultiPackTest {
 
         fun answer(vararg rows: SearchResult) = SearchResponse("q", emptyList(), rows.toList(), 1.0, false, false)
 
+        /** A made-up house-number row: an address point ([exact]) or an estimate, [km] from the position, with its [lead]. */
+        fun house(id: Long, lat: Double, lon: Double, score: Double, km: Double?, exact: Boolean, lead: Int?, title: String = "12 Example Street") =
+            SearchResult(id, SearchResult.Kind.ADDRESS, title, "Exampleton", null, null, lat, lon, km, null,
+                AddressInfo("12", "Example Street", if (exact) AddressInfo.Accuracy.POINT else AddressInfo.Accuracy.INTERPOLATED),
+                score, "test", "address", lead = lead)
+
         fun needPacks() = TestEnv.need(paFile.isFile && ohFile.isFile, "data/r3-packs/{pa,oh}-search.sqlite missing (track P's first wave)")
     }
 
@@ -125,6 +131,84 @@ class MultiPackTest {
         val (rows2, _) = MultiPackSearch.merge(listOf(pa to a, pack("us-oh", "OH", OH_BOUNDS, null, ranking = "x") to b), 100.0, 10)
         assertEquals(listOf(2L, 3L, 4L), rows2.map { it.result.id })
         assertEquals("us-oh", rows2[0].packId)
+    }
+
+    // ---------------------------------------------------------------- leading address rows
+    @Test
+    fun aLeadingRowOfTheSecondPackStandsAboveAHigherScoringStreetOfTheFirst() {
+        val pa = pack("us-pa", "PA", PA_BOUNDS, null)
+        val a = answer(row(1, "Example Street", 41.30, -80.40, 1.9, SearchResult.Kind.STREET), row(2, "Example Market", 41.31, -80.41, 0.8))
+        val b = answer(house(3, 41.20, -80.60, 1.2, 4.0, exact = true, lead = 1), row(4, "Example Park", 41.21, -80.61, 0.5))
+        // merged by score, and pack by pack (another ranking): the leading row first either way, the others as before
+        for (oh in listOf(pack("us-oh", "OH", OH_BOUNDS, null), pack("us-oh", "OH", OH_BOUNDS, null, ranking = "x"))) {
+            val (rows, _) = MultiPackSearch.merge(listOf(pa to a, oh to b), 100.0, 10)
+            assertEquals(listOf(3L, 1L, 2L, 4L), rows.map { it.result.id })
+            assertEquals("us-oh", rows[0].packId)
+            assertEquals(listOf(1, null, null, null), rows.map { it.result.lead })
+        }
+    }
+
+    @Test
+    fun atMostThreeLead() {
+        val pa = pack("us-pa", "PA", PA_BOUNDS, null)
+        val oh = pack("us-oh", "OH", OH_BOUNDS, null)
+        val a = answer(
+            house(11, 41.10, -80.10, 1.5, 9.0, exact = false, lead = 1),
+            house(12, 41.20, -80.20, 1.4, 1.0, exact = false, lead = 2),
+            row(13, "Example Street", 41.30, -80.30, 1.3, SearchResult.Kind.STREET),
+        )
+        val b = answer(
+            house(21, 41.40, -80.40, 1.1, 6.0, exact = true, lead = 1),
+            house(22, 41.50, -80.50, 1.0, 20.0, exact = true, lead = 2),
+            row(23, "Example Road", 41.60, -80.60, 0.2, SearchResult.Kind.STREET),
+        )
+        val (rows, _) = MultiPackSearch.merge(listOf(pa to a, oh to b), 100.0, 10)
+        // the packs' leading rows merged by distance less 5 km for an exact point (21: 1 km; 11: 9 km; 22: 15 km), each
+        // pack's in its own order (12 after 11, though nearer); the fourth is an ordinary row, by score among the others
+        assertEquals(listOf(21L, 11L, 12L, 13L, 22L, 23L), rows.map { it.result.id })
+        assertEquals(listOf(1, 2, 3, null, null, null), rows.map { it.result.lead })
+        // renumbering changes nothing else of a row
+        assertEquals(a.results[0].copy(lead = 2), rows[1].result)
+        assertEquals(b.results[1].copy(lead = null), rows[4].result)
+    }
+
+    @Test
+    fun theRowKeptLastSurvivesTheLimit() {
+        val pa = pack("us-pa", "PA", PA_BOUNDS, null)
+        val oh = pack("us-oh", "OH", OH_BOUNDS, null)
+        val ordinary = (1..12).map { row(it.toLong(), "Example Place $it", 41.0 + it * 0.01, -80.0, 2.0 - it * 0.1) }
+        val last = SearchResult.LEAD_LAST
+        val a = answer(*(ordinary + house(30, 41.50, -80.50, 0.01, 30.0, exact = true, lead = last, title = "12 Example Road")).toTypedArray())
+        val b = answer(
+            house(31, 41.60, -80.60, 0.02, 12.0, exact = false, lead = last),
+            // the same house as 31 (40 m off), scored higher: the row kept last stays, its double goes
+            house(32, 41.60 + 40.0 / 111195.0, -80.60, 1.95, 12.0, exact = false, lead = null),
+        )
+        val (rows, _) = MultiPackSearch.merge(listOf(pa to a, oh to b), 100.0, 10)
+        // of the two rows kept last only the nearer (31, 12 km) stays, and it stays inside the ten
+        assertEquals((1L..9L).toList() + 31L, rows.map { it.result.id })
+        assertEquals(last, rows.last().result.lead)
+        val (all, _) = MultiPackSearch.merge(listOf(pa to a, oh to b), 100.0, 100)
+        assertEquals((1L..12L).toList() + 31L, all.map { it.result.id })
+        // the words name a town next to 30: the nearer to that town stays (31 goes, and its double is an ordinary row)
+        val town = NamedPlace("Exampleton", 41.50, -80.51)
+        val (named, _) = MultiPackSearch.merge(listOf(pa to a.copy(namedPlace = town), oh to b.copy(namedPlace = town)), 100.0, 10)
+        assertEquals(listOf(32L) + (1L..8L).toList() + 30L, named.map { it.result.id })
+    }
+
+    @Test
+    fun aLeadingRowIsNeverDroppedAsADouble() {
+        val pa = pack("us-pa", "PA", PA_BOUNDS, null)
+        val oh = pack("us-oh", "OH", OH_BOUNDS, null)
+        val at = 41.20
+        val a = answer(house(1, at, -80.60, 2.5, 3.0, exact = true, lead = null), row(2, "Example Market", 41.30, -80.70, 0.9))
+        val b = answer(
+            house(3, at + 50.0 / 111195.0, -80.60, 1.0, 3.0, exact = false, lead = 1),
+            house(4, at + 30.0 / 111195.0, -80.60, 3.0, 3.0, exact = true, lead = null),   // in its own pack, scored higher
+        )
+        val (rows, _) = MultiPackSearch.merge(listOf(pa to a, oh to b), 100.0, 10)
+        assertEquals(listOf(3L, 2L), rows.map { it.result.id })
+        assertEquals(1, rows[0].result.lead)
     }
 
     // ---------------------------------------------------------------- SearchHub on the real PA and OH files

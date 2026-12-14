@@ -29,7 +29,8 @@ import kotlinx.serialization.json.put
  *    one answer with the same limit; the answer filled as SearchHub fills it; the screen's list rule
  *    ([ListRule.shaped], [ListRule.noneIn]). One line out per case: `id`, `ms`, `house_number`, `named_place`,
  *    `none_in` and the first [ROWS] rows as the screen orders them (`km` is the engine's distance from the case's
- *    position; `lead` is always null here).
+ *    position; `lead` is the row's [io.github.spysyweeb.beamline.search.SearchResult.lead]: 1, 2, 3, -1 for the row
+ *    kept last, or null).
  *  - `gauge keep <dir>`: copies the running class path into `<dir>/lib/` (in its order, each entry numbered: jars as
  *    files, class folders as folders) and writes `classpath.txt` (the copies' absolute paths, one a line, in order),
  *    `java-home.txt` and `jvm-args.txt` (the bench task's flags, one a line), so this build can be run again later
@@ -154,7 +155,7 @@ object GaugeMain {
                     put("locality_match", x.address?.localityMatch)
                     put("state_mismatch", x.address?.stateMismatch)
                     put("in_place", x.inPlace)
-                    put("lead", JsonNull)
+                    put("lead", x.lead)
                     put("lat", x.lat)
                     put("lon", x.lon)
                     put("km", x.distanceKm)

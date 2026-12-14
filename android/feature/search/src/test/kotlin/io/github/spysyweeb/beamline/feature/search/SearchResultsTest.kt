@@ -313,6 +313,21 @@ class SearchResultsTest {
         f.onEvent(SearchEvent.Submit)
         settle()
         assertEquals(listed, f.results.value!!.rows.map { it.key })
+        // leading address rows (made-up places) stand first in their order, the others follow nearest first
+        f.onResultsEvent(ResultsEvent.Close)
+        fun led(id: Long, km: Double, lead: Int) = hit(id, "12 Example Street", km, "address").let { it.copy(result = it.result.copy(subtitle = "Exampleton", lead = lead)) }
+        fake.answers = {
+            listOf(led(11, 2.0, 1), led(12, 1.2, 2), hit(13, "Example Street", 0.6, "exact"), hit(14, "Example Street Market", 0.3, "prefix"),
+                hit(15, "Example Street Park", 4.1, "prefix"))
+        }
+        f.open(SearchMode.GO_TO, SearchFeatureTest.gps)
+        f.onEvent(SearchEvent.QueryChanged("12 example street"))
+        settle()
+        val withLead = f.ui.value.results.map { it.key }
+        assertEquals(listOf(11, 12, 14, 13, 15).map { "r:us-pa:$it" }, withLead)
+        f.onEvent(SearchEvent.Submit)
+        settle()
+        assertEquals(withLead, f.results.value!!.rows.map { it.key })
     }
 
     /** P6 (b): words that name a place ("coffee in corry") are ranked, cut and named from that place; distances stay from the user. */
