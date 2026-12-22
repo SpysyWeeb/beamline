@@ -1,6 +1,6 @@
 {
     "format": "beamline-golden-trace/1",
-    "note": "The owner's exit 24 trip (docs/architecture.md section 8) driven by the navigation session (android/nav/session, Exit24DriveTest) with the built-in simulation, the geometric follower (GeometricFollower: the follower contract of 2.4) and guidance.json; one row per fix the session handled, after it handled it. u = the upcoming maneuver (index into the route's maneuvers, legs flattened); shown_m = the banner distance after rule B3; chip = the following turn (B4); lanes_shown (B5); vehicle = where the arrow is drawn. Rewrite: sh tools/round/gradle.sh n :nav:session:test -Pbeamline.writeGolden=true",
+    "note": "The exit 24 test trip (docs/architecture.md section 8) driven by the navigation session (android/nav/session, Exit24DriveTest) with the built-in simulation, the geometric follower (GeometricFollower: the follower contract of 2.4) and guidance.json; one row per fix the session handled, after it handled it. u = the upcoming maneuver (index into the route's maneuvers, legs flattened); shown_m = the banner distance after rule B3; chip = the following turn (B4); lanes_shown (B5); vehicle = where the arrow is drawn. Rewrite: sh tools/round/gradle.sh n :nav:session:test -Pbeamline.writeGolden=true",
     "inputs": {
         "route_recording": "android/routing/testdata/reference/banner-routes.json.gz (case exit24: the Fastest request)",
         "osrm_recording": "android/routing/testdata/reference/exit24-osrm.json",

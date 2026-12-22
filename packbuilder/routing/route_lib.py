@@ -1087,7 +1087,7 @@ def decide_entrances(a, ends: list[dict], preset: dict, **extra) -> list[dict]:
     """Item 35 (presets.json every_request.entrance; Kotlin: RoutePlanner.decideEntrances): the way
     into each stop's lot. The engine picks a way in by its own cost, which counts every small junction
     of an entrance; two ways into one lot can be near ties there while one is clearly faster by the
-    clock (the owner's case: 18 s). So, stop by stop, for a stop that ends in a lot: the plan's route
+    clock (the supermarket of item 35: 18 s). So, stop by stop, for a stop that ends in a lot: the plan's route
     is asked ([preset]: the plan's Fastest), the place where it leaves the road is closed
     ([entrance_ring]) and the route is asked again. The other way in is taken (its ring kept on the
     stop as ENTRY_KEY, which every route of the plan then leaves out) when it is at least min_gain_s

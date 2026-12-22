@@ -121,7 +121,7 @@ test and is listed in `data/gradle/<key>/build/nav/session/missing-requests.json
 
 | Test class | Rules |
 |---|---|
-| `Exit24DriveTest` | the owner's exit 24 trip with the `default` script against the golden trace `android/routing/testdata/nav/exit24.json` and the table of section 8 |
+| `Exit24DriveTest` | the exit 24 test trip with the `default` script against the golden trace `android/routing/testdata/nav/exit24.json` and the table of section 8 |
 | `FixesAndMotionTest` | G1-G6, M1-M3 |
 | `BannerRulesSessionTest` | B1-B8 |
 | `OffRouteTest` | O1-O9 (O4 also for a slow car: radius without heading, and a Reroute before the first fix; O8 also counts the engine calls of a car standing where no road is found) |

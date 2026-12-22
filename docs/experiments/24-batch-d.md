@@ -4,7 +4,7 @@ Status: **done, 2026-11-19** (key n; two engineers, the second finishing from th
 `data/r3-run2/PROGRESS.md` "Batch D"). Item 13 of docs/next-round.md with the owner's answers under
 it, and item 16 (the arrival side must not cost a loop) with the owner's answer there. Version
 **0.1.5 (versionCode 8)**. Nothing is committed: the lead commits. Scratch, probes and logs are in
-`data/r3-run2/d/`, which is not in git (the owner's own destinations appear only there).
+`data/r3-run2/d/`, which is not in git (the exact test destinations appear only there).
 
 ## What changed and why
 
@@ -36,10 +36,10 @@ every guidance instruction (every maneuver but the start and the arrival, `min_m
 
 ### 3. Better candidates for Simpler
 
-A wider window alone was not enough. In the owner's example the engine's pool never held the
+A wider window alone was not enough. In the example the engine's pool never held the
 I-79 exit 99 / US 422 route, so the wider window made Simpler take I-79, I-80 and PA 8. I routed
 every candidate kind once for the 21 reference trips and 60 Erie-region trips (4 Erie origins x 15
-destinations, among them downtown Butler, Center School in Center Township and the owner's road;
+destinations, among them downtown Butler, Center School in Center Township and the test road;
 `d/measure_pool.py run`), then scored candidate sets offline with the new window
 (`d/measure_pool.py score` -> `d/measure_pool.txt`).
 
@@ -57,7 +57,7 @@ destinations, among them downtown Butler, Center School in Center Township and t
 | every kind at once (14) | 41 | 2.6 / 8.1 | 81 | PA 258 |
 
 I kept the fourth candidate **`{"use_highways": 1.0, "maneuver_penalty": 60}`**. It is the cheapest
-set that brings the exit 99 / US 422 route into the pool near the owner's case. The candidate that
+set that brings the exit 99 / US 422 route into the pool near the test case. The candidate that
 also avoids minor roads gave exactly the same routes, so the simpler one stays. `maneuver_penalty`
 120 saves three more instructions over all 60 trips but loses the US 422 route at Center School.
 More alternates and a fifth candidate add little for one more call each.
@@ -74,14 +74,14 @@ PC, pyvalhalla 3.9.1 on the phone's routing set):
 | Erie region, Simpler (batch C) | 59 | 22 | 1.9 / 3.9 | 40 | 4.4 | 91 |
 | Erie region, **Simpler (batch D)** | 59 | **35** | **2.4 / 6.0** | **63** | **5.4** | **110** |
 
-(59 Erie plans: the owner's own trip is left out of this table. Simpler never had more instructions
+(59 Erie plans: the trip north of Butler is left out of this table. Simpler never had more instructions
 than Fastest. It picked an alternate in 6 Erie plans, and those now get the tie check and the
 arrival side, item 4.) Simpler now costs one engine call more than before. On the PC that is a median of
 19 ms more per plan on the Erie trips and 67 ms more on the reference trips. Shortest's own plan
 (about two calls) is no longer made. The route sheet's total for both types should therefore be
 close to 0.1.4's, but I did not compare the two on a device (see "Emulator").
 
-### The owner's case: downtown Erie to a road north of Butler
+### The test case: downtown Erie to a road north of Butler
 
 | Route | Time | Instructions | Way |
 |---|---|---|---|
@@ -100,9 +100,9 @@ more than two instructions", or a smaller window (checked: with the four candida
 - **Downtown Erie to downtown Butler** stays on exit 99 / US 422 with both types: Fastest 96.7 min /
   7 instructions; Simpler 97.6 min / 6. The reference case `erie_butler` checks it in Python and
   Kotlin.
-- **Center School, Center Township** (a public place about 1 km from the owner's road, the tracked
+- **Center School, Center Township** (a public place about 1 km from the test road, the tracked
   stand-in): Fastest takes exit 113 and PA 258 (97.2 min, 10); Simpler takes exit 99 and US 422
-  (100.1 min, 9). The reference case `erie_center_township` checks it. At the owner's road the I-80 / PA 8
+  (100.1 min, 9). The reference case `erie_center_township` checks it. At the test road the I-80 / PA 8
   route has two instructions fewer than the US 422 route, so it wins there; at Center School it
   does not.
 
@@ -137,7 +137,7 @@ at most about a minute and at most two more turns, going around one block at mos
 - **Unclassified** counts as quiet: the owner named "residential and below" and "tertiary and
   above"; unclassified is between them and in OSM is mostly a minor road (question 3).
 
-**The owner's cases** (scratch `d/probe_side.py`; in this report "a business on a residential
+**The reported cases** (scratch `d/probe_side.py`; in this report "a business on a residential
 street in Erie" and "a shop on a busy secondary street in Erie"):
 
 | Case | 0.1.4 (C1 rule) | Batch D |
@@ -274,8 +274,8 @@ route, on the left).
 
 - **Nothing on the owner's phone.** The planning time on the phone is not measured; the emulator
   figure above is the only device figure.
-- **Where the owner's road really is on the engine's map.** The owner's case was run from the
-  owner's coordinates; whether the engine snaps them to the same road the owner means was not
+- **Where the test road really is on the engine's map.** The test case was run from the
+  coordinates given; whether the engine snaps them to the same road that is meant was not
   checked on the ground.
 - **The road class Valhalla gives each street** decides the side rule. Peach Street, State Street
   and Parade Street were seen as busier streets, West 17th and West 24th as residential. Other
@@ -291,7 +291,7 @@ route, on the left).
 
 ## Questions for the owner
 
-1. **Your trip north of Butler: Simpler takes I-80 and PA 8 (104 min, 7 instructions), not US 422
+1. **The test trip north of Butler: Simpler takes I-80 and PA 8 (104 min, 7 instructions), not US 422
    (100 min, 9).** That is what "fewest instructions within 10 % and 10 minutes" gives. If you want
    US 422 there, the rule must weigh time against turns: for example, a route more than about
    5 minutes slower must save at least three instructions. Should Simpler work that way?

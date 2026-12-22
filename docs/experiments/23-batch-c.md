@@ -12,7 +12,7 @@ writes the phone APK). Nothing is committed: the lead commits. The working recor
 
 #### Item 9: no alleys, and a destination tied to a street
 
-The owner reported a drive between two businesses that ended in the alley behind the destination.
+The report was of a drive between two businesses that ended in the alley behind the destination.
 There are two causes. First, the engine ties a place's point to the nearest edge, and behind a
 building that edge is often a service way. Second, the route request said nothing about service ways.
 
@@ -458,7 +458,7 @@ The review's named cases, from `c1/fix/after-cases-ut.txt`. "Old" means without 
 | Dr. Mitchell S. Humphrey, State St, from exit 24 | 519 s, 0 U-turns | 515 s, 1 | 524 s, 1 | tied kept: the untied route has the same U-turn, which comes from `alley_factor`, not the tie |
 | Octapharma Plasma from the east | 323 s | 387 s | 323 s | tied kept: +64 s is within 90 s; on the left (the side route did not qualify) |
 
-The owner's cases (`c1/fix/after-cases-addr.txt`, from Perry Square):
+The address cases (`c1/fix/after-cases-addr.txt`, from Perry Square):
 
 - Family Dollar, 155 East 12th Street: the point found is on East 12th Street, 49 m from the place.
   Holland Street is nearer at 37 m. The route is 94 s and ends with "East 12th Street",

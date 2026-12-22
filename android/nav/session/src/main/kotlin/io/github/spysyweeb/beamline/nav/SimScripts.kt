@@ -7,7 +7,7 @@ import io.github.spysyweeb.beamline.routing.model.Route
 
 /**
  * The named scripts of [Simulation.scriptName] (docs/architecture.md section 8, "Variants"), built
- * from the route being guided at Start. They are written for the owner's exit 24 trip (maneuver 1
+ * from the route being guided at Start. They are written for the exit 24 test trip (maneuver 1
  * "Exit 24", 2 "Turn left onto US 19 / Peach St", 3 "Turn right onto Downs Dr") and placed by
  * maneuver index and distance, so on another route they do the same things at the same places
  * relative to its first maneuvers. Distances are along the route (the simulator's odometer).

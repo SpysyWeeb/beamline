@@ -21,7 +21,7 @@ packbuilder/routing/packs.py (PA+OH tar, device valhalla.json) and records, as t
                                     the cases that run both types
   reference/recordings-plans.json.gz  the requests of plans.json that recordings.json.gz does not hold
   reference/banner-routes.json.gz   the banner trips of banner_cases.json (Valhalla JSON with lanes)
-  reference/exit24-osrm.json        the owner's exit 24 trip in OSRM format with banner and voice
+  reference/exit24-osrm.json        the exit 24 test trip in OSRM format with banner and voice
                                     instructions, as Ferrostar's route adapter asks for it
   reference/reorder.json            an 8-stop matrix, the best order by brute force, Valhalla's
                                     optimized_route order
@@ -83,13 +83,13 @@ ERIE = {"lat": 42.1292, "lon": -80.0851}
 I90_STOP = {"lat": 42.032716, "lon": -80.125726, **ON_MOTORWAY}        # on I-90 (a stop there, Avoid highways)
 I90_START = {"lat": 41.943116, "lon": -80.489605}        # on I-90 (a trip that starts there, Avoid highways)
 # The C1 routing fix (docs/experiments/23-batch-c.md): a place tied to its address street (the
-# owner's case: Family Dollar, 155 East 12th Street, Erie, nearer to Holland Street), a place whose
+# case: Family Dollar, 155 East 12th Street, Erie, nearer to Holland Street), a place whose
 # address street is out of reach (Ulta Beauty inside Millcreek Mall, Interchange Road more than 300 m
 # away: the nearest street, then the tie check), and a dropped pin at the same point (not tied).
 FAMILY_DOLLAR = {"lat": 42.1243521, "lon": -80.0777055}
 ULTA_BEAUTY = {"lat": 42.0685317, "lon": -80.1040745}
 # Batch D (docs/next-round.md item 13): downtown Butler, which Simpler must keep reaching by I-79 exit 99
-# and US 422, and Center School, Center Township (search pack), a public place near the owner's case
+# and US 422, and Center School, Center Township (search pack), a public place near the test case
 # (a road north of Butler), where Fastest leaves I-79 at exit 113 for PA 258.
 BUTLER = {"lat": 40.8612, "lon": -79.8953}
 CENTER_SCHOOL = {"lat": 40.9208972, "lon": -79.913666}
@@ -161,7 +161,7 @@ PLAN_CASES = {
     "erie_butler": ([ERIE, BUTLER], [("fastest", "none"), ("simpler", "none")],
                     "downtown Erie to downtown Butler: both keep I-79 exit 99 and US 422 (batch D)"),
     "erie_center_township": ([ERIE, CENTER_SCHOOL], [("fastest", "none"), ("simpler", "none")],
-                             "downtown Erie to Center School, Center Township, near the owner's case: Fastest takes exit 113 "
+                             "downtown Erie to Center School, Center Township, near the test case: Fastest takes exit 113 "
                              "and PA 258; Simpler's fourth candidate (use_highways 1.0, maneuver_penalty 60) brings exit 99 "
                              "and US 422 into the pool (batch D)"),
     "side_residential": ([X24, MORNING_STAR], [("fastest", "none")],
@@ -373,7 +373,7 @@ def alternates_for(a, locs: list[dict], preset: dict, chosen: dict, n_alt: int) 
 
 def motorway_origin_trips() -> dict[str, list[dict]]:
     """Trips that start ON a motorway, where Avoid highways' fallback_when rule fires: the three of
-    packbuilder/routing/test_routing.py (step 4) and the owner's exit 24 trip."""
+    packbuilder/routing/test_routing.py (step 4) and the exit 24 test trip."""
     trips = R.load_trips()
     P = trips["places"]
     bc = {c["id"]: c for c in trips["border_crossings"]}

@@ -18,7 +18,7 @@ sections below describe the code as it now stands.
   planner) gave the same time, length, maneuver count, legs and motorway km as the Python
   reference on the same tiles: **126 of 126 equal**; the alternates of the 21 two-stop trips with
   every preset (126 more comparisons) and four trips that start on a motorway (Avoid highways'
-  fallback and its alternates) are equal too. The OSRM-format answer for the owner's trip is identical to pyvalhalla's (same geometry,
+  fallback and its alternates) are equal too. The OSRM-format answer for the exit 24 test trip is identical to pyvalhalla's (same geometry,
   same banner and voice instructions). valhalla-mobile 0.6.4 is still the newest release (Maven
   Central, 2026-10-06) and bundles Valhalla 3.9.1 (report 01).
 - **No config key or costing option can be dropped**: the engine is opened from a config *file*
@@ -40,13 +40,13 @@ sections below describe the code as it now stands.
   makes exactly the requests `route_lib.run_preset` made (any other request fails the test) and
   picks the same route for 126 of 126 plans (Simpler's pool of 3 candidates, Avoid highways'
   fallback rule included).
-- **Banner model**: a pure function from a route to one banner per maneuver. The owner's exit 24
+- **Banner model**: a pure function from a route to one banner per maneuver. The exit 24 test
   trip gives exactly what was asked (below), and 13 more real Pennsylvania trips cover roundabouts,
   forks, a left exit (two), U-turns (left and right), a ramp onto a motorway, keep-straight, a
   numbered exit with three route numbers, and arriving. Valhalla 3.9.1 emits **no standalone merge
   maneuver** on this graph (0 in 630 urban routes): the merge is part of the ramp maneuver.
 - **Ferrostar 0.59's core parses our route**: in an instrumentation test its own OSRM parser
-  (`createOsrmResponseParser(6)`) reads the owner's trip, as valhalla-mobile produced it on the
+  (`createOsrmResponseParser(6)`) reads the exit 24 test trip, as valhalla-mobile produced it on the
   emulator, into 5 steps with banner instructions, the exit number "24" and both lane rows.
   **Finding for the owner:** Ferrostar core's AAR demands core library desugaring, which puts
   `desugar_jdk_libs` (**GPL-2.0 with the Classpath Exception**) into any app that uses it.
@@ -339,7 +339,7 @@ direction bits and BEST / ALLOWED / NOT_FOR_ROUTE). Rules in `packbuilder/routin
   in (the first version ended the feet at 0.1 mi = 528 ft and showed "550 ft" just before
   "0.1 mi", and "10.0 mi" just before "10 mi"); a test sweeps 0-40 km in 0.1 m steps.
 
-### The owner's trip
+### The exit 24 test trip
 
 Start on I-90 eastbound 2.6 mi west of exit 24 (42.028694, -80.128884, heading 57, radius 60), end
 on Downs Drive (42.053308, -80.079579). The end point was chosen on Downs Drive itself: the trip
@@ -615,7 +615,7 @@ for behaviour only. No OsmAnd or Organic Maps code or data.
    Ferrostar to drop the flag (our minSdk 26 has java.time natively); or do guidance without
    Ferrostar core. *Needs a decision before the guidance step.*
 2. **Arriving is not a "following turn"** (`banner.json` `not_a_turn_types`). This is what makes the
-   owner's right turn onto Downs Dr show nothing beside it. The alternative chains "then arrive"
+   test trip's right turn onto Downs Dr show nothing beside it. The alternative chains "then arrive"
    when the destination is within 0.5 mi and 1 min. *Recommended: keep as is.*
 3. **Best-lane narrowing up to the 0.5 mi limit** (Valhalla does it itself below 0.25 mi). It
    changes one of the 14 cases (left exit 22: best, allowed instead of best, best). *Recommended:

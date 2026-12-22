@@ -157,7 +157,7 @@ class PlansReferenceTest {
         assertEquals(21 * 4 + 18, compared, "the cases that run both types")
     }
 
-    /** The C1 routing fix (docs/experiments/23-batch-c.md): the owner's address case, its fallback, a dropped pin. */
+    /** The C1 routing fix (docs/experiments/23-batch-c.md): the address case, its fallback, a dropped pin. */
     @Test
     fun `a place is tied to its address street, falls back when it is out of reach, and a pin is not tied`() {
         fun lastStreet(r: PlanResult.Ok) = r.route.legs.last().maneuvers.last { it.streetNames.isNotEmpty() }.streetNames
@@ -252,7 +252,7 @@ class PlansReferenceTest {
 
     /** Batch D (docs/next-round.md item 13): Simpler's window and its major-road candidate in the Erie region. */
     @Test
-    fun `Simpler keeps exit 99 and US 422 to Butler and finds it near the owner's case`() {
+    fun `Simpler keeps exit 99 and US 422 to Butler and finds it near the test case`() {
         fun roads(r: PlanResult.Ok) = r.route.maneuvers.flatMap { it.streetNames }.toSet()
         val fastButler = planCase("erie_butler", "fastest/none")
         val butler = planCase("erie_butler", "simpler/none")

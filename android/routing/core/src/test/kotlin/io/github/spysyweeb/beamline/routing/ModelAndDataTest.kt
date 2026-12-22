@@ -34,7 +34,7 @@ import java.io.File
 class ModelAndDataTest {
 
     @Test
-    fun `the owner's exit 24 trip parses into maneuvers, exit sign and lanes`() {
+    fun `the exit 24 test trip parses into maneuvers, exit sign and lanes`() {
         val rec = Fixtures.json("reference/banner-routes.json.gz")["recordings"]!!.jsonArray.first().jsonObject
         assertEquals("exit24", rec["case"]!!.jsonPrimitive.content)
         val route = ValhallaResponses.parseRoute(rec["response"].toString()).main

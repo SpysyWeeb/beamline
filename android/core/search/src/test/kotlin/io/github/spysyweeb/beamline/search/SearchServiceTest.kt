@@ -53,7 +53,7 @@ class SearchServiceTest {
     }
 
     /**
-     * Item 55 (docs/next-round.md) on the PA pack, a public road far from the owner's report: OSM's "Wolf Run Road" in
+     * Item 55 (docs/next-round.md) on the PA pack, a public road far from the reported one: OSM's "Wolf Run Road" in
      * Cogan House Township (Lycoming County) is "Wolfe Run Rd" in the census ranges, filed under ZIP 17771 (Trout Run);
      * no address point has 451. Typed without a town and ranked on that road, 451 is an estimated address along it, first.
      * The state has 17 streets of that name; one in Wolf Township of the same county also has a census range 401-499.

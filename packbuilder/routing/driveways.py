@@ -4,7 +4,7 @@ Valhalla marks every `service=driveway` way "destination only": a route may end 
 drive through one while any other way exists. That is right for the driveway of a house. It is wrong
 for the short pieces of a store's entrance road that mappers tag as driveways too: a signalised left
 turn into a supermarket was closed to every route by ten metres of `service=driveway` between two
-plain service roads, and the route went round the back of the building (the owner, 2026-11-21;
+plain service roads, and the route went round the back of the building (reported 2026-11-21;
 docs/next-round.md item 30).
 
 The rule (the owner chose "lot entrances only"): a driveway is opened when

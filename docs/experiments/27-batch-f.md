@@ -148,13 +148,13 @@ with more candidates, so they take about twice as long, still well under 50 ms.
    ft, Conestoga, Wyandot, Mohican ... with the viewpoint (camera) icon, pins along both glens
    (`16-waterfall-ricketts`).
 
-### For the lead: the new Pennsylvania pack and how the owner installs it
+### For the lead: the new Pennsylvania pack and how to install it on the phone
 
 - **File:** `data/r3-packs/batchF/us-pa-2026-11-14.tar`, 1,322,700,800 bytes, SHA-256
   `51b9d6d0204ecba83e7793ad754ad5182639591dfc1a4518f8b40f53a41e74b5` (check with `sha256sum`). `pack_version` 202611200917; the phone's pack is
   202611160853. Map, routing, house numbers: the same files as before; only `search.sqlite` is new.
   Ohio: `data/r3-packs/batchF/us-oh-2026-11-14.tar`, 1,196,554,240 bytes, SHA-256
-  `6515d8672f51e41915ece1f52018328e087b00f652c76728e86e56dc453fa19c` (the owner has no Ohio pack; nothing to do).
+  `6515d8672f51e41915ece1f52018328e087b00f652c76728e86e56dc453fa19c` (the phone has no Ohio pack; nothing to do).
 - **On the phone** (0.1.6 works; better install 0.1.8 first: `data/android/apks/batchF/beamline-release.apk`
   with `adb install -r`, or open the APK on the phone):
   1. Copy the tar to the phone's **Download** folder over USB (file transfer mode). It has the same name as

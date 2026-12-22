@@ -25,7 +25,7 @@ import java.math.BigDecimal
 import java.math.RoundingMode
 
 /**
- * The owner's exit 24 trip (docs/architecture.md section 8) driven by the session with the built-in
+ * The exit 24 test trip (docs/architecture.md section 8) driven by the session with the built-in
  * simulation ("default" script: speed factor 1, 1 fix/s, accuracy 5 m, a 20 s halt about 15 m
  * before maneuver 2), the geometric follower and the recorded engine, on a virtual clock; checked
  * row by row against the golden trace android/routing/testdata/nav/exit24.json and against the
@@ -156,7 +156,7 @@ object GoldenTrace {
 
     fun of(rows: List<Pair<Fix, TripState>>): JsonObject = JsonObject(linkedMapOf(
         "format" to JsonPrimitive("beamline-golden-trace/1"),
-        "note" to JsonPrimitive("The owner's exit 24 trip (docs/architecture.md section 8) driven by the navigation session " +
+        "note" to JsonPrimitive("The exit 24 test trip (docs/architecture.md section 8) driven by the navigation session " +
             "(android/nav/session, Exit24DriveTest) with the built-in simulation, the geometric follower (GeometricFollower: " +
             "the follower contract of 2.4) and guidance.json; one row per fix the session handled, after it handled it. " +
             "u = the upcoming maneuver (index into the route's maneuvers, legs flattened); shown_m = the banner distance " +

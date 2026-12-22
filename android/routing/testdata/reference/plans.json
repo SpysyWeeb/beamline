@@ -6472,7 +6472,7 @@
      "lon": -79.913666
     }
    ], 
-   "note": "downtown Erie to Center School, Center Township, near the owner's case: Fastest takes exit 113 and PA 258; Simpler's fourth candidate (use_highways 1.0, maneuver_penalty 60) brings exit 99 and US 422 into the pool (batch D)", 
+   "note": "downtown Erie to Center School, Center Township, near the test case: Fastest takes exit 113 and PA 258; Simpler's fourth candidate (use_highways 1.0, maneuver_penalty 60) brings exit 99 and US 422 into the pool (batch D)", 
    "fastest/none": {
     "time_s": 5833.2, 
     "length_km": 157.162, 

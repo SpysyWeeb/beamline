@@ -235,7 +235,7 @@ not break across two lines in the banner; the results view shows at most the 20 
    visible above the trip bar") changes accordingly.
 
 9. **No alleys unless there is no other way, and arrive with the destination on the right.** On a
-   real drive between two businesses the route ended in the alley behind the destination (owner,
+   real drive between two businesses the route ended in the alley behind the destination (reported
    2026-11-16). Wanted: alleys and similar back ways only when nothing else reaches the place, and
    an arrival on the destination's own side of the street, so that in the US it is on the right.
    *Why it happens:* a place's point is tied to the nearest road, and behind a building the nearest
@@ -313,7 +313,7 @@ not break across two lines in the banner; the results view shows at most the 20 
     batch C). Northbound on Peach Street at Craig Street, Erie, two lanes go north, and at the
     intersection the right one becomes a right-turn-only lane; a driver going straight in it has to
     move left. Wanted: while guiding, a notice ahead of such a spot to get into the lane that
-    continues. The owner allows this intersection to be named in the project as a test case.
+    continues. This intersection may be named in the project as a test case.
     *What the data holds* (checked by the lead with the offline engine on the PC): the route answer's
     intersection there carries lanes `left` (not valid), `straight` (valid), `right` (not valid); and
     `trace_attributes` along the route gives the lane counts of the road pieces: 2 lanes for a long
@@ -331,11 +331,11 @@ not break across two lines in the banner; the results view shows at most the 20 
 13. **Route types: drop Shortest; give Simpler more room** (owner, 2026-11-18; for a later batch,
     not batch C). Offer only Fastest and Simpler. Simpler may drive further or longer than today
     (its pool may take a route up to 5 % slower than Fastest) to make a drive with fewer turns.
-    The owner's example: Erie to Butler, where they saw both types leave I-79 at exit 113 for PA 258
-    and expected Simpler to use exit 99 and US 422. *Lead's check the same day* (offline engine on
+    The example: Erie to Butler, where both types were seen to leave I-79 at exit 113 for PA 258
+    and Simpler was expected to use exit 99 and US 422. *Lead's check the same day* (offline engine on
     the PC, tree with batch C1): from downtown Erie, Millcreek, Harborcreek and east Erie to three
-    points in Butler, both Fastest and Simpler already take exit 99 and US 422 then PA 8. The owner
-    then named the destination: a road in Center Township just north of Butler. There, from
+    points in Butler, both Fastest and Simpler already take exit 99 and US 422 then PA 8. The
+    example's destination was then named: a road in Center Township just north of Butler. There, from
     downtown Erie, both types take exit 113, PA 258 and PA 8 (97.6 min, 12 maneuvers); a route
     forced along exit 99 and US 422 took about 5 min longer (the forcing point was rough); and
     Simpler with a wider window (+10 % to +25 %) picks I-79, I-80 (exit 29) and PA 8 instead
@@ -357,7 +357,7 @@ not break across two lines in the banner; the results view shows at most the 20 
     find. The query itself is fine: only a leading number is read as a house number. *Fix:* keep
     named beaches (and other named natural places a driver goes to, such as waterfalls and peaks),
     find why the four parks are missing, rebuild the search part of the Pennsylvania and Ohio packs
-    and the conformance reference; the owner's phone then needs the new Pennsylvania pack.
+    and the conformance reference; the phone then needs the new Pennsylvania pack.
 
 15. **The results list cannot be lowered to show the whole map** (owner, 2026-11-18). The list of
     batch B has two heights (about 30 % and 60 % of the screen); a drag down from the lower one does
@@ -380,14 +380,14 @@ not break across two lines in the banner; the results view shows at most the 20 
     *The owner's answer:* both limits. On quiet residential streets (residential class and below)
     arrive on whichever side is quicker, with no side request. On busier streets (tertiary and
     above) prefer the right side when it costs at most about a minute and at most two more turns than
-    the plain route, going around one block at most (refined the same evening: the owner wants a
+    the plain route, going around one block at most (refined the same evening: a
     shop on a busy secondary street in Erie, which the lead found needs one block and two extra
-    turns from the west, to keep arriving on the right).
+    turns from the west, is to keep arriving on the right).
 
 17. **"Find me parking"** (owner, 2026-11-18; for a later batch). Many downtown places have only
     street parking. A button, on the place sheet and near arrival, that routes to the closest
-    parking lot or garage to the destination, paid or not (most downtown garages charge). The
-    owner's example: a bar on East 10th Street in Erie with a garage across the street. *What the
+    parking lot or garage to the destination, paid or not (most downtown garages charge). An
+    example: a bar on East 10th Street in Erie with a garage across the street. *What the
     data holds* (the lead's check): the search pack already has named parking places
     (`amenity=parking`); near that bar there are ten within about 650 m, the nearest a garage 72 m
     away. Unnamed lots are not in the pack today (a search place needs a name), and many lots are
@@ -424,7 +424,7 @@ not break across two lines in the banner; the results view shows at most the 20 
     the restaurant and ends in the lot beside the building. The lead's check with the destination
     allowed onto the lot: from the north, Peach Street, Douglas Parkway, Commons Drive, into the lot
     (221 s); from the south, US 19, Downs Drive, Commons Drive, into the lot (232 s); both end 20 m
-    from the building, the same way the owner's reference map goes.
+    from the building, the same way the reference map goes.
 
 **The owner's answers after batch E (2026-11-19, report 25, on 0.1.6):**
 - A lot route may stay up to 90 s slower than the street ending (13 of 450 sample routes are 1-2
@@ -601,8 +601,8 @@ not break across two lines in the banner; the results view shows at most the 20 
     question, phone and website checked as typed, the exact OSM text in a fold-out.
 
 25. **A new business in an old place** (owner, 2026-11-20, on 0.1.11). A downtown State Street
-    address in Erie still has the previous business in OSM; the owner wanted to say a new business
-    is there and could only leave a note. In OSM the existing object is usually changed (new name
+    address in Erie still has the previous business in OSM; the wish was to say a new business
+    is there, and only a note could be left. In OSM the existing object is usually changed (new name
     and type, the old business's own tags removed, the address and building kept; the history
     keeps the old one), or a second point is added when several businesses share a building.
     *Plan, built with O3:* "This is now a different business" in the edit form, with the summary
@@ -631,7 +631,7 @@ not break across two lines in the banner; the results view shows at most the 20 
 28. **A route to a large store ends at its front** (owner, 2026-11-21, after the lead's walkthrough
     of 0.1.13). A route to a Walmart Supercenter in Erie ended on the service road behind the
     building: "Arrived, on the right", 121 m from the entrance. The owner: "the goal is for it to
-    route to the front of the Walmart, right? Not just the parking lanes further away from it?"
+    route to the front of [the store], right? Not just the parking lanes further away from it?"
     *Cause:* a place of the search pack that is an area uses its centroid, and for a large store
     that is the middle of the roof, 60 m or more from every lane; item 18's rule takes the lane
     nearest to it, which is as often the one behind the building as the one along its front.
@@ -668,12 +668,12 @@ not break across two lines in the banner; the results view shows at most the 20 
     of each row, in the Kotlin engine and the Python reference alike; the typing list and the results
     list; not while adding a stop along a route).
 
-30. **Store entrances tagged as driveways** (owner, 2026-11-21, on a route to a supermarket that went
+30. **Store entrances tagged as driveways** (owner, 2026-11-21; a route to a supermarket went
     round the back of the building instead of turning in at the signal). Cause, found with the
     engine on the PC: ten metres of the entrance lane were tagged `service=driveway` in
     OpenStreetMap; Valhalla marks every driveway "destination only" and will not drive through one
-    while any other way exists, so the signalised left turn was closed to every route. The owner
-    fixed that piece in OpenStreetMap the same day. Pennsylvania has 214,435 open driveways; 7,676
+    while any other way exists, so the signalised left turn was closed to every route. That
+    piece was fixed in OpenStreetMap the same day. Pennsylvania has 214,435 open driveways; 7,676
     join two other roads. The owner chose **lot entrances only**: a driveway open to cars whose two
     ends are on other drivable ways (not one and the same way), at least one of them a lane of a lot
     (`highway=service` with no `service` tag, or `service=parking_aisle`), goes into the routing
@@ -687,7 +687,7 @@ not break across two lines in the banner; the results view shows at most the 20 
     *Measured on a trial graph (300 plans to 150 large buildings, with their doors):* 21 plans
     changed; 17 faster (by up to 68 s), 2 the same within 3 s, 1 slower by 32 s to the same end, 1
     slower by 40 s because it now ends in the lot 21 m from the door instead of on the street 67 m
-    away. *What it does not do:* on the owner's own route the engine still turns in at the other
+    away. *What it does not do:* on the reported route the engine still turns in at the other
     entrance. Through the signal is 18 s faster by the clock (193 s against 211 s) but costs the
     engine a little more (389 against 374: a left turn at the lights, one more named road), so it is
     a near tie the engine decides the other way; inside the lot the route now goes round the other
@@ -745,7 +745,7 @@ not break across two lines in the banner; the results view shows at most the 20 
     Built in 0.1.19 (4.2): "Paste hours" reads what the business publishes into the editor; a guessed
     AM or PM is flagged; a text it does not wholly understand changes nothing.
 
-35. **The other way into a lot** (owner, 2026-11-21: "Why does Wegmans still go through the back
+35. **The other way into a lot** (owner, 2026-11-21: "Why does [the supermarket] still go through the back
     road?", then "Go with your fix"). With the entrance driveway opened (item 30) the engine could
     turn in at the signal, and still did not: through the signal is 193 s and costs it 389, by the
     other entrance 211 s and 374. Both turns are at traffic lights (the lead first said the other
@@ -755,7 +755,7 @@ not break across two lines in the banner; the results view shows at most the 20 
     instruction, not per junction, so that is the likely cause, not a proven one; none of it is a
     setting. *Built in 0.1.20* (`docs/architecture.md` 2.11 rule 6): the planner closes the way in
     the engine chose and asks again; the other way in is taken when it is at least 10 s faster by
-    the clock, costs at most 1.1 times as much and has no more U-turns. The owner's route then
+    the clock, costs at most 1.1 times as much and has no more U-turns. The reported route then
     turns in at the signal (193 s); from the south it keeps the south entrance (the other way would
     be 9 s slower); after a missed turn the next plan decides again. *Measured:* 16 of 300 plans to
     large buildings change, saving 22 s in the middle. *Not done:* the lanes inside the lot are
@@ -804,7 +804,7 @@ not break across two lines in the banner; the results view shows at most the 20 
     G8 (`guidance.json` `lead`): the arrow is drawn ahead of the fix by speed x (the fix's age + the
     glide), never past a turn the car slows for, never from a slow or poor fix; arrivals and the
     turn-by-turn step still go by the fix itself. Lights are drawn from the car to the route's end
-    (zoomed out they still hide). *To tune on a drive:* `lead.extra_s` (0.5 since 0.1.25, after the owner's drive: "It still feels a little behind") if the arrow still
+    (zoomed out they still hide). *To tune on a drive:* `lead.extra_s` (0.5 since 0.1.25, after a test drive: "It still feels a little behind") if the arrow still
     trails, or is ahead, at a stop line.
 
 40. **Tell the user when a state has newer map data** (owner, 2026-11-24: "Does the app let the
@@ -1457,7 +1457,7 @@ not break across two lines in the banner; the results view shows at most the 20 
     numbered or labelled pins would be a new design.
 
 55. **A house number on a rural state route shows "Street only"** (the owner, 2026-11-28, on 0.1.41,
-    with a screenshot: "Why is this street only?"; the owner's address stays out of this file). Typed:
+    with a screenshot: "Why is this street only?"; the address typed stays out of this file). Typed:
     a house number and the road's name, no town. Found on the PC's copy of the PA pack:
     a. With no town or ZIP typed, the street results locate a number only from exact address points
        (`SearchService`: the address lookup with its census ranges runs only with a town or ZIP, so a
@@ -1492,8 +1492,8 @@ not break across two lines in the banner; the results view shows at most the 20 
     county line keeps its own number). A road of the
     name elsewhere never answers, not even one the list shows; another state named: nothing. With a town or ZIP of
     the pack's state typed: a house the engine located in or near that place is the answer (the town's lookup is not
-    run); else, when the lookup locates no house there (only the street, nothing, or a guess elsewhere: the owner's
-    case c, the range filed under the next town's ZIP), the same along the street rows in that place (at most 3,
+    run); else, when the lookup locates no house there (only the street, nothing, or a guess elsewhere:
+    case c above, the range filed under the next town's ZIP), the same along the street rows in that place (at most 3,
     nearest first; the answer of the nearest row with one, which only a row joined to it or in its municipality may
     beat: never a road of the name in another of the town's municipalities for a closer name): in a municipality the place is or whose mail it takes (a borough that is the postal town of the
     township around it reaches the township's stretch of the road, though its own piece need not join it), or within 5 km of the place the words name (12 km for a postal town or a ZIP). A match of the typed town
@@ -1502,7 +1502,7 @@ not break across two lines in the banner; the results view shows at most the 20 
     located that house; another state typed: as before. A link's
     words (H6, item 52) take such an answer as their address only when a typed town matched it (else the search
     list opens, as before).
-    Checked on the PA pack with public roads far from the owner's: Lycoming County, OSM "Wolf Run Road" (alternative
+    Checked on the PA pack with public roads far from the reported one: Lycoming County, OSM "Wolf Run Road" (alternative
     name "Wolfe Run Road"), census "Wolfe Run Rd" in ZIP 17771, no address point: "451 wolf run road" with no town
     gives "451 Wolf Run Road, Trout Run, PA 17771, Estimated address" (screenshot on the emulator, 0.1.42 debug);
     Lehigh County, OSM "Breinigsville Road" (no other name), census "Breiningsville Rd": "9161 breinigsville road"

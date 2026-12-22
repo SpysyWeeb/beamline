@@ -11,7 +11,7 @@ class HoursTextTest {
 
     @Test
     fun whatABusinessPublishes() {
-        // the owner's first real case: an operator's app (access hours, then office hours)
+        // the first real case: an operator's app (access hours, then office hours)
         assertEquals("Mo-Su 06:00-22:00", osm("Daily 6:00 am - 10:00 pm"))
         assertEquals("Mo-Fr 09:30-18:00; Sa 09:00-17:30", osm("Mon - Fri 9:30 am - 6:00 pm\nSat 9:00 am - 5:30 pm\nSun Closed"))
         assertEquals("Mo-Fr 09:30-18:00; Sa 09:00-17:30", osm("Mon–Fri 9:30am–6pm, Sat 9–5:30, Sun closed"))

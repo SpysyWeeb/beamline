@@ -31,7 +31,7 @@ import java.time.ZoneId
 import java.time.ZonedDateTime
 
 /**
- * The owner's exit 24 trip (docs/architecture.md section 8; report 09's figures) as the session
+ * The exit 24 test trip (docs/architecture.md section 8; report 09's figures) as the session
  * would hand it to the drive feature, and the three frames of docs/design/turn-banner.html. Road
  * names as N's banner gives them after banner.json road_abbreviations; the left turn keeps the
  * engine's third name (android/routing/banner BannerModelTest: "US 19", "Peach Street",

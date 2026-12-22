@@ -12,7 +12,7 @@ returned by queryRenderedFeatures (symbols placed on screen after collisions,
 412 x 800 CSS px, a phone in portrait, day style). This is how "fuel, parking,
 rest areas, service plazas and EV charging appear earlier than shops and cafes"
 is measured: two town views, two highway views (an I-79 rest area, a
-Pennsylvania Turnpike service plaza) and the owner's test junction.
+Pennsylvania Turnpike service plaza) and a test junction.
 """
 import argparse
 import json

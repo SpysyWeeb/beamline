@@ -149,7 +149,7 @@ every change of section 6.
    second engineer: the OH pack is published to the other tracks (G builds its catalog and its dev
    server from `data/r3-packs/us-oh`, board `p-archives.md`), so a rebuild during the round would
    change its `pack_version` under them; the national NAD file is 8.5 GB and the hosted service
-   about 9 h; the owner's trip and the E2E are in Pennsylvania, whose pack has NAD. A rebuild with
+   about 9 h; the exit 24 test trip and the E2E are in Pennsylvania, whose pack has NAD. A rebuild with
    NAD is a lead's or owner's decision for after the round (section 8).
 10. **The overview's credit** comes from the file's own metadata ("Natural Earth; US Census
    Bureau"); `StyleComposer`'s new overload no longer adds an OpenStreetMap credit that no shown

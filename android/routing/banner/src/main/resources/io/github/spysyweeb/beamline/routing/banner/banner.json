@@ -5,7 +5,7 @@
     "max_distance_m": 804.672,
     "max_time_s": 60,
     "not_a_turn_types": [4, 5, 6],
-    "why": "The following turn sits beside the main instruction when it comes within 0.5 mile (804.672 m) AND within 1 minute of the main one, measured with the route's own length and time estimate of the stretch between the two. Arriving (types 4-6) is not a turn: the banner does not chain to the destination. Valhalla's own verbal_multi_cue is not used: it did not chain the left onto Peach St and the right onto Downs Dr (0.22 mi apart) on the owner's trip."
+    "why": "The following turn sits beside the main instruction when it comes within 0.5 mile (804.672 m) AND within 1 minute of the main one, measured with the route's own length and time estimate of the stretch between the two. Arriving (types 4-6) is not a turn: the banner does not chain to the destination. Valhalla's own verbal_multi_cue is not used: it did not chain the left onto Peach St and the right onto Downs Dr (0.22 mi apart) on the exit 24 test trip."
   },
   "lanes": {
     "row_needs_a_marked_lane": true,

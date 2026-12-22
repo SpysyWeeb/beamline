@@ -3,7 +3,7 @@
 Status: **done, 2026-11-19** (key n). Item 18 of docs/next-round.md with the expected result agreed
 with the owner, and the owner's answers after batch D (no other routing change). Version
 **0.1.6 (versionCode 9)**. Nothing is committed: the lead commits. Scratch, probes and logs are in
-`data/r3-run2/e/`, which is not in git (the owner's own restaurant appears only there; this report
+`data/r3-run2/e/`, which is not in git (the exact restaurant appears only there; this report
 calls it "a restaurant on Peach Street").
 
 ## What changed and why
@@ -37,9 +37,9 @@ has no locate call:
   street's point is exactly what it was before this batch.
 - **A small lot probe:** a 10 m grid within 30 m of the place, also with `edge.use`.
 
-The probes are needed because the 50 m grid alone matched the pair at the owner's restaurant to a
+The probes are needed because the 50 m grid alone matched the pair at the test restaurant to a
 driveway 20.5 m away that is reached from Mandy Lane. The driveway 20.0 m away, reached from
-Commons Drive (the owner's reference), was missed.
+Commons Drive (the agreed reference), was missed.
 
 **How the lot point is chosen.** The candidate is the nearest edge whose use is `driveway` or
 `parking_aisle`. Alleys, drive-through lanes and other service roads are never used. The candidate
@@ -79,10 +79,10 @@ both:
 `AddressTies` keeps both points per place, so a re-route does not probe again. Order of a plan:
 rules 4 and 6, the type's requests, rule 5, rule 3.
 
-### The owner's case (a restaurant on Peach Street, Millcreek)
+### The case of item 18 (a restaurant on Peach Street, Millcreek)
 
 The lead's check found a driveway 20 m away, Mandy Lane 45 m, Peach Street 48 m and a parking aisle
-64 m. With the lot rule (`e/owner_case.py`):
+64 m. With the lot rule (a scratch script in `e/`):
 
 | From | 0.1.5 | Batch E |
 |---|---|---|
@@ -96,7 +96,7 @@ the street end. The street end does not count the driving inside the lot.
 
 | Case | Result |
 |---|---|
-| Eat'n Park, 7355 Peach Street (a restaurant beside the owner's, its lot behind it) | ends in its lot. Driveway 15 m away, Mandy Lane 41 m. From downtown Erie: Peach Street, Douglas Parkway, Mandy Lane, into the lot. On the emulator from Peach Street 1.5 km north: the same (screenshot below) |
+| Eat'n Park, 7355 Peach Street (a restaurant beside the one of item 18, its lot behind it) | ends in its lot. Driveway 15 m away, Mandy Lane 41 m. From downtown Erie: Peach Street, Douglas Parkway, Mandy Lane, into the lot. On the emulator from Peach Street 1.5 km north: the same (screenshot below) |
 | Family Dollar, 155 East 12th Street (the C1 alley case) as a business | East 12th Street, then its own lot by a driveway (26 m + 10 m). **No alley** (edge uses of the last 200 m from every origin: road, then driveway) |
 | A house address (an address result) | unchanged: rule 4, its own street (code path: not a point of interest; the `address_street` reference case is unchanged) |
 | Shoe Fly, 7520 Peach Street (a strip plaza) | Downs Drive, Scott Drive, into the plaza lot, 22 m from the store |

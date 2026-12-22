@@ -65,7 +65,7 @@ object Data {
 
     fun exists(name: String) = Data::class.java.getResource("/$name") != null
 
-    /** The owner's exit 24 trip (docs/architecture.md section 8): origin with heading 57, Downs Dr. */
+    /** The exit 24 test trip (docs/architecture.md section 8): origin with heading 57, Downs Dr. */
     val EXIT24_ORIGIN = Place("Exit 24 start", GeoPoint(42.028694, -80.128884), PlaceSource.MAP_PIN)
     val DOWNS_DRIVE = Place("Downs Drive", GeoPoint(42.053308, -80.079579), PlaceSource.MAP_PIN)
 

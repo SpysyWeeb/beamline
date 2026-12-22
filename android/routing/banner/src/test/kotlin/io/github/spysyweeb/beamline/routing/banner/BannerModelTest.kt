@@ -52,7 +52,7 @@ class BannerModelTest {
     }
 
     @Test
-    fun `the owner's exit 24 trip`() {
+    fun `the exit 24 test trip`() {
         val b = banners("exit24")
         assertEquals(5, b.size)
         // On I-90: exit 24, the left turn beside it in 0.3 mi, no lane row (no lane data at the exit)

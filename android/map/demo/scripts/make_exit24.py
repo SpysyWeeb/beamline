@@ -3,8 +3,8 @@
     python android/map/demo/scripts/make_exit24.py          # write
     python android/map/demo/scripts/make_exit24.py --check  # compare only; exit 1 when it differs
 
-Reads  android/routing/testdata/reference/exit24-osrm.json (track N's recording of the owner's
-       exit 24 trip, docs/architecture.md 8: I-90 at 42.028694,-80.128884 heading 57 to Downs Drive
+Reads  android/routing/testdata/reference/exit24-osrm.json (track N's recording of the
+       exit 24 test trip, docs/architecture.md 8: I-90 at 42.028694,-80.128884 heading 57 to Downs Drive
        42.053308,-80.079579; read only)
 Writes android/map/demo/src/main/assets/demo/exit24.json:
        {"points": [[lat, lon], ...],                       the route line (polyline6 decoded)

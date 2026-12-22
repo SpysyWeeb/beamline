@@ -19,7 +19,7 @@ import org.junit.jupiter.api.Test
 
 /**
  * Rule B9 (batch C1, docs/next-round.md item 12): a lane that ends in a turn. The real case is
- * Peach Street northbound at Craig Street, Erie (the owner allows it as a named test case): two
+ * Peach Street northbound at Craig Street, Erie (it may be named as a test case): two
  * lanes north, a left-turn lane added for the last ~100 m, and at the intersection the right lane
  * becomes right-turn only (engine: lanes left, straight, right with only straight valid; lane
  * counts 2, then 3, then 1). Engine answers recorded from pyvalhalla 3.9.1 on the PA+OH tiles

@@ -31,7 +31,7 @@ class LeadTest {
     @Test
     fun `G8 extra_s adds the receiver's own delay`() = sessionTest(rules = GuidanceRules.bundled()) { h ->
         val extra = GuidanceRules.bundled().lead.extraS
-        assertTrue(extra > 0.0, "tuned after the owner's drive (0.1.25)")
+        assertTrue(extra > 0.0, "tuned after a test drive (0.1.25)")
         h.guideExit24()
         h.at(1000.0)
         h.at(1025.0)

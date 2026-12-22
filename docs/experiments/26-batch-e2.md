@@ -3,7 +3,7 @@
 Status: **done, 2026-11-19** (key n). Item 19 of docs/next-round.md: the plan agreed with the owner, the
 lead's checks and its cases, and the owner's answers after batch E (no car-wash exception: one general
 rule). Version **0.1.7 (versionCode 10)**. Nothing is committed: the lead commits. Scratch, probes and
-logs are in `data/r3-run2/e2/`, which is not in git (the owner's own restaurant appears only there; this
+logs are in `data/r3-run2/e2/`, which is not in git (the exact restaurant appears only there; this
 report calls it "a restaurant on Peach Street").
 
 ## What changed and why
@@ -97,7 +97,7 @@ reached 4 lot ends through an alley (`measure_e2_dt_only.txt`), and the owner's 
 | a house address (`address_street`, Family Dollar as an address) and a downtown business with no lot (`lot_none_downtown`, Domino's on Turnpike St) | the address street | unchanged, both types |
 | a re-route (Kotlin) | - | `PlansReferenceTest`: a plan from the west with the north plan's ends asks 1 engine call and ends at the same point; `StopTiesTest`: in a session, the re-route from the car sends the same destination and no probe or tail call |
 
-The owner's restaurant itself (scratch `e2/owner_e2.py`, the lead's 5 origins): both types end at the
+The restaurant of item 18 itself (a scratch script in `e2/`, the lead's 5 origins): both types end at the
 same lot point from all 5.
 
 | Origin | Fastest | Simpler |

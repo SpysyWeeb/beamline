@@ -70,7 +70,7 @@ rule files, the three case files and their runner, the input checks), addresses 
 steps, `addrlib`, sources and lock), pack (2), catalog (5). The evaluation-only scripts (screenshots,
 size reports, address evaluations, search measurements, style tools) stay in the app repository.
 **One file is changed on the way:** `packbuilder/routing/presets.json` loses its `note` / `*_note`
-keys, which describe the owner's own test places (next-round items 18 and 19); no code reads them.
+keys, which describe test places (next-round items 18 and 19); no code reads them.
 
 ## 2. The weekly build (`build/weekly.py run`)
 
@@ -295,10 +295,10 @@ used (`data/p1a/wsl/cmp_build.sh`, compared by `data/p1a/compare_routing.py`, re
   as expected for test data (the Erie landmark Perry Square's longitude in `trips.json`,
   `points.json`, `route_checks.json`, search cases; the words "airport", "art museum", "millcreek" in
   category lists and cases). None is a private place.
-- A local list of specific terms (names, the owner's places of next-round items 9 and 16-18 and of
-  `owner_case.py`, the home network prefix, device names), kept in `data/p1a/private-terms.txt` and
+- A local list of specific terms (names, the exact test places of next-round items 9 and 16-18 and of
+  batch E's scratch case script, the home network prefix, device names), kept in `data/p1a/private-terms.txt` and
   never exported: `export_packs_repo.py --extra-terms` **clean**, after `presets.json`'s notes were
-  left out (they named the owner's restaurant and car-wash cases). "4319 Peach Street", in the search
+  left out (they named the restaurant and car-wash test cases). "4319 Peach Street", in the search
   cases and README, is a McDonald's (a public business), not a private place.
 - No secret: the workflow uses only `GITHUB_TOKEN`; nothing from `data/secrets/` was read.
 

@@ -292,7 +292,7 @@ class DeviceRoutingTest {
         assumeTrue("PA-only tiles not pushed", paOnly.isFile)
     }
 
-    /** The owner's exit 24 trip in OSRM format, for Ferrostar; kept for :routing:ferrostarcheck. */
+    /** The exit 24 test trip in OSRM format, for Ferrostar; kept for :routing:ferrostarcheck. */
     @Test
     fun osrmFormatForFerrostarEqualsPyvalhalla() {
         openEngine().use { engine ->

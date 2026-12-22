@@ -6,8 +6,8 @@ The packs repository is a copy, never edited by hand. Its own files (README, the
 weekly entry point, the privacy scan, its settings) are written here under packs-repo/; the builder
 files it runs are listed in FILES below and keep their paths (android/scripts/read_pack.py goes to
 tools/read_pack.py). SOURCE.md records this repository's commit. One file is changed on the way
-(TRANSFORMS): packbuilder/routing/presets.json loses its "note" keys, which describe the owner's own
-test places; no code reads them.
+(TRANSFORMS): packbuilder/routing/presets.json loses its "note" keys, which describe test
+places; no code reads them.
 
 Before anything is written, every file is scanned with packs-repo/build/privacy_scan.py (generic
 patterns: home paths, private addresses, e-mail addresses, token-like strings, device identifiers,
@@ -75,7 +75,7 @@ FILES = [
 
 def drop_notes(data: bytes) -> bytes:
     """presets.json without its notes ("note" and "*_note" keys): they tell how the rules were found,
-    with the owner's own test cases (places), which stay in the app repository. No code reads them."""
+    with the test cases (places), which stay in the app repository. No code reads them."""
     import json
 
     def walk(o):
