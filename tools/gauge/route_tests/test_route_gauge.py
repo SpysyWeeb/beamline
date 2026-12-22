@@ -58,24 +58,41 @@ class Cards(unittest.TestCase):
         self.assertEqual((600.0, 10, 2, 2), tuple(cards[0][k] for k in ("time_s", "minutes", "instructions", "turns")))
         self.assertAlmostEqual(2100.0, cards[0]["length_m"])
 
+    def test_cards_are_the_sheets(self):
+        def numbers(resp):
+            return (resp["trip"]["summary"]["time"], R.instruction_count(resp))
+        a = scripted(way(600, RIGHT, RIGHT, RIGHT), way(540, *[RIGHT] * 7))
+        sheet, got = R.run_sheet(a, LOCS), G.cards(a, LOCS, ())
+        self.assertEqual([(["Fastest", "Simpler"], *numbers(sheet["fastest"]))], [(c["names"], c["time_s"], c["instructions"]) for c in got])
+        self.assertEqual((540.0, 7), numbers(sheet["fastest"]), "the quickest of the set, not the first request's route")
+
+        def answer(req):
+            if P.auto(req).get("exclude_tolls"):
+                return P.NO_PATH
+            return way(610, RIGHT) if P.auto(req).get("maneuver_penalty") == 300 else way(600, RIGHT, RIGHT)
+        a = P.FakeActor(answer)
+        sheet, got = R.run_sheet(a, LOCS, ("avoid_tolls",)), G.cards(a, LOCS, ("avoid_tolls",))
+        self.assertEqual([(["Fastest"], *numbers(sheet["fastest"])), (["Simpler"], *numbers(sheet["simpler"]))],
+                         [(c["names"], c["time_s"], c["instructions"]) for c in got])
+        self.assertEqual([(sheet["_ends"], True)] * 2, [(c["_ends"], c["_fallback"]) for c in got])
+        self.assertEqual([], G.cards(P.FakeActor(lambda req: P.NO_PATH), LOCS, ()))
+
     def test_the_same_route_is_within_half_a_second_and_a_metre_with_as_many_points(self):
-        both, two = [["Fastest", "Simpler"]], [["Fastest"], ["Simpler"]]
         three_points = P.R_encode_pts([(40.0, -77.0), (40.005, -77.0), (40.01, -77.0)])
-        for what, simpler, names in (("0.4 s", one(600.4), both), ("0.6 s", one(600.6), two),
-                                     ("0.9 m", one(600, km=2.0009), both), ("1.1 m", one(600, km=2.0011), two),
-                                     ("points", one(600, shape=three_points), two)):
+        for what, other, same in (("0.4 s", one(600.4), True), ("0.6 s", one(600.6), False),
+                                  ("0.9 m", one(600, km=2.0009), True), ("1.1 m", one(600, km=2.0011), False),
+                                  ("points", one(600, shape=three_points), False)):
             with self.subTest(what):
-                cards = G.cards(scripted(way(600, RIGHT, RIGHT), simpler), LOCS, ())
-                self.assertEqual(names, [c["names"] for c in cards])
+                self.assertIs(same, G.same_route(G.card(way(600, RIGHT, RIGHT)), G.card(other)))
 
     def test_real_turns_are_the_engine_types_10_to_15_and_26(self):
         got = G.cards(scripted(way(600, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 26, 27)), LOCS, ())[0]
         self.assertEqual((12, 7), (got["instructions"], got["turns"]))
 
-    def test_the_later_type_goes_to_the_ends_of_the_first(self):
+    def test_both_cards_go_to_one_end(self):
         a = Lots(lambda req: way(600, RIGHT))
         G.cards(a, [LOCS[0], dict(LOCS[1], _poi=True)], ())
-        self.assertEqual(2, a.probes, "the stop is looked at once (two probes), by the first type")
+        self.assertEqual(2, a.probes, "the stop is looked at once (two probes)")
 
     def test_shown_minutes_follow_the_app(self):
         # UnitFormatterTest.durations, and the edges of floor(s / 60 + 0.5)
@@ -89,9 +106,15 @@ class Letters(unittest.TestCase):
         row = G.read_trip(actor, LOCS, options)
         return row, G.summary([row])
 
+    def two(self, fastest, simpler):
+        """The counts of two cards the planner would not name so today: the gauge must still see each fault."""
+        cards = [{"names": [n], **G.card(resp)} for n, resp in ((G.FASTEST, fastest), (G.SIMPLER, simpler))]
+        behind = G.behind_quickest_s(scripted(fastest, simpler), {**cards[0], "_ends": LOCS, "_fallback": False}, ())
+        row = {"cards": cards, "behind_s": behind, "plan_ms": 1.0}
+        return row, G.summary([row])
+
     def test_fastest_slower_than_simpler_is_counted(self):
-        # 540 s is the quickest, and 600 s is past 10 % of it: Simpler takes the 7 instructions
-        row, s = self.read(scripted(way(600, *[RIGHT] * 3), way(540, *[RIGHT] * 7)))
+        row, s = self.two(way(600, *[RIGHT] * 3), way(540, *[RIGHT] * 7))
         self.assertEqual([10, 9], [c["minutes"] for c in row["cards"]])
         self.assertEqual({"count": 1, "n": 1, "pct": 100.0}, s["A"])
         self.assertEqual({"count": 1, "n": 1, "pct": 100.0}, s["B"])
@@ -99,10 +122,10 @@ class Letters(unittest.TestCase):
         self.assertEqual((60.0, 60.0), (s["behind_quickest_s"]["middle"], s["behind_quickest_s"]["largest"]))
 
     def test_the_edges_of_a_b_and_c(self):
-        _, s = self.read(scripted(way(604, *[RIGHT] * 3), way(601, *[RIGHT] * 3)))
+        _, s = self.two(way(604, *[RIGHT] * 3), way(601, *[RIGHT] * 3))
         self.assertEqual([0, 1, 1], [s[k]["count"] for k in "ABC"], "3 s behind, the same minutes shown, no instruction saved")
-        row, s = self.read(scripted(way(600, RIGHT, RIGHT), one(599.6)))
-        self.assertEqual((1, 0, 0.0), (len(row["cards"]), s["B"]["count"], row["behind_s"]), "0.4 s quicker: the same route")
+        row, s = self.two(way(600, RIGHT, RIGHT), one(599.6))
+        self.assertEqual((0, 0.0), (s["B"]["count"], row["behind_s"]), "0.4 s quicker: the same route")
 
     def test_one_instruction_less_and_one_turn_less(self):
         _, s = self.read(scripted(way(600, RIGHT, RIGHT, RAMP), way(610, RIGHT, SHARP_LEFT)))
@@ -122,8 +145,10 @@ class Letters(unittest.TestCase):
             if P.auto(req).get("exclude_tolls"):
                 return P.NO_PATH
             return way(540, *[RIGHT] * 7) if P.auto(req).get("maneuver_penalty") == 300 else way(600, *[RIGHT] * 3)
+        fastest = {**G.card(way(600, *[RIGHT] * 3)), "_ends": LOCS, "_fallback": True}
+        self.assertEqual(60.0, G.behind_quickest_s(P.FakeActor(answer), fastest, ("avoid_tolls",)))
         _, s = self.read(P.FakeActor(answer), ("avoid_tolls",))
-        self.assertEqual((1, 1), (s["B"]["count"], s["B"]["n"]))
+        self.assertEqual((0, 1), (s["B"]["count"], s["B"]["n"]), "the card is that set's quickest")
 
 
 NAMES = ("Exampleton City Hall", "Example Street Library", "Sampleville Court House")
@@ -204,10 +229,11 @@ class Runs(unittest.TestCase):
     def test_compare_pairs_the_same_trips(self):
         a, b = self.tmp / "a", self.tmp / "b"
         self.run_gauge(Lots(lambda req: way(600, RIGHT)), a)
-        self.run_gauge(Lots(scripted(way(600, *[RIGHT] * 3), way(540, *[RIGHT] * 7)).answer), b)
+        self.run_gauge(Lots(scripted(way(600, RIGHT, RIGHT), way(610, RIGHT)).answer), b)
         got = G.compare(a, b)["all"]
-        self.assertEqual({"came": 2, "went": 0}, got["A"])
-        self.assertEqual({"came": 0, "went": 0}, got["E_turn"])
+        self.assertEqual({"came": 2, "went": 0}, got["E_turn"])
+        self.assertEqual({"came": 0, "went": 2}, G.compare(b, a)["all"]["E_turn"])
+        self.assertEqual({"came": 0, "went": 0}, got["A"])
         self.assertEqual((2, 2, 2), (got["trips"], got["cards_changed"], got["fastest_changed"]))
         self.assertEqual(0, G.compare(a, a)["all"]["fastest_changed"])
         less = self.tmp / "less.json"

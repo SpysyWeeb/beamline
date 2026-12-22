@@ -12,6 +12,7 @@ import io.github.spysyweeb.beamline.routing.planner.TieCheckResult
 import io.github.spysyweeb.beamline.routing.planner.ArrivalSideResult
 import io.github.spysyweeb.beamline.routing.planner.RoutePlanner
 import io.github.spysyweeb.beamline.routing.planner.RouteWarning
+import io.github.spysyweeb.beamline.routing.planner.SheetResult
 import io.github.spysyweeb.beamline.routing.preset.PresetSet
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
@@ -123,6 +124,34 @@ class PlansReferenceTest {
         val (stops, want) = case(id, run)
         val (type, key) = run.split("/")
         return assertSame(want, planner.plan(RouteRequest(stops), presets.compose(type, optionSets.getValue(key))), "$id $run")
+    }
+
+    /** The route sheet's cards (route_lib.run_sheet, plans.json "sheet"): one plan, both cards from its one set of routes. */
+    @Test
+    fun `the sheet's two cards match the reference on 21 trips x 4 option sets and the cases`() {
+        fun compare(want: JsonObject, stops: List<Stop>, key: String, where: String) {
+            val got = planner.planSheet(RouteRequest(stops), optionSets.getValue(key))
+            assertTrue(got is SheetResult.Ok, "$where: $got")
+            got as SheetResult.Ok
+            assertEquals(want["set_size"]!!.jsonPrimitive.int, got.setSize, "$where set size")
+            assertEquals(want["one_card"]!!.jsonPrimitive.booleanOrNull, got.oneCard, "$where one card")
+            for ((id, card) in listOf("fastest" to got.fastest, "simpler" to got.simpler)) {
+                assertSame(JsonObject(want[id]!!.jsonObject + ("candidates_considered" to want["set_size"]!!)), card, "$where $id")
+            }
+        }
+        val sheet = reference["sheet"]!!.jsonObject
+        var compared = 0
+        for ((key, rows) in sheet["plans"]!!.jsonObject) for (t in trips["trips"]!!.jsonArray.map { it.jsonObject }) {
+            val id = t["id"]!!.jsonPrimitive.content
+            compare(rows.jsonObject[id]!!.jsonObject, tripStops(t), key, "$key $id")
+            compared++
+        }
+        assertEquals(21 * 4, compared)
+        for ((id, rows) in sheet["cases"]!!.jsonObject) for ((key, want) in rows.jsonObject) {
+            compare(want.jsonObject, case(id, "fastest/$key").first, key, "$id $key")
+            compared++
+        }
+        assertEquals(21 * 4 + 16, compared, "the cases that run both types")
     }
 
     /** The C1 routing fix (docs/experiments/23-batch-c.md): the owner's address case, its fallback, a dropped pin. */

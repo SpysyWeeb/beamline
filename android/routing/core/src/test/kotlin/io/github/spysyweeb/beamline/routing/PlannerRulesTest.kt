@@ -3,6 +3,7 @@ package io.github.spysyweeb.beamline.routing
 import io.github.spysyweeb.beamline.routing.engine.EngineException
 import io.github.spysyweeb.beamline.routing.engine.RoutingEngine
 import io.github.spysyweeb.beamline.routing.model.LatLon
+import io.github.spysyweeb.beamline.routing.model.RoadFlag
 import io.github.spysyweeb.beamline.routing.model.RouteRequest
 import io.github.spysyweeb.beamline.routing.model.Stop
 import io.github.spysyweeb.beamline.routing.model.StopEnd
@@ -11,17 +12,20 @@ import io.github.spysyweeb.beamline.routing.planner.PlanResult
 import io.github.spysyweeb.beamline.routing.planner.RoutePlanner
 import io.github.spysyweeb.beamline.routing.planner.RouteWarning
 import io.github.spysyweeb.beamline.routing.planner.RoutingProblem
+import io.github.spysyweeb.beamline.routing.planner.SheetResult
 import io.github.spysyweeb.beamline.routing.planner.ArrivalSideResult
 import io.github.spysyweeb.beamline.routing.planner.TieCheckResult
 import io.github.spysyweeb.beamline.routing.planner.TileCoverage
 import io.github.spysyweeb.beamline.routing.preset.PresetSet
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -365,5 +369,207 @@ class PlannerRulesTest {
             io.github.spysyweeb.beamline.routing.valhalla.ValhallaResponses.parseRoute(trip())
         }
         assertEquals("leg 1 of the trip has no maneuvers", e.message)
+    }
+
+    // ---------------------------------------------------------------- the route sheet (planSheet; the same in Python: test_presets.py SheetRule)
+
+    /** Answers route and trace_attributes from functions of the parsed request (no trace answer: the call fails); [asked] holds both in order. */
+    private class SheetEngine(val trace: String? = null, val answer: (JsonObject) -> String) : RoutingEngine {
+        val asked = mutableListOf<JsonObject>()
+        override fun route(requestJson: String) = answer(Json.parseToJsonElement(requestJson).jsonObject.also { asked += it })
+        override fun matrix(requestJson: String) = throw UnsupportedOperationException()
+        override fun traceAttributes(requestJson: String): String {
+            asked += Json.parseToJsonElement(requestJson).jsonObject
+            return trace ?: throw EngineException(null, "no match")
+        }
+    }
+
+    private fun auto(req: JsonObject) = req["costing_options"]!!.jsonObject["auto"]!!.jsonObject
+
+    private fun value(o: JsonObject, key: String) = (o[key] as? JsonPrimitive)?.content
+
+    /** A route of [time] seconds with [n] instructions and, after them, one per (km, "highway" or "toll") of [flagged]; it arrives with type [last]. */
+    private fun way(time: Int, n: Int, vararg flagged: Pair<Double, String>, last: Int = 4, cost: Int = time, shape: String = SHAPE): String {
+        fun man(type: Int, km: Double, flag: String? = null) =
+            """{"type":$type,"instruction":"x","length":$km,"time":10,"begin_shape_index":0,"end_shape_index":1${flag?.let { ",\"$it\":true" }.orEmpty()}}"""
+        val mans = listOf(man(1, 0.1)) + List(n) { man(10, 1.0) } + flagged.map { (km, flag) -> man(10, km, flag) } + man(last, 0.0)
+        val km = 0.1 + n + flagged.sumOf { it.first }
+        return """{"trip":{"locations":[{"lat":40.0,"lon":-77.0},{"lat":40.01,"lon":-77.0}],"units":"kilometers",
+            "legs":[{"maneuvers":[${mans.joinToString(",")}],"summary":{"length":$km,"time":$time},"shape":${JsonPrimitive(shape)}}],
+            "summary":{"length":$km,"time":$time,"cost":$cost}}}"""
+    }
+
+    private fun noPath(): Nothing = throw EngineException(442, "No path could be found for input")
+
+    /** Answers the plain request and the set's four requests (null: no path); the first of them also with [alternates]. */
+    private fun pool(first: String, p60: String? = null, p300: String? = null, major: String? = null, alternates: List<String> = emptyList()): (JsonObject) -> String = { req ->
+        val o = auto(req)
+        val out = when {
+            value(o, "use_highways") == "1.0" -> major
+            value(o, "maneuver_penalty") == "60" -> p60
+            "maneuver_penalty" in o -> p300
+            "alternates" in req && alternates.isNotEmpty() -> first.dropLast(1) + alternates.joinToString(",", ",\"alternates\":[", "]}")
+            else -> first
+        }
+        out ?: noPath()
+    }
+
+    private fun sheet(vararg options: String, answer: (JsonObject) -> String) =
+        RoutePlanner(SheetEngine(answer = answer), presets).planSheet(RouteRequest(stops), options.toSet()) as SheetResult.Ok
+
+    /** Time and instructions of the Fastest card, the same of the Simpler card, one card? */
+    private fun read(s: SheetResult.Ok) = Triple(s.fastest.route.timeS to s.fastest.route.turnCount, s.simpler.route.timeS to s.simpler.route.turnCount, s.oneCard)
+
+    @Test
+    fun `the sheet's Fastest is the quickest member of the set`() {
+        val s = sheet(answer = pool(way(600, 3), way(540, 7)))
+        assertEquals(Triple(540.0 to 7, 540.0 to 7, true), read(s), "600 s is past 10 % of 540 s")
+        assertSame(s.fastest, s.simpler)
+        assertEquals(listOf(2, 2), listOf(s.setSize, s.fastest.candidatesConsidered))
+    }
+
+    @Test
+    fun `a Simpler card needs a lower count`() {
+        for ((other, simpler, one) in listOf(Triple(590 to 7, 540.0 to 7, true), Triple(580 to 4, 580.0 to 4, false), Triple(600 to 4, 540.0 to 7, true))) {
+            assertEquals(Triple(540.0 to 7, simpler, one), read(sheet(answer = pool(way(540, 7), way(other.first, other.second)))), "$other")
+        }
+    }
+
+    @Test
+    fun `the limit is ten percent of Fastest and never more than 600 s`() {
+        for ((time, one) in listOf(7650 to true, 7590 to false)) {
+            assertEquals(one, sheet(answer = pool(way(7000, 7), way(time, 4))).oneCard, "$time s against 7000 s")
+        }
+    }
+
+    @Test
+    fun `equal times go to the lower count, then the earlier member`() {
+        val quick = sheet(answer = pool(way(540, 7), way(540, 5), way(540, 5), way(580, 5)))
+        assertEquals(Triple(540.0 to 5, 540.0 to 5, true), read(quick), "equal times: the lower count")
+        assertEquals("60", value(auto(quick.fastest.chosen.request), "maneuver_penalty"), "equal both: the earlier member")
+        // and for Simpler equal counts go to the least time, then the earlier member
+        val few = sheet(answer = pool(way(540, 7), way(580, 4), way(570, 4), way(570, 4)))
+        assertEquals(Triple(540.0 to 7, 570.0 to 4, false), read(few), "equal counts: the least time")
+        assertEquals("300", value(auto(few.simpler.chosen.request), "maneuver_penalty"), "equal both: the earlier member")
+    }
+
+    @Test
+    fun `the ends are decided once with the plain request`() {
+        // the nearest street is too slow; the place itself is reached from its left, or by the side route
+        val answer = { req: JsonObject ->
+            val stop = req["locations"]!!.jsonArray[1].jsonObject
+            if ("search_filter" in stop) way(712, 1, last = 5) else way(620, 1, last = if ("preferred_side" in stop) 5 else 6)
+        }
+        val request = RouteRequest(listOf(stops[0], stops[1].copy(pointOfInterest = true)))
+        val (plain, engine) = List(2) { SheetEngine(answer = answer) }
+        val fast = RoutePlanner(plain, presets).plan(request, presets.compose("fastest", emptySet())) as PlanResult.Ok
+        val s = RoutePlanner(engine, presets).planSheet(request, emptySet()) as SheetResult.Ok
+        for (card in listOf(s.fastest, s.simpler)) {
+            assertEquals(TieCheckResult.UNTIED, card.tieCheck)
+            assertEquals(ArrivalSideResult.SIDE, card.arrivalSide)
+            assertEquals(fast.ends, card.ends)
+            assertEquals(engine.asked.size, card.engineCalls)
+        }
+        val n = plain.asked.size
+        assertEquals(plain.asked, engine.asked.take(n), "first what the Fastest type alone asks: the decision, Fastest's route in it")
+        val end = fast.chosen.request["locations"]!!.jsonArray
+        assertTrue("preferred_side" in end[1].jsonObject)
+        assertEquals(List(4) { end }, engine.asked.drop(n).map { it["locations"] }, "the set: four requests to the decided end")
+        assertEquals(engine.asked.size, engine.asked.toSet().size, "none is asked twice")
+    }
+
+    @Test
+    fun `the way into a lot is decided for the whole set`() {
+        val points = listOf(LatLon(40.0, -77.0), LatLon(40.0027, -77.0), LatLon(40.0027, -76.9993), LatLon(40.0027, -76.99883))
+        val lotShape = io.github.spysyweeb.beamline.routing.model.Geo.encodePolyline6(points)
+        val edges = listOf("road", "service_road", "parking_aisle").mapIndexed { i, use -> """{"use":"$use","begin_shape_index":$i,"end_shape_index":${i + 1}}""" }
+        val trace = JsonObject(mapOf("edges" to Json.parseToJsonElement("$edges"), "shape" to JsonPrimitive(lotShape))).toString()
+        // with the first way in closed another one is faster and costs hardly more
+        val answer = { req: JsonObject -> if ("exclude_polygons" in req) way(193, 1, cost = 389, shape = lotShape) else way(211, 1, cost = 374, shape = lotShape) }
+        val request = RouteRequest(listOf(stops[0], Stop(points.last(), tied = false, end = StopEnd.LOT, fixed = true)))
+        val fast = RoutePlanner(SheetEngine(trace, answer), presets).plan(request, presets.compose("fastest", emptySet())) as PlanResult.Ok
+        val engine = SheetEngine(trace, answer)
+        val s = RoutePlanner(engine, presets).planSheet(request, emptySet()) as SheetResult.Ok
+        assertEquals(1, s.fastest.ends[1].entry.size)
+        assertEquals(fast.ends, s.fastest.ends)
+        assertEquals(List(4) { fast.chosen.request["exclude_polygons"] }, engine.asked.takeLast(4).map { it["exclude_polygons"] }, "the set leaves the first way in out")
+    }
+
+    @Test
+    fun `an avoided road moves the whole set`() {
+        val main = pool(way(600, 3, 5.0 to "highway"), way(620, 1, 5.0 to "highway"))
+        fun answer(km: Double): (JsonObject) -> String {
+            val other = pool(way(700, 4, km to "highway"), way(720, 1, 0.2 to "highway"))
+            return { req -> (if ("exclude_highways" in auto(req)) main else other)(req) }
+        }
+        val moved = sheet("avoid_highways", answer = answer(0.4))
+        assertEquals(Triple(700.0 to 5, 720.0 to 2, false), read(moved))
+        for (card in listOf(moved.fastest, moved.simpler)) {
+            assertTrue(card.usedFallback)
+            assertFalse(card.noRouteFallback)
+            assertTrue(card.warnings.isEmpty(), "${card.warnings}")
+        }
+        val stays = sheet("avoid_highways", answer = answer(5.0))
+        assertEquals(Triple(600.0 to 4, 620.0 to 2, false), read(stays), "no less motorway: the first set stays")
+        assertFalse(stays.fastest.usedFallback || stays.simpler.usedFallback)
+    }
+
+    @Test
+    fun `Simpler may not use more of the avoided road`() {
+        for ((km, one) in listOf(3.0 to true, 0.4 to false)) {
+            val s = sheet("avoid_highways", answer = pool(way(600, 5), way(610, 1, km to "highway")))
+            assertEquals(one, s.oneCard, "$km km; the limit is 0.5 km")
+            assertFalse(s.fastest.usedFallback)
+        }
+        assertFalse(sheet(answer = pool(way(600, 5), way(610, 1, 3.0 to "highway"))).oneCard, "without the option any road will do")
+    }
+
+    @Test
+    fun `every request failing is the no-route fallback with its warning`() {
+        val other = pool(way(600, 5, 2.0 to "toll"), way(610, 1))
+        val s = sheet("avoid_tolls", answer = { req -> if ("exclude_tolls" in auto(req)) noPath() else other(req) })
+        assertEquals(Triple(600.0 to 6, 610.0 to 1, false), read(s))
+        for ((card, used, uses) in listOf(Triple(s.fastest, setOf(RoadFlag.TOLL), " This route uses them."), Triple(s.simpler, emptySet(), ""))) {
+            assertTrue(card.usedFallback && card.noRouteFallback)
+            val w = card.warnings.single() as RouteWarning.OptionFallback
+            assertEquals("No route to this place avoids toll roads.$uses", w.userText)
+            assertEquals(used, w.used)
+        }
+        // no route at all: the failure the Simpler type's plan gives
+        val coverage = TileCoverage.fromTilePaths(listOf("2/000/749/212.gph"))
+        for (code in listOf(442, 171)) for (options in listOf(emptySet(), setOf("avoid_tolls"))) {
+            fun planner() = RoutePlanner(SheetEngine { throw EngineException(code, "x") }, presets, coverage)
+            val failed = planner().planSheet(RouteRequest(stops), options) as SheetResult.Failed
+            assertEquals("${planner().plan(RouteRequest(stops), presets.compose("simpler", options))}", "${failed.result}", "$code $options")
+        }
+        assertEquals(PlanResult.Failed(RoutingProblem.NeedTwoStops, 0),
+            (RoutePlanner(SheetEngine { error("not called") }, presets).planSheet(RouteRequest(stops.take(1)), emptySet()) as SheetResult.Failed).result)
+    }
+
+    @Test
+    fun `a card that is the main route of its request guides with the request without alternates`() {
+        val fast = RoutePlanner(SheetEngine(answer = pool(way(600, 5))), presets).plan(RouteRequest(stops)) as PlanResult.Ok
+        val s = sheet(answer = pool(way(600, 5), alternates = listOf(way(650, 6), way(610, 2))))
+        assertEquals(Triple(600.0 to 5, 610.0 to 2, false), read(s))
+        assertEquals(fast.chosen, s.fastest.chosen, "Fastest's own plain request")
+        assertEquals(2, s.simpler.chosen.routeIndex)
+        assertEquals(JsonObject(fast.chosen.request + ("alternates" to JsonPrimitive(2))), s.simpler.chosen.request)
+    }
+
+    @Test
+    fun `a sheet plan asks nothing the Simpler type does not ask today`() {
+        val normal = pool(way(600, 5), way(610, 4), way(620, 3), way(630, 2), alternates = listOf(way(605, 4)))
+        val motorway = pool(way(600, 3, 5.0 to "highway"), way(620, 1, 5.0 to "highway"))
+        val cases = listOf<Triple<String, Set<String>, (JsonObject) -> String>>(
+            Triple("no options", emptySet(), normal),
+            Triple("the fallback set for its motorway", setOf("avoid_highways")) { req -> (if ("exclude_highways" in auto(req)) motorway else normal)(req) },
+            Triple("the fallback set for no route", setOf("avoid_tolls")) { req -> if ("exclude_tolls" in auto(req)) noPath() else normal(req) },
+            Triple("no route at all", setOf("avoid_highways", "avoid_tolls")) { noPath() })
+        for ((name, options, answer) in cases) {
+            val (simpler, engine) = List(2) { SheetEngine(answer = answer) }
+            RoutePlanner(simpler, presets).plan(RouteRequest(stops), presets.compose("simpler", options))
+            RoutePlanner(engine, presets).planSheet(RouteRequest(stops), options)
+            assertEquals(simpler.asked, engine.asked, "$name: the same requests in the same order")
+        }
     }
 }

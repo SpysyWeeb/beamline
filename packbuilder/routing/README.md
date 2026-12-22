@@ -189,6 +189,22 @@ for those modules and remove the stand-ins afterwards. `test_routing.py` needs t
   and the app-side result checks (`checks`, e.g. warn when a route end is
   more than 1 km from the requested point). `route_lib.validate_preset`
   checks option names and ranges against Valhalla 3.9.1.
+- The block `sheet` of `presets.json` says how the route sheet's two cards
+  come from one plan (`route_lib.run_sheet`). `set_of` names the offered
+  route type whose candidate pool is the set of routes (Simpler);
+  `least_time` names the offered type that is the quickest route of that set
+  (Fastest). The end of each stop is decided once, with the `least_time`
+  type and the driver's options, and the pool is asked once, to those ends.
+  Fastest is the quickest route of the set. Simpler is the route with the
+  fewest instructions among those within its type's time limit, and it is a
+  card of its own only when it has fewer instructions than Fastest;
+  otherwise one card carries both names. When no request of the pool finds a
+  route, or when its quickest route uses more of an avoided road than
+  `fallback_when` allows and the fallback pool's quickest uses less, both
+  cards come from the fallback pool. Simpler never uses more of an avoided
+  road that has such a limit than the limit or than Fastest, whichever is
+  more. `route_lib.validate_preset_file` requires the block, and refuses an
+  offered type that is neither of the two.
 - `device_config.json`: engine settings for the device (matrix limits, no
   admin/timezone databases, single thread).
 - `trips.json`: test places, the 21 fixed trips, the six border-crossing test
@@ -214,7 +230,7 @@ The Android app copies `presets.json`, `device_config.json`, `banner.json`,
 | `fetch_boundaries.py` | complete admin boundary relations (Overpass attic query, OSM API fallback) |
 | `build.py` | the build steps above |
 | `packs.py` | install / update / uninstall / list packs, device config |
-| `route_lib.py` | requests from presets, preset candidate pools, route summaries |
+| `route_lib.py` | requests from presets, preset candidate pools, the route sheet's cards, route summaries |
 | `route_eval.py` | the experiments |
 | `test_routing.py` | the assertions |
 | `find_crossings.py` | finds roads crossing the PA/OH line (used once to pick test points) |

@@ -16,7 +16,9 @@ packbuilder/routing/packs.py (PA+OH tar, device valhalla.json) and records, as t
                                     both} (Shortest left in batch D), and the cases of
                                     docs/architecture.md 2.11 (Carlisle to King of Prussia, the two end
                                     cases, a start on the Turnpike, the C1 routing fix, batch D's
-                                    Erie-region Simpler trips)
+                                    Erie-region Simpler trips); under "sheet" the route sheet's cards
+                                    (route_lib.run_sheet) of the 21 trips x the four option sets and of
+                                    the cases that run both types
   reference/recordings-plans.json.gz  the requests of plans.json that recordings.json.gz does not hold
   reference/banner-routes.json.gz   the banner trips of banner_cases.json (Valhalla JSON with lanes)
   reference/exit24-osrm.json        the owner's exit 24 trip in OSRM format with banner and voice
@@ -33,6 +35,11 @@ folder that packbuilder/routing/packs.py wrote (report 01; in a worktree without
 --device at the checkout that has it):
     .venv/routing/Scripts/python android/routing/scripts/reference_routes.py --device data/routing/device \
         [--timings data/r3-n/reference-timings.json]
+
+Without an engine or a device folder, from the recordings alone:
+    .venv/routing/Scripts/python android/routing/scripts/reference_routes.py --replay --only sheet
+It plans every row of plans.json again from recordings.json.gz and recordings-plans.json.gz, stops when one
+differs or when a request is not recorded (nothing is written then), and writes the key "sheet" of plans.json.
 """
 from __future__ import annotations
 
@@ -229,6 +236,28 @@ class Recorder:
         return resp
 
 
+class Replay:
+    """Answers the requests a [Recorder] stored, in place of an engine; a request that is not there ends the run."""
+
+    def __init__(self, *files: Path):
+        self.answers: dict[str, dict] = {}
+        for f in files:
+            for r in json.loads(gzip.decompress(f.read_bytes()))["recordings"]:
+                self.answers.setdefault(json.dumps(r["request"], sort_keys=True), r)
+
+    def route(self, s: str) -> str:
+        r = self.answers.get(json.dumps(json.loads(s), sort_keys=True))
+        if r is None:
+            sys.exit(f"not in the recordings, nothing written: {s}")
+        if "error" in r:
+            e = valhalla.ValhallaError(r["error"]["message"])
+            e.code, e.message, e.http_code = r["error"]["code"], r["error"]["message"], 400  # the HTTP code is not recorded
+            raise e
+        return json.dumps(r["response"])
+
+    trace_attributes = route
+
+
 def engine(device: Path) -> valhalla.Actor:
     cfg = json.loads((device / "valhalla.json").read_text(encoding="utf-8"))
     cfg["mjolnir"]["tile_extract"] = str((device / cfg["mjolnir"]["tile_extract"]).resolve())
@@ -403,6 +432,41 @@ def run_plans(actor, log: list, timings: dict) -> dict:
     return out
 
 
+def run_sheets(actor, log: list) -> dict:
+    """The route sheet's cards (route_lib.run_sheet): the 21 trips with every option set, and the PLAN_CASES
+    that run both of its types, by option set."""
+    trips = R.load_trips()
+    P = trips["places"]
+    rec = Recorder(actor, log)
+
+    def row(stops: list[dict], key: str) -> dict:
+        s = R.run_sheet(rec, stops, OPTION_SETS[key])
+        if "error" in s:
+            raise SystemExit(f"route sheet: {s['error']}")
+        plan = {k: s[k] for k in ("tie_check", "arrival_side", "_ends") if k in s}
+        return {**{c: plan_summary({**s[c], **plan}) for c in ("fastest", "simpler")},
+                "one_card": s["one_card"], "set_size": s["set_size"]}
+
+    return {"plans": {key: {t["id"]: row([R.loc(P[t["from"]]), R.loc(P[t["to"]])], key) for t in trips["trips"]}
+                      for key in OPTION_SETS},
+            "cases": {cid: {key: row(stops, key) for key in OPTION_SETS if {("fastest", key), ("simpler", key)} <= set(runs)}
+                      for cid, (stops, runs, _) in PLAN_CASES.items() if {t for t, _ in runs} == {"fastest", "simpler"}}}
+
+
+def replay_sheet(ref: Path) -> int:
+    """--replay: the key "sheet" of plans.json from the recordings, once the plans in it come out of them unchanged."""
+    actor = Replay(ref / "recordings.json.gz", ref / "recordings-plans.json.gz")
+    stored = json.loads((ref / "plans.json").read_text(encoding="utf-8"))
+    again = run_plans(actor, [], {})
+    different = [f"{part}/{k}" for part in ("plans", "cases") for k in again[part] if again[part][k] != stored[part].get(k)]
+    if different:
+        sys.exit(f"plans.json is not what the recordings give, nothing written: {', '.join(different)}")
+    print(f"plans.json: every row of {', '.join(again['plans'])} and the {len(again['cases'])} cases come out of the recordings unchanged")
+    stored["sheet"] = run_sheets(actor, [])
+    write_json(ref / "plans.json", stored)
+    return 0
+
+
 def matrix_targets(actor) -> dict:
     trips = R.load_trips()
     P = trips["places"]
@@ -508,7 +572,10 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--device", type=Path, default=REPO / "data" / "routing" / "device",
                     help="device folder written by packbuilder/routing/packs.py (PA+OH)")
-    ap.add_argument("--only", choices=["trips", "plans", "banner", "osrm", "matrix", "reorder", "errors"], nargs="*")
+    ap.add_argument("--only", choices=["trips", "plans", "sheet", "banner", "osrm", "matrix", "reorder", "errors"], nargs="*",
+                    help="only these; with an engine the sheet is always recorded with the plans")
+    ap.add_argument("--replay", action="store_true",
+                    help="no engine and no device folder: answer every request from the recordings (with --only sheet)")
     ap.add_argument("--timings", type=Path, default=None,
                     help="where the Python timings go (not committed: they change on every run). No default: a run "
                          "writes no timings unless it names the file, so it never overwrites another run's output "
@@ -516,6 +583,10 @@ def main() -> int:
     a = ap.parse_args()
     if valhalla.__version__ != "3.9.1":
         sys.exit(f"pyvalhalla {valhalla.__version__}; the device engine is 3.9.1")
+    if (a.only != ["sheet"]) if a.replay else ("sheet" in (a.only or [])):
+        ap.error("--replay and --only sheet go together (with an engine the sheet is recorded with the plans)")
+    if a.replay:
+        return replay_sheet(OUT / "reference")
     if not (a.device / "valhalla.json").is_file():
         sys.exit(f"no device folder at {a.device}: pass --device <checkout with the built packs>/data/routing/device "
                  "(written by packbuilder/routing/packs.py, docs/experiments/01-routing.md)")
@@ -548,6 +619,7 @@ def main() -> int:
         log = []
         t0 = time.perf_counter()
         plans = run_plans(actor, log, timings)
+        sheet = run_sheets(actor, log)
         timings["plans_wall_s"] = round(time.perf_counter() - t0, 1)
         # recordings.json.gz already answers the requests format 1 made (the same request is the same
         # answer); the new file holds only the others, each once
@@ -559,6 +631,7 @@ def main() -> int:
             if k not in known:
                 unique.setdefault(k, r)
         plans["meta"] = dict(meta, requests=len(log), new_distinct_requests=len(unique))
+        plans["sheet"] = sheet
         write_json(ref / "plans.json", plans)
         write_json(ref / "recordings-plans.json.gz", {"format": "beamline-recordings/1", "meta": meta,
                                                       "recordings": list(unique.values())}, gz=True)

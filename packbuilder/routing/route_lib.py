@@ -135,8 +135,8 @@ def same_run(a: dict, b: dict) -> bool:
 
 
 def validate_preset_file(pf: dict) -> list[str]:
-    """Problems with presets.json format 2: the format, ids, types, options, the default, option
-    conflicts (two options that set the same key are refused), and every composition."""
+    """Problems with presets.json format 2: the format, ids, types, options, the default, the sheet block,
+    option conflicts (two options that set the same key are refused), and every composition."""
     errs: list[str] = []
     if pf.get("format") != PRESETS_FORMAT:
         return [f"format is not {PRESETS_FORMAT}"]
@@ -173,6 +173,7 @@ def validate_preset_file(pf: dict) -> list[str]:
         errs.append(f"default route_type {d.get('route_type')} is not an offered type")
     if not set(d.get("options", [])) <= {o.get("id") for o in options}:
         errs.append(f"default options {d.get('options')} unknown")
+    errs += validate_sheet(pf.get("sheet"), types)
     errs += validate_every_request(pf.get("every_request"))
     if errs:
         return errs
@@ -181,6 +182,26 @@ def validate_preset_file(pf: dict) -> list[str]:
         for n in range(len(oids) + 1):
             for combo in itertools.combinations(oids, n):
                 errs += validate_preset(compose(t["id"], combo, pf))
+    return errs
+
+
+def validate_sheet(sheet: dict | None, types: list[dict]) -> list[str]:
+    """Problems with presets.json "sheet" ([run_sheet]): set_of names the offered route type whose pool is the
+    route sheet's set of routes, least_time the offered type that is the quickest of them; no other type may
+    be offered, for it would have no card."""
+    if not sheet:
+        return ["sheet: missing"]
+    offered = {t.get("id"): t for t in types if t.get("offered")}
+    errs = []
+    for key, selects in (("set_of", True), ("least_time", False)):
+        tid = sheet.get(key)
+        if tid not in offered:
+            errs.append(f"sheet.{key}: {tid} is not an offered route type")
+        elif ("select" in offered[tid]) != selects:
+            errs.append(f"sheet.{key}: {tid} has {'no' if selects else 'a'} select rule")
+    if not errs:
+        errs = [f"sheet: the offered route type {tid} is neither set_of nor least_time"
+                for tid in offered if tid not in (sheet["set_of"], sheet["least_time"])]
     return errs
 
 
@@ -499,6 +520,70 @@ def run_preset(a: valhalla.Actor, locations: list[dict], preset: dict, **extra) 
         resp.update({k: v for k, v in info.items() if v})
     resp["_ends"] = ends
     return resp
+
+
+def run_sheet(a, locations: list[dict], option_ids=(), **extra) -> dict:
+    """The route sheet's cards of one plan (Kotlin: RoutePlanner.planSheet; presets.json "sheet").
+
+    The ends are decided once, as [run_preset] decides them, with the least_time type (Fastest). Then the pool of
+    the set_of type (Simpler) is asked once, to those ends: the set. "fastest" is its quickest route, "simpler"
+    the one with the fewest instructions among those within the pool's time limit, and only when it has fewer
+    than "fastest"; else both are the same route and "one_card" is true. Ties: the lower count (Fastest) or the
+    least time (Simpler), then the earlier in the pool.
+
+    Options: when no request of the pool finds a route, or its quickest route uses more of an avoided road than
+    fallback_when allows and the fallback pool's quickest uses less, the fallback pool is the set and both cards
+    say so ("used_fallback", "fallback_reason", "fallback_warning" as [run_preset]). Simpler never uses more of
+    such a road than the limit or than Fastest, whichever is more.
+
+    A card holds "trip", "_request" and "_index"; the main route of its request (index 0) carries the request
+    without "alternates", as [_check_route] asks a main route. Besides: "set_size", "_ends" and the decision's
+    "tie_check" and "arrival_side", or {"error": ...} when there is no route at all."""
+    pf = _preset_file()
+    plain, pool = (compose(pf["sheet"][k], option_ids, pf) for k in ("least_time", "set_of"))
+    m = _Memo(a)
+    ends, info = decide_ends(m, locations, plain, **extra)
+    ends = decide_entrances(m, ends, plain, **extra)
+
+    def ask(candidates: str) -> list[dict]:
+        return pool_members(m, ends, pool, pool.get(candidates, []), **extra)
+
+    def time(r):
+        return r["trip"]["summary"]["time"]
+
+    def quickest(routes):   # min() keeps the first of equals
+        return min(routes, key=lambda r: (time(r), instruction_count(r)))
+
+    members, marks = ask("candidates"), {}
+    if not members:
+        members, marks = ask("fallback_candidates"), {"used_fallback": True, "fallback_reason": "no_route"}
+    if not members:
+        return {"error": "no candidate route"}
+    fastest = quickest(members)
+    limits = {cond.split("_km_over")[0]: km for cond, km in pool.get("fallback_when", {}).items()}
+    for flag, limit in limits.items():
+        used = flagged_km(fastest, flag)
+        if used > limit:
+            other = ask("fallback_candidates")
+            if other and flagged_km(quickest(other), flag) < used:
+                members, fastest = other, quickest(other)
+                marks = {"used_fallback": True, "fallback_reason": f"{flag} km {used:.1f} > {limit}"}
+                break
+    limit_s = pool_limit_s(members, pool)
+    allowed = [r for r in members if time(r) <= limit_s
+               and all(flagged_km(r, flag) <= max(limit, flagged_km(fastest, flag)) + 0.001 for flag, limit in limits.items())]
+    pick = min(allowed, key=lambda r: (instruction_count(r), time(r)))
+
+    def card(r):
+        out = {**r, **marks}
+        if r["_index"] == 0:
+            out["_request"] = {k: v for k, v in r["_request"].items() if k != "alternates"}
+        return _no_route_fallback(pool, out) if marks.get("fallback_reason") == "no_route" else out
+
+    first = card(fastest)
+    second = card(pick) if instruction_count(pick) < instruction_count(fastest) else first
+    return {"fastest": first, "simpler": second, "one_card": second is first, "set_size": len(members), "_ends": ends,
+            **{k: v for k, v in info.items() if v}}
 
 
 def decision_preset(preset: dict) -> dict:

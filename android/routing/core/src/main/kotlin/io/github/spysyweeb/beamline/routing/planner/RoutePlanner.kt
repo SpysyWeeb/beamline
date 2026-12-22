@@ -100,6 +100,18 @@ sealed interface PlanResult {
     data class Failed(val problem: RoutingProblem, val engineCalls: Int) : PlanResult
 }
 
+/** The route sheet's cards of one plan ([RoutePlanner.planSheet]). */
+sealed interface SheetResult {
+    /** [setSize]: how many routes the set held that both cards were picked from. */
+    data class Ok(val fastest: PlanResult.Ok, val simpler: PlanResult.Ok, val setSize: Int) : SheetResult {
+        /** No route of the set has fewer instructions within Simpler's time limit: one card with both names. */
+        val oneCard get() = simpler === fastest
+    }
+
+    /** What the plan of the set's route type ([io.github.spysyweeb.beamline.routing.preset.SheetRule.setOf]) gives when it fails. */
+    data class Failed(val result: PlanResult) : SheetResult
+}
+
 /**
  * Plans a route with a preset ([PresetSet.compose]: a route type with its options), with the same
  * rules as packbuilder/routing/route_lib.py `run_preset` (the reference; tests compare the two on
@@ -148,6 +160,11 @@ class RoutePlanner(
         }
         planned as Outcome.Picked
         val alternates = if (request.withAlternates && stops.size == 2) alternatesFor(calls, stops, preset, planned) else emptyList()
+        return ok(calls, stops, decided, preset, planned, alternates)
+    }
+
+    /** The answer of a plan to [stops] (their ends [decided]) with the route [planned] of [preset]. */
+    private fun ok(calls: Calls, stops: List<Stop>, decided: Decided, preset: Preset, planned: Outcome.Picked, alternates: List<Route>): PlanResult.Ok {
         val optionWarning = if (planned.noRouteFallback && preset.avoids.isNotEmpty()) {
             listOf(RouteWarning.OptionFallback(preset.avoids, preset.avoids.filter { planned.route.flaggedM(it) > 0.0 }.toSet()))
         } else emptyList()
@@ -164,6 +181,65 @@ class RoutePlanner(
             tieCheck = decided.tie,
             ends = stops,
         )
+    }
+
+    /**
+     * route_lib.run_sheet: the route sheet's cards of one plan with the options [optionIds] (presets.json "sheet",
+     * [io.github.spysyweeb.beamline.routing.preset.SheetRule]; only [RouteRequest.stops] is read of [request]).
+     *
+     * The ends are decided once, as [plan] decides them, with the leastTime type (Fastest). Then the pool of the setOf
+     * type (Simpler) is asked once, to those ends: the set. Fastest is its quickest route, Simpler the one with the
+     * fewest instructions among those within the pool's time limit ([poolLimitS]), and only when it has fewer than
+     * Fastest; else both are the same route ([SheetResult.Ok.oneCard]). Ties: the lower count (Fastest) or the least
+     * time (Simpler), then the earlier in the pool.
+     *
+     * Options: when no request of the pool finds a route, or its quickest route uses more of an avoided road than
+     * `fallback_when` allows and the fallback pool's quickest uses less, the fallback pool is the set and both cards say
+     * so. Simpler never uses more of such a road than the limit or than Fastest, whichever is more.
+     *
+     * A card that is the main route of its request carries the request without `alternates`, as [checkRoute] asks a main
+     * route; an alternate keeps its request and its index.
+     */
+    fun planSheet(request: RouteRequest, optionIds: Set<String>): SheetResult {
+        val sheet = requireNotNull(presets.sheet) { "the presets have no sheet rule" }
+        if (request.stops.size < 2) return SheetResult.Failed(PlanResult.Failed(RoutingProblem.NeedTwoStops, 0))
+        val calls = Calls(engine, presets.everyRequest)
+        val plain = presets.decisionPreset(presets.compose(sheet.leastTime, optionIds))
+        val decided = decide(calls, request.stops, plain)
+        val stops = decideEntrances(calls, decided.stops, plain)
+
+        val preset = presets.compose(sheet.setOf, optionIds)
+        var set = poolMembers(calls, stops, preset, preset.candidates)
+        val noRoute = set.members.isEmpty() && preset.fallbackCandidates.isNotEmpty()
+        var usedFallback = noRoute
+        if (noRoute) set = poolMembers(calls, stops, preset, preset.fallbackCandidates)
+        var fastest = set.quickest()
+            ?: return SheetResult.Failed(PlanResult.Failed(RoutingProblem.from(set.error, request.stops.map { it.point }, coverage), calls.count))
+        for ((flag, limitM) in preset.fallbackWhen) {
+            if (fastest.route.flaggedM(flag) > limitM) {
+                val other = poolMembers(calls, stops, preset, preset.fallbackCandidates)
+                val quickest = other.quickest()
+                if (quickest != null && quickest.route.flaggedM(flag) < fastest.route.flaggedM(flag)) {
+                    set = other
+                    fastest = quickest
+                    usedFallback = true
+                    break
+                }
+            }
+        }
+        val limitS = poolLimitS(fastest.route.timeS, preset)
+        val pick = set.members
+            .filter { m -> m.route.timeS <= limitS && preset.fallbackWhen.all { (flag, limitM) -> m.route.flaggedM(flag) <= maxOf(limitM, fastest.route.flaggedM(flag)) + 1.0 } }
+            .minWith(compareBy({ it.route.turnCount }, { it.route.timeS }))
+
+        fun card(m: Member): PlanResult.Ok {
+            val guidedBy = if (m.chosen.routeIndex == 0) JsonObject(m.chosen.request - "alternates") else m.chosen.request
+            val planned = Outcome.Picked(m.route, m.chosen.copy(request = guidedBy), usedFallback, set.members.size, noRoute)
+            return ok(calls, stops, decided, preset, planned, alternates = emptyList())
+        }
+        val first = card(fastest)
+        val second = if (pick.route.turnCount < fastest.route.turnCount) card(pick) else first
+        return SheetResult.Ok(first, second, set.members.size)
     }
 
     private fun runType(calls: Calls, stops: List<Stop>, preset: Preset): Outcome =
@@ -517,9 +593,20 @@ class RoutePlanner(
         return best
     }
 
-    private fun runPool(calls: Calls, stops: List<Stop>, preset: Preset, candidates: List<JsonObject>): Outcome {
-        data class Candidate(val route: Route, val chosen: ChosenRoute)
-        val pool = mutableListOf<Candidate>()
+    /** One route of a pool: the route, and the request and index that give it. */
+    private class Member(val route: Route, val chosen: ChosenRoute)
+
+    /** The routes of a pool in the order asked, and why there is none when [members] is empty (the last request's error). */
+    private class Pool(val members: List<Member>, private val lastError: EngineException?) {
+        val error get() = lastError ?: EngineException(442, "no candidate route")
+
+        /** The quickest route; equal times: the fewest instructions, then the first. Null for an empty pool. */
+        fun quickest(): Member? = members.minWithOrNull(compareBy({ it.route.timeS }, { it.route.turnCount }))
+    }
+
+    /** route_lib.pool_members: for each of [candidates] its request's route, then that answer's alternates (only the first asks for them, and only between two stops). */
+    private fun poolMembers(calls: Calls, stops: List<Stop>, preset: Preset, candidates: List<JsonObject>): Pool {
+        val pool = mutableListOf<Member>()
         var lastError: EngineException? = null
         candidates.forEachIndexed { i, opts ->
             val alts = if (i == 0 && preset.poolAlternates != null && preset.poolAlternates > 0 && stops.size == 2) preset.poolAlternates else null
@@ -528,14 +615,20 @@ class RoutePlanner(
             r.exceptionOrNull()?.let { lastError = it as EngineException; return@forEachIndexed }
             val resp = r.getOrThrow()
             val used = calls.effective(req)
-            pool += Candidate(resp.main, ChosenRoute(used, 0))
-            resp.alternates.forEachIndexed { j, a -> pool += Candidate(a, ChosenRoute(used, j + 1)) }
+            pool += Member(resp.main, ChosenRoute(used, 0))
+            resp.alternates.forEachIndexed { j, a -> pool += Member(a, ChosenRoute(used, j + 1)) }
         }
-        if (pool.isEmpty()) return Outcome.Error(lastError ?: EngineException(442, "no candidate route"))
+        return Pool(pool, lastError)
+    }
+
+    private fun runPool(calls: Calls, stops: List<Stop>, preset: Preset, candidates: List<JsonObject>): Outcome {
+        val asked = poolMembers(calls, stops, preset, candidates)
+        val pool = asked.members
+        if (pool.isEmpty()) return Outcome.Error(asked.error)
         val limit = poolLimitS(pool.minOf { it.route.timeS }, preset)
         val ok = pool.filter { it.route.timeS <= limit }
         // first minimum in pool order, as Python's min()
-        val key: (Candidate) -> Pair<Double, Double> = when (preset.select!!) {
+        val key: (Member) -> Pair<Double, Double> = when (preset.select!!) {
             SelectRule.MIN_MANEUVERS -> { c -> c.route.turnCount.toDouble() to c.route.timeS }
             SelectRule.MIN_DISTANCE -> { c -> c.route.lengthM to c.route.timeS }
         }

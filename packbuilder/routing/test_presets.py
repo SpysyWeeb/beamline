@@ -7,12 +7,15 @@ recordings (android/routing/scripts/reference_routes.py) compare the two planner
 """
 from __future__ import annotations
 
+import contextlib
 import copy
+import io
 import json
 import math
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import route_lib as R  # noqa: E402
@@ -318,6 +321,189 @@ class SimplerBatchD(unittest.TestCase):
         self.assertIsNone(R.same_way(picked, [early]), "parts after 3 of 10 km")
         self.assertEqual(1, R.same_way(picked, [early, late]))
         self.assertIsNone(R.same_way(trip((1, 0.1), (5, 0.0)), [late]), "no shape")
+
+
+class SheetRule(unittest.TestCase):
+    """The route sheet's cards (run_sheet): one plan, one set of routes, Fastest and Simpler picked from it."""
+
+    def setUp(self):
+        self.pf = R.load_preset_file()
+
+    @staticmethod
+    def way(time, n, *flagged):
+        """A route of [time] seconds with [n] instructions and, after them, one per (km, flag) of [flagged]."""
+        return trip((1, 0.1), *[(10, 1.0)] * n, *[(10, km, flag) for km, flag in flagged], (4, 0.0), time=float(time))
+
+    @staticmethod
+    def pool(first, p60=NO_PATH, p300=NO_PATH, major=NO_PATH, alternates=()):
+        """Answers the plain request and the pool's four requests; the first of them also with [alternates]."""
+        def answer(req):
+            o = auto(req)
+            if o.get("use_highways") == 1.0:
+                return major
+            if "maneuver_penalty" in o:
+                return p60 if o["maneuver_penalty"] == 60 else p300
+            return dict(first, alternates=list(alternates)) if "alternates" in req and alternates else first
+        return answer
+
+    def sheet(self, answer, options=()):
+        return R.run_sheet(FakeActor(answer), LOCS, options)
+
+    def read(self, s):
+        """((time, instructions) of the Fastest card, the same of the Simpler card, one card?)."""
+        return (*((c["trip"]["summary"]["time"], R.instruction_count(c)) for c in (s["fastest"], s["simpler"])), s["one_card"])
+
+    def test_fastest_is_the_quickest_member(self):
+        s = self.sheet(self.pool(self.way(600, 3), self.way(540, 7)))
+        self.assertEqual(((540.0, 7), (540.0, 7), True), self.read(s), "600 s is past 10 % of 540 s")
+        self.assertIs(s["fastest"], s["simpler"])
+        self.assertEqual(2, s["set_size"])
+
+    def test_simpler_needs_a_lower_count(self):
+        for (time, n), simpler, one in (((590, 7), (540.0, 7), True), ((580, 4), (580.0, 4), False), ((600, 4), (540.0, 7), True)):
+            s = self.sheet(self.pool(self.way(540, 7), self.way(time, n)))
+            self.assertEqual(((540.0, 7), simpler, one), self.read(s), (time, n))
+
+    def test_limit_is_ten_percent_of_fastest_and_never_more_than_600_s(self):
+        for time, one in ((7650, True), (7590, False)):
+            self.assertIs(one, self.sheet(self.pool(self.way(7000, 7), self.way(time, 4)))["one_card"], time)
+
+    def test_ties(self):
+        s = self.sheet(self.pool(self.way(540, 7), self.way(540, 5), self.way(540, 5), self.way(580, 5)))
+        self.assertEqual(((540.0, 5), (540.0, 5), True), self.read(s), "equal times: the lower count")
+        self.assertEqual(60, auto(s["fastest"]["_request"])["maneuver_penalty"], "equal both: the earlier member")
+        s = self.sheet(self.pool(self.way(540, 7), self.way(580, 4), self.way(570, 4), self.way(570, 4)))
+        self.assertEqual(((540.0, 7), (570.0, 4), False), self.read(s), "equal counts: the least time")
+        self.assertEqual(300, auto(s["simpler"]["_request"])["maneuver_penalty"], "equal both: the earlier member")
+
+    def test_ends_are_decided_once_with_the_plain_request(self):
+        class Engine(FakeActor):
+            def trace_attributes(self, s):
+                self.requests.append(json.loads(s))
+                raise RuntimeError("no match")
+
+        def answer(req):   # the nearest street is too slow; the place itself is reached from its left, or by the side route
+            stop = req["locations"][1]
+            if "search_filter" in stop:
+                return trip((1, 0.1), (10, 1.0), (5, 0.0), time=712.0)
+            return trip((1, 0.1), (10, 1.0), (5 if "preferred_side" in stop else 6, 0.0), time=620.0)
+        locs = [LOCS[0], dict(LOCS[1], _poi=True)]
+        plain, simpler, a = Engine(answer), Engine(answer), Engine(answer)
+        r = R.run_preset(plain, locs, R.compose("fastest", (), self.pf))
+        s = R.run_sheet(a, locs)
+        self.assertEqual(("untied", "side"), (s["tie_check"], s["arrival_side"]))
+        self.assertEqual(r["_ends"], s["_ends"])
+        n = len(plain.requests)
+        self.assertEqual(plain.requests, a.requests[:n], "first what the Fastest type alone asks: the decision, Fastest's route in it")
+        end = r["_request"]["locations"]
+        self.assertIn("preferred_side", end[1])
+        self.assertEqual([end] * 4, [q["locations"] for q in a.requests[n:]], "the set: four requests to the decided end")
+        asked = [json.dumps(q, sort_keys=True) for q in a.requests]
+        self.assertEqual(len(asked), len(set(asked)), "none is asked twice")
+        R.run_preset(simpler, locs, R.compose("simpler", (), self.pf))
+        self.assertEqual(simpler.requests, a.requests, "nothing the Simpler type alone does not ask")
+
+    def test_the_way_into_a_lot_is_decided_for_the_whole_set(self):
+        trace = Entrance("trace").trace(("road", "service_road", "parking_aisle"))
+
+        class Engine(FakeActor):
+            def trace_attributes(self, s):
+                return trace.trace_attributes(s)
+
+        def answer(req):   # with the first way in closed another one is faster and costs hardly more
+            closed = "exclude_polygons" in req
+            t = trip((1, 0.3), (4, 0.0), time=193.0 if closed else 211.0, shape=R_encode(Entrance.PTS))
+            t["trip"]["summary"]["cost"] = 389.0 if closed else 374.0
+            return t
+        locs = [LOCS[0], {"lat": 40.0027, "lon": -76.99883, "_end": "lot", "_fixed": True}]
+        a = Engine(answer)
+        s = R.run_sheet(a, locs)
+        self.assertEqual(R.run_preset(Engine(answer), locs, R.compose("fastest", (), self.pf))["_ends"], s["_ends"])
+        ring = s["_ends"][1]["_entry"]
+        self.assertEqual([ring] * 4, [q.get("exclude_polygons") for q in a.requests[-4:]], "the set leaves the first way in out")
+
+    def test_an_avoided_road_moves_the_whole_set(self):
+        main = self.pool(self.way(600, 3, (5.0, "highway")), self.way(620, 1, (5.0, "highway")))
+
+        def answer(km):
+            other = self.pool(self.way(700, 4, (km, "highway")), self.way(720, 1, (0.2, "highway")))
+            return lambda req: (main if auto(req).get("exclude_highways") else other)(req)
+        s = self.sheet(answer(0.4), ["avoid_highways"])
+        self.assertEqual(((700.0, 5), (720.0, 2), False), self.read(s))
+        for card in (s["fastest"], s["simpler"]):
+            self.assertIs(True, card["used_fallback"])
+            self.assertEqual("highway km 5.0 > 0.5", card["fallback_reason"])
+            self.assertNotIn("fallback_warning", card)
+        s = self.sheet(answer(5.0), ["avoid_highways"])
+        self.assertEqual(((600.0, 4), (620.0, 2), False), self.read(s), "no less motorway: the first set stays")
+        self.assertNotIn("used_fallback", s["fastest"])
+
+    def test_simpler_may_not_use_more_of_the_avoided_road(self):
+        for km, one in ((3.0, True), (0.4, False)):
+            s = self.sheet(self.pool(self.way(600, 5), self.way(610, 1, (km, "highway"))), ["avoid_highways"])
+            self.assertIs(one, s["one_card"], f"{km} km; the limit is 0.5 km")
+            self.assertNotIn("used_fallback", s["fastest"])
+        self.assertIs(False, self.sheet(self.pool(self.way(600, 5), self.way(610, 1, (3.0, "highway"))))["one_card"],
+                      "without the option any road will do")
+
+    def test_every_request_failing_is_the_no_route_fallback_with_its_warning(self):
+        other = self.pool(self.way(600, 5, (2.0, "toll")), self.way(610, 1))
+        s = self.sheet(lambda req: NO_PATH if auto(req).get("exclude_tolls") else other(req), ["avoid_tolls"])
+        self.assertEqual(((600.0, 6), (610.0, 1), False), self.read(s))
+        for card, uses in ((s["fastest"], " This route uses them."), (s["simpler"], "")):
+            self.assertEqual((True, "no_route"), (card["used_fallback"], card["fallback_reason"]))
+            self.assertEqual("No route to this place avoids toll roads." + uses, card["fallback_warning"])
+        for options in ((), ["avoid_tolls"]):
+            self.assertEqual({"error": "no candidate route"}, self.sheet(lambda req: NO_PATH, options))
+
+    def test_a_main_route_card_guides_with_the_request_without_alternates(self):
+        r = R.run_preset(FakeActor(self.pool(self.way(600, 5))), LOCS, R.compose("fastest", (), self.pf))
+        s = self.sheet(self.pool(self.way(600, 5), alternates=[self.way(650, 6), self.way(610, 2)]))
+        self.assertEqual(((600.0, 5), (610.0, 2), False), self.read(s))
+        self.assertEqual((0, r["_request"]), (s["fastest"]["_index"], s["fastest"]["_request"]), "Fastest's own plain request")
+        self.assertEqual((2, dict(r["_request"], alternates=2)), (s["simpler"]["_index"], s["simpler"]["_request"]))
+
+    def test_validate_sheet_block(self):
+        def errors(sheet, **changes):
+            pf = dict(copy.deepcopy(self.pf), sheet=sheet)
+            for t in pf["route_types"]:
+                t.update(changes.get(t["id"], {}))
+            return R.validate_preset_file(pf)
+        good = {"set_of": "simpler", "least_time": "fastest"}
+        self.assertEqual(good, self.pf.get("sheet"))
+        self.assertEqual([], errors(good))
+        self.assertEqual(["sheet: missing"], R.validate_preset_file({k: v for k, v in self.pf.items() if k != "sheet"}))
+        for sheet, line in ((dict(good, set_of="quickest"), "sheet.set_of: quickest is not an offered route type"),
+                            (dict(good, least_time="eco"), "sheet.least_time: eco is not an offered route type"),
+                            (dict(good, set_of="fastest"), "sheet.set_of: fastest has no select rule"),
+                            (dict(good, least_time="simpler"), "sheet.least_time: simpler has a select rule")):
+            self.assertEqual([line], errors(sheet))
+        self.assertEqual(["sheet: the offered route type eco is neither set_of nor least_time"], errors(good, eco={"offered": True}))
+
+
+class RecordingOptions(unittest.TestCase):
+    """The options of the script that records the reference results (reference_routes.py), without an engine."""
+
+    def test_the_sheet_step_and_the_replay_go_only_together(self):
+        sys.path.insert(0, str(REPO / "android" / "routing" / "scripts"))
+        self.addCleanup(sys.path.remove, sys.path[0])
+        import reference_routes as RR
+
+        def run(*options):
+            """The exit code, and whether the replay began; an accepted run with an engine stops at its missing folder."""
+            argv = ["reference_routes.py", "--device", str(REPO / "no-such-folder"), *options]
+            with mock.patch.object(sys, "argv", argv), mock.patch.object(RR, "replay_sheet", return_value=0) as replay, \
+                    contextlib.redirect_stderr(io.StringIO()):
+                try:
+                    return RR.main(), replay.called
+                except SystemExit as e:
+                    return e.code if isinstance(e.code, int) else str(e.code).split(" at ")[0], replay.called
+        for refused in (["--only", "sheet"], ["--only", "trips", "sheet"], ["--only", "plans", "sheet"], ["--replay"],
+                        ["--replay", "--only", "plans", "sheet"]):
+            self.assertEqual((2, False), run(*refused), refused)
+        for engine in ([], ["--only", "trips"], ["--only", "plans"]):
+            self.assertEqual(("no device folder", False), run(*engine), engine)
+        self.assertEqual((0, True), run("--replay", "--only", "sheet"))
 
 
 def R_encode_pts(pts):

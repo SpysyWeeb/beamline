@@ -92,6 +92,13 @@ data class RouteOption(
 /** presets.json "default": the route type and options a new user starts with. */
 data class PresetDefault(val routeType: String, val options: Set<String>)
 
+/**
+ * presets.json "sheet" ([io.github.spysyweeb.beamline.routing.planner.RoutePlanner.planSheet]): the route sheet's
+ * cards come from one set of routes, the candidate pool of the route type [setOf] (Simpler, which picks from it by
+ * its own rule); the card of the type [leastTime] (Fastest) is the quickest route of that set.
+ */
+data class SheetRule(val setOf: String, val leastTime: String)
+
 /** App-side result checks from presets.json "checks". */
 data class ResultChecks(val warnIfEndpointGapMOver: Double)
 
@@ -111,6 +118,8 @@ class PresetSet(
     val valhallaVersion: String,
     /** presets.json `every_request`: what every route request gets ([EveryRequest]). */
     val everyRequest: EveryRequest = EveryRequest.NONE,
+    /** presets.json `sheet`; [parse] refuses a file without it. */
+    val sheet: SheetRule? = null,
 ) {
     /** The route types the route sheet offers, in file order (Eco is not offered). */
     fun offered(): List<RouteType> = routeTypes.filter { it.offered }
@@ -212,6 +221,8 @@ class PresetSet(
             val default = PresetDefault(d["route_type"]!!.jsonPrimitive.content, d["options"]?.jsonArray?.map { it.jsonPrimitive.content }?.toSet() ?: emptySet())
             if (types.none { it.offered && it.id == default.routeType }) errs += "default route_type ${default.routeType} is not an offered type"
             if (!options.map { it.id }.containsAll(default.options)) errs += "default options ${default.options} unknown"
+            val sheet = root["sheet"] as? JsonObject
+            errs += sheetProblems(sheet, types)
             require(errs.isEmpty()) { "presets.json: " + errs.joinToString("; ") }
             val checks = root["checks"]?.jsonObject
             val set = PresetSet(
@@ -222,6 +233,7 @@ class PresetSet(
                 requiresConfig = root["requires_config"]?.jsonObject ?: emptyMap(),
                 valhallaVersion = root["valhalla_version"]!!.jsonPrimitive.content,
                 everyRequest = EveryRequest.parse(root["every_request"]?.jsonObject ?: error("presets.json: every_request missing")),
+                sheet = SheetRule(sheet!!.str("set_of")!!, sheet.str("least_time")!!),
             )
             // every composition is valid for Valhalla 3.9.1 (route_lib.validate_preset_file does the same)
             val ids2 = options.map { it.id }
@@ -252,6 +264,27 @@ class PresetSet(
             val problems = presets.flatMap { PresetValidator.validate(it) }
             require(problems.isEmpty()) { "presets: " + problems.joinToString("; ") }
             return presets
+        }
+
+        /**
+         * route_lib.validate_sheet: set_of names the offered route type whose pool is the route sheet's set of routes,
+         * least_time the offered type that is the quickest of them; no other type may be offered, for it would have no card.
+         */
+        private fun sheetProblems(sheet: JsonObject?, types: List<RouteType>): List<String> {
+            if (sheet.isNullOrEmpty()) return listOf("sheet: missing")
+            val offered = types.filter { it.offered }.associateBy { it.id }
+            val errs = listOf("set_of" to true, "least_time" to false).mapNotNull { (key, selects) ->
+                val id = sheet.str(key)
+                val type = offered[id]
+                when {
+                    type == null -> "sheet.$key: $id is not an offered route type"
+                    type.isPool != selects -> "sheet.$key: $id has ${if (selects) "no" else "a"} select rule"
+                    else -> null
+                }
+            }
+            return errs.ifEmpty {
+                (offered.keys - setOf(sheet.str("set_of"), sheet.str("least_time"))).map { "sheet: the offered route type $it is neither set_of nor least_time" }
+            }
         }
 
         private fun JsonObject.str(k: String) = this[k]?.jsonPrimitive?.content

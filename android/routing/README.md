@@ -126,7 +126,7 @@ Test data (`testdata/`, committed): `banner_cases.json` and `reference/`, record
 | File | What |
 |---|---|
 | `reference/trips.json`, `reference/recordings.json.gz` | the old 126 plans: 21 trips x the six format-1 presets of `reference/presets-format1.json`, their alternates, four motorway-origin trips, the 1x40 matrix (the format-1 presets run by today's route_lib: since batch D the arrival side and the tie check also apply to an alternate a pool picked, so Simpler U4 and its alternates changed) |
-| `reference/plans.json`, `reference/recordings-plans.json.gz` | presets format 2: 21 trips x {fastest, simpler, eco} x {none, highways, tolls, both} (Shortest left in batch D), and the cases of 2.11 (Carlisle to King of Prussia, the Turnpike and I-90 destinations, a start on the Turnpike, the C1 routing fix, batch D's Erie to Butler and Erie to Center Township, batch E's lot cases); `route_index` names a pool's alternate; the new file holds only requests the format-1 one lacks |
+| `reference/plans.json`, `reference/recordings-plans.json.gz` | presets format 2: 21 trips x {fastest, simpler, eco} x {none, highways, tolls, both} (Shortest left in batch D), and the cases of 2.11 (Carlisle to King of Prussia, the Turnpike and I-90 destinations, a start on the Turnpike, the C1 routing fix, batch D's Erie to Butler and Erie to Center Township, batch E's lot cases); `route_index` names a pool's alternate; under `sheet` the route sheet's cards for the 21 trips x the four option sets and for the cases that run both types; the new file holds only requests the format-1 one lacks |
 | `reference/banner-routes.json.gz`, `exit24-osrm.json`, `reorder.json`, `errors.json` | banner trips, the exit 24 trip in OSRM form, an 8-stop matrix, failing requests |
 | `nav/exit24.json` | the golden trace of the exit 24 drive (`:nav:session`, `Exit24DriveTest`) |
 | `nav/session-recordings.json.gz` | the session tests' other engine answers (`scripts/record_session.py`) |
@@ -135,6 +135,12 @@ Test data (`testdata/`, committed): `banner_cases.json` and `reference/`, record
 files. Its Python timings are written only to the file `--timings` names (not committed; none without the
 flag, so a run never overwrites another run's output under `data/`; in a parallel round, a file under
 `data/r3-<key>/`).
+
+`reference_routes.py --replay --only sheet` needs no engine and no device folder: it plans every row of
+`plans.json` again from the recordings, stops when a row differs or a request is not recorded, and rewrites
+only the key `sheet`. `RoutePlanner.planSheet` plans the route sheet's two cards from one set of routes
+(`presets.json` `sheet`; `route_lib.run_sheet`); `PlansReferenceTest` compares both planners on the 21 trips x
+4 option sets and the cases that run both types.
 
 ## On a device
 

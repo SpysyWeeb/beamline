@@ -13,6 +13,7 @@ import io.github.spysyweeb.beamline.routing.planner.RouteWarning
 import io.github.spysyweeb.beamline.routing.planner.RoutingProblem
 import io.github.spysyweeb.beamline.routing.planner.StopOrderer
 import io.github.spysyweeb.beamline.routing.preset.PresetSet
+import io.github.spysyweeb.beamline.routing.preset.SheetRule
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
@@ -124,6 +125,29 @@ class PresetsFormat2Test {
             PresetSet.parse(text.replace("\"offered\": false", "\"offered\": \"no\""))
         }
         assertTrue(badOffered.message!!.contains("offered must be true or false"), badOffered.message)
+    }
+
+    @Test
+    fun `the sheet block names the set and the quickest type`() {
+        assertEquals(SheetRule(setOf = "simpler", leastTime = "fastest"), presets.sheet)
+        // the planner decides the ends with Fastest, so the quickest type is what a sheet's plan decides with
+        val plain = presets.compose(presets.sheet!!.leastTime, setOf("avoid_tolls"))
+        assertEquals(plain, presets.decisionPreset(presets.compose(presets.sheet!!.setOf, setOf("avoid_tolls"))))
+    }
+
+    @Test
+    fun `a sheet block naming an unknown type is refused`() {
+        val root = json(resourcePresets())
+        fun refusal(file: JsonObject) = assertThrows(IllegalArgumentException::class.java) { PresetSet.parse(file.toString()) }.message
+        fun with(setOf: String, leastTime: String) = JsonObject(root + ("sheet" to json("""{"set_of": "$setOf", "least_time": "$leastTime"}""")))
+        // the lines of route_lib.validate_sheet
+        assertEquals("presets.json: sheet.set_of: quickest is not an offered route type", refusal(with("quickest", "fastest")))
+        assertEquals("presets.json: sheet.least_time: eco is not an offered route type", refusal(with("simpler", "eco")))
+        assertEquals("presets.json: sheet.set_of: fastest has no select rule", refusal(with("fastest", "fastest")))
+        assertEquals("presets.json: sheet.least_time: simpler has a select rule", refusal(with("simpler", "simpler")))
+        assertEquals("presets.json: sheet: missing", refusal(JsonObject(root - "sheet")))
+        assertEquals("presets.json: sheet: the offered route type eco is neither set_of nor least_time",
+            refusal(json(resourcePresets().replace("\"offered\": false", "\"offered\": true"))))
     }
 
     private fun resourcePresets() = PresetSet::class.java.getResourceAsStream("/io/github/spysyweeb/beamline/routing/presets.json")!!

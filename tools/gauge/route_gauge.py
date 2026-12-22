@@ -74,26 +74,15 @@ def same_route(a: dict, b: dict) -> bool:
 
 
 def cards(actor, locations: list[dict], option_ids) -> list[dict]:
-    """The cards the route sheet shows (Kotlin: SessionCore.runPlanning and publishChoices): every offered route type
-    in the order of presets.json, the later ones to the ends the first planned one decided; the same route from two
-    types is one card with both names. "_ends": where the card's plan ends; "_fallback": its type's own request
-    found no route or too much of an avoided road."""
-    out: list[dict] = []
-    ends = None
-    for t in presets()["route_types"]:
-        if not t["offered"]:
-            continue
-        resp = R.run_preset(actor, ends or locations, R.compose(t["id"], option_ids, presets()))
-        if "error" in resp:
-            continue
-        ends = ends or resp["_ends"]
-        new = card(resp)
-        same = next((c for c in out if same_route(c, new)), None)
-        if same is not None:
-            same["names"].append(t["label"])
-        else:
-            out.append({"names": [t["label"]], **new, "_ends": resp["_ends"], "_fallback": bool(resp.get("used_fallback"))})
-    return out
+    """The cards the route sheet shows (route_lib.run_sheet; Kotlin: RoutePlanner.planSheet): Fastest and Simpler, or
+    one card with both names. "_ends": where the plan ends; "_fallback": the cards come from the fallback requests
+    (an option left no way, or too much of the avoided road)."""
+    sheet = R.run_sheet(actor, locations, option_ids)
+    if "error" in sheet:
+        return []
+    named_routes = [([FASTEST, SIMPLER], "fastest")] if sheet["one_card"] else [([FASTEST], "fastest"), ([SIMPLER], "simpler")]
+    return [{"names": names, **card(sheet[k]), "_ends": sheet["_ends"], "_fallback": bool(sheet[k].get("used_fallback"))}
+            for names, k in named_routes]
 
 
 def behind_quickest_s(actor, fastest: dict, option_ids) -> float:
