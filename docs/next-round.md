@@ -1670,6 +1670,18 @@ not break across two lines in the banner; the results view shows at most the 20 
     while the app ran: ground not seen before the update was empty before the fix and draws at once
     with it. It lay on the path of item 60, which switches several states at once.
 
+62. **A chain's name as a row of its own while typing: "See locations"** (the owner, 2026-12-22, with a
+    screenshot of another map app). When the letters typed so far begin the name of a chain that has
+    places in the installed maps ("she" for Sheetz), a row for the chain itself leads the list: its
+    name, and under it "See locations". A tap writes the chain's full name into the search box and
+    shows all of its places near the driver, nearest first, in the list and on the map, as a search
+    for the full name does (item 29). The search already tells a chain from a single place (a least
+    number of typed letters, a least number of places); the row is new. It needs nothing from the
+    network and nothing leaves the phone.
+    *Open before building:* where the row stands among recent searches and places; whether it shows
+    how many places there are and how far the nearest is; whether each row gets an arrow that only
+    writes its words into the box; which chain leads when two names begin alike.
+
 ## Later (not the next round)
 
 - **Linking Beamline to the real vehicle through the comma 3X** (owner, 2026-11-16). The driving

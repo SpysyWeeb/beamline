@@ -51,6 +51,7 @@ Features that work, with one named limit each: businesses inside large buildings
 - **Linking to the car through a comma 3X** (later). [issue #15](https://github.com/SpysyWeeb/beamline/issues/15)
 - **A "Safer" route type**, such as fewer left turns across traffic. Needs research first. [issue #19](https://github.com/SpysyWeeb/beamline/issues/19)
 - **Sensing turns with the phone's motion sensors**, so a finished turn or a wrong turn is noticed sooner. [issue #20](https://github.com/SpysyWeeb/beamline/issues/20)
+- **A chain's own row in search:** typing part of a chain's name offers the chain itself ("See locations"); a tap fills in the name and shows all of its places nearby. Item 62 of [docs/next-round.md](docs/next-round.md).
 
 ## Checks on a real phone
 
