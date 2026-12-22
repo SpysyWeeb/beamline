@@ -249,6 +249,30 @@ class SimplerBatchD(unittest.TestCase):
         r = R.run_preset(FakeActor(answer), LOCS, self.p)
         self.assertEqual(6570.0, r["trip"]["summary"]["time"])
 
+    def test_pool_members_is_what_run_pool_picks_from(self):
+        def turns(n, time):
+            return trip((1, 0.1), *[(10, 1.0)] * n, (4, 0.0), time=time)
+
+        def answer(req):
+            o = auto(req)
+            if "alternates" in req:
+                return dict(turns(5, 600.0), alternates=[turns(4, 630.0), turns(2, 700.0)])
+            if o.get("use_highways") == 1.0:
+                return turns(6, 610.0)
+            return turns(3, 640.0) if o["maneuver_penalty"] == 60 else turns(3, 650.0)
+        a = FakeActor(answer)
+        members = R.pool_members(a, LOCS, self.p, self.p["candidates"])
+        self.assertEqual([(600.0, 0), (630.0, 1), (700.0, 2), (640.0, 0), (650.0, 0), (610.0, 0)],
+                         [(m["trip"]["summary"]["time"], m["_index"]) for m in members],
+                         "the first request's route and its two alternates, then the other three requests' routes")
+        self.assertEqual([0, 0, 0, 1, 2, 3], [a.requests.index(m["_request"]) for m in members])
+        self.assertEqual([2, None, None, None], [q.get("alternates") for q in a.requests])
+        again = FakeActor(answer)
+        r = R._run_pool(again, LOCS, self.p, self.p["candidates"])
+        self.assertEqual(a.requests, again.requests)
+        self.assertEqual((640.0, 0, 6), (r["trip"]["summary"]["time"], r["_index"], r["candidates_considered"]),
+                         "3 instructions within 10 % of 600 s, the quicker of two; 2 instructions take too long")
+
     def _answer(self, side_ok=True):
         main_shape = R_encode_pts([(40.0, -77.0), (40.0, -76.99), (40.01, -76.99), (40.01, -77.0)])
         alt_pts = [(40.0, -77.0), (40.003, -77.0), (40.006, -77.0), (40.009, -77.0), (40.01, -77.0)]

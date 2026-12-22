@@ -1225,8 +1225,11 @@ def option_fallback_warning(preset: dict, resp: dict) -> str | None:
     return f"No route to this place avoids {words}." + (" This route uses them." if used else "")
 
 
-def _run_pool(a: valhalla.Actor, locations: list[dict], preset: dict, candidates: list[dict], **extra) -> dict:
-    """The candidate pool of a select preset over [candidates]: the picked response, or {"error": ...}."""
+def pool_members(a: valhalla.Actor, locations: list[dict], preset: dict, candidates: list[dict], **extra) -> list[dict]:
+    """The routes of a select preset's candidate pool, in the order asked: for each entry of [candidates] its
+    request's route, then that answer's alternates (only the first entry asks for them, and only between two
+    places). Each holds "trip", "_request" and "_index" (0 the request's route, 1 and up its alternates); a
+    candidate without a route adds nothing."""
     pool = []
     for i, opts in enumerate(candidates):
         p = {"costing": preset.get("costing", "auto"), "costing_options": opts}
@@ -1239,6 +1242,12 @@ def _run_pool(a: valhalla.Actor, locations: list[dict], preset: dict, candidates
         pool.append({"trip": resp["trip"], "_request": resp["_request"], "_index": 0})
         pool += [{"trip": alt["trip"], "_request": resp["_request"], "_index": j + 1}
                  for j, alt in enumerate(resp.get("alternates", []))]
+    return pool
+
+
+def _run_pool(a: valhalla.Actor, locations: list[dict], preset: dict, candidates: list[dict], **extra) -> dict:
+    """The candidate pool of a select preset over [candidates]: the picked response, or {"error": ...}."""
+    pool = pool_members(a, locations, preset, candidates, **extra)
     if not pool:
         return {"error": "no candidate route"}
     ok = [r for r in pool if r["trip"]["summary"]["time"] <= pool_limit_s(pool, preset)]

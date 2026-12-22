@@ -6,6 +6,8 @@ import io.github.spysyweeb.beamline.api.model.PlaceSource
 import io.github.spysyweeb.beamline.api.nav.NavIntent
 import io.github.spysyweeb.beamline.api.nav.Origin
 import io.github.spysyweeb.beamline.api.nav.Phase
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -48,6 +50,25 @@ class StopTiesTest {
         assertNull(StopTies.street(Place("Sheetz", p, PlaceSource.SEARCH, subtitle = "Peach Street, Erie")))
         assertNull(StopTies.street(Place("Downs Drive", p, PlaceSource.SEARCH, subtitle = "Erie, Pennsylvania")))
         assertNull(StopTies.street(Place("84 Lumber", p, PlaceSource.SEARCH, subtitle = "Erie")), "a name is read only for an address result")
+    }
+
+    /**
+     * What StopTies answers for the made-up places of android/routing/testdata/stop_ties_cases.json. The ends gauge's
+     * Python copy of these rules (tools/gauge/ends_gauge.py) is tested on the same file: a rule changed here fails
+     * this test, and the file changed with it fails the copy's.
+     */
+    @Test
+    fun `the stop tie cases file is what StopTies answers`() {
+        val cases = Data.json("stop_ties_cases.json")["cases"]!!.jsonArray.map { it.jsonObject }
+        assertTrue(cases.isNotEmpty())
+        for (c in cases) {
+            val f = c["place"]!!.jsonObject
+            val place = Place(f["name"]!!.jsonPrimitive.content, p, PlaceSource.valueOf(f["source"]!!.jsonPrimitive.content),
+                subtitle = f["subtitle"]!!.jsonPrimitive.contentOrNull, categoryId = f["category"]!!.jsonPrimitive.contentOrNull)
+            assertEquals(c["street"]!!.jsonPrimitive.contentOrNull, StopTies.street(place), "the street of $f")
+            assertEquals(c["map_point"]!!.jsonPrimitive.boolean, StopTies.isMapPoint(place), "a map point: $f")
+            assertEquals(c["poi"]!!.jsonPrimitive.boolean, StopTies.isPointOfInterest(place), "a point of interest: $f")
+        }
     }
 
     /** Batch E (docs/next-round.md item 18): which places end in their own lot. */
