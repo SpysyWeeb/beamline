@@ -1,188 +1,235 @@
 """Publish an app release on GitHub (docs/app-updates-design.md 5, item 41).
 
-    python tools/release.py --notes "What changed"              # dry run: build, check, write data/releases/v<name>/
+    python tools/release.py --notes "What changed"              # dry run: scan, build, check, write data/releases/v<name>/
     python tools/release.py --notes "What changed" --publish    # the same, then create the GitHub release
-    python tools/release.py --notes "..." --skip-build          # reuse the APKs of an earlier dry run
+    python tools/release.py --notes "..." --skip-build          # reuse the APKs of an earlier run of the same commit
 
 The owner decided (2026-11-24) that a release follows every batch they approve; this script is the
-only way one is made. It builds two APKs signed with the owner's key (the universal one, and an
-arm64-v8a one with -Pbeamline.abi), checks that both are signed by the owner's certificate, that the
-arm64 one holds only arm64 native code, and that the version is above the latest published release;
-it writes update.json (format beamline-update/1, read by the app's AppUpdate.parse) and, with
---publish, runs `gh release create v<name>` at the pushed HEAD of main. It refuses a tree with
-uncommitted changes, a HEAD that is not origin/main, a tag that exists, and a version not above the
-last release. The key and its password stay in android/local.properties; this script never reads them.
-Standard library only.
+only way one is made. Its steps, each a function below or in tools/release_lib/:
+
+ 1. the version must be above the latest release. With --publish: no release or tag of it may exist, no
+    tracked file and no new file under android/ may differ from the commit, and HEAD must be origin/main;
+ 2. the local scans run; with --publish GitHub's checks of exactly this commit must be green (it waits
+    while they run). --despite-checks "<reason>" goes on although some are not; the results and the
+    reason are kept in checks.json;
+ 3. two APKs are built, signed with the owner's key: the universal one, and an arm64-v8a one with
+    -Pbeamline.abi. build.json keeps the commit, the files that differed from it before or after the
+    build, and the SHA-256 of both APKs. APKs that do not fit this record are refused, so the record,
+    and after publishing the tag and update.json, prove which commit an APK was built from. What git
+    ignores is not covered: the overview map, the settings in local.properties, and any new source file
+    that an ignore rule hides (as in a folder named build);
+ 4. both APKs must be signed by the owner's certificate, hold the right native code and carry the
+    version; update.json (format beamline-update/1, read by the app's AppUpdate.parse) is written from
+    what the APKs say;
+ 5. with --publish the release is created at the commit, and the tool then asks GitHub what is there.
+
+Exit code: 0 all is well, 1 this run published nothing, 3 something is, or may be, on GitHub and needs
+a look (the last lines say what and how to go on). The build reads the key and its password from
+android/local.properties; this script takes only two folder names (sdk.dir, beamline.jdk) from that
+file. Standard library only. Tests: python -m unittest discover -s tools/release_tests
 """
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
-import os
-import re
-import shutil
-import subprocess
 import sys
-import urllib.error
-import urllib.request
-import zipfile
+import traceback
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[1]
-GH_REPO = "SpysyWeeb/beamline"
-LATEST_UPDATE = f"https://github.com/{GH_REPO}/releases/latest/download/update.json"
-# The owner's release certificate (CN=Beamline): its SHA-256 is public, printed by any APK signed with it.
-OWNER_CERT_SHA256 = "d11c6247e6d28c8293fdb61dc10ef62198667327fa83c2e3bb969d6fee818d5f"
-BUILT_APK = REPO / "data/gradle/i/build/app/outputs/apk/release/app-release.apk"
-ABI = "arm64-v8a"
+from release_lib import apks, checks, publish, source, update
+from release_lib.outside import GH_REPO, REPO, Refused
 
 
-def run(cmd: list[str], **kw) -> subprocess.CompletedProcess:
-    return subprocess.run(cmd, cwd=REPO, check=True, text=True, encoding="utf-8", errors="replace", **kw)
+@dataclass(frozen=True)
+class Ready:
+    """A version that is built and checked."""
+    name: str
+    code: int
+    commit: str
+    notes: str
+    files: list[Path]
+    from_commit_alone: bool
+
+    @property
+    def tag(self) -> str:
+        return f"v{self.name}"
 
 
-def version() -> tuple[int, str, int]:
-    g = (REPO / "android/app/build.gradle.kts").read_text(encoding="utf-8")
-    code = int(re.search(r"^\s*versionCode = (\d+)\s*$", g, re.M).group(1))
-    name = re.search(r'^\s*versionName = "([^"]+)"\s*$', g, re.M).group(1)
-    toml = (REPO / "android/gradle/libs.versions.toml").read_text(encoding="utf-8")
-    min_sdk = int(re.search(r'^android-minSdk = "(\d+)"', toml, re.M).group(1))
-    return code, name, min_sdk
+def written_reason(text: str) -> str:
+    if not text.strip():
+        raise argparse.ArgumentTypeError("write the reason")
+    return text.strip()
 
 
-def apksigner() -> Path:
-    lp = (REPO / "android/local.properties").read_text(encoding="utf-8")
-    sdk = re.search(r"^sdk\.dir=(.+)$", lp, re.M).group(1).strip().replace("\\:", ":").replace("\\\\", "/")
-    tools = sorted((Path(sdk) / "build-tools").iterdir(), key=lambda p: [int(x) if x.isdigit() else 0 for x in re.split(r"[.-]", p.name)])
-    for name in ("apksigner.bat", "apksigner"):
-        if (tools[-1] / name).exists():
-            return tools[-1] / name
-    raise SystemExit("apksigner not found in the SDK's newest build-tools")
-
-
-def java_env() -> dict[str, str]:
-    """The environment for apksigner, which starts `java` from PATH: on a PC without one, the JDK of
-    JAVA_HOME or of beamline.jdk in android/local.properties (as tools/round/env.sh does) is put on PATH."""
-    env = dict(os.environ)
-    if shutil.which("java"):
-        return env
-    lp = (REPO / "android/local.properties").read_text(encoding="utf-8")
-    m = re.search(r"^beamline\.jdk=(.+)$", lp, re.M)
-    jdk = env.get("JAVA_HOME") or (m.group(1).strip().replace("\\:", ":").replace("\\\\", "/") if m else "")
-    if not jdk or not (Path(jdk) / "bin").is_dir():
-        raise SystemExit("no java on PATH: install a JDK 17+, or set JAVA_HOME or beamline.jdk in android/local.properties")
-    env["PATH"] = str(Path(jdk) / "bin") + os.pathsep + env.get("PATH", "")
-    return env
-
-
-def build(out: Path, name: str) -> dict[str, Path]:
-    files = {}
-    for abi, file in ((None, f"beamline-{name}.apk"), (ABI, f"beamline-{name}-arm64.apk")):
-        cmd = ["sh", "tools/round/gradle.sh", "i", ":app:assembleRelease", "-q"] + ([f"-Pbeamline.abi={abi}"] if abi else [])
-        print("building", file, "...", flush=True)
-        run(cmd)
-        shutil.copyfile(BUILT_APK, out / file)
-        files[abi or "universal"] = out / file
-    return files
-
-
-def check_apk(path: Path, abi: str, signer: Path, code: int, name: str) -> None:
-    res = subprocess.run([str(signer), "verify", "--print-certs", str(path)], capture_output=True, text=True, env=java_env())
-    if res.returncode != 0 or f"certificate SHA-256 digest: {OWNER_CERT_SHA256}" not in res.stdout:
-        raise SystemExit(f"{path.name}: not signed by the owner's certificate (is android/local.properties' key set?)")
-    abis = {n.split("/")[1] for n in zipfile.ZipFile(path).namelist() if n.startswith("lib/") and n.count("/") >= 2}
-    if abi != "universal" and abis != {abi}:
-        raise SystemExit(f"{path.name}: native code for {sorted(abis)}, expected only {abi}")
-    if abi == "universal" and ABI not in abis:
-        raise SystemExit(f"{path.name}: the universal APK lacks {ABI}")
-    # the APK's own version, so update.json never names another build (a stale file, --skip-build)
-    badging = subprocess.run([str(signer.parent / ("aapt2.exe" if signer.name.endswith(".bat") else "aapt2")), "dump", "badging", str(path)],
-                             capture_output=True, text=True, encoding="utf-8", errors="replace").stdout
-    m = re.search(r"versionCode='(\d+)' versionName='([^']*)'", badging)
-    if not m or (int(m.group(1)), m.group(2)) != (code, name):
-        raise SystemExit(f"{path.name}: version {m.groups() if m else '?'} is not {name} ({code}) of build.gradle.kts: build again")
-
-
-def latest_published() -> int | None:
-    try:
-        with urllib.request.urlopen(urllib.request.Request(LATEST_UPDATE, headers={"User-Agent": "beamline-release"}), timeout=30) as r:
-            return int(json.loads(r.read().decode("utf-8"))["version_code"])
-    except urllib.error.HTTPError as e:
-        if e.code == 404:
-            return None
-        raise
-
-
-def sha256(p: Path) -> str:
-    h = hashlib.sha256()
-    with open(p, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
-def main() -> int:
+def parse_args() -> argparse.Namespace:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--notes", required=True, help="what changed, for the release page and the app's note")
     ap.add_argument("--publish", action="store_true", help="create the GitHub release (otherwise a dry run)")
     ap.add_argument("--skip-build", action="store_true", help="use the APKs already in data/releases/v<name>/")
-    a = ap.parse_args()
+    ap.add_argument("--despite-checks", type=written_reason, metavar="REASON", help="go on although scans or checks are not green, and why")
+    return ap.parse_args()
 
-    code, name, min_sdk = version()
+
+def main() -> int:
+    a = parse_args()
+    try:
+        ready = prepare(a)
+    except (Exception, KeyboardInterrupt) as e:
+        print(f"stopped: {what_stopped(e)}\nThis run published nothing: it made no release and no tag and uploaded no file.")
+        return 1
+    if not a.publish:
+        how = ("publish with --publish --skip-build once this commit is pushed and its checks are green" if ready.from_commit_alone
+               else "to publish, commit and push first, then build again with --publish")
+        print(f"dry run: files in {ready.files[0].parent}; {how}")
+        return 0
+    return publish_release(ready)
+
+
+def what_stopped(e: BaseException) -> str:
+    """In words; an error nobody foresaw is also printed whole."""
+    if isinstance(e, KeyboardInterrupt):
+        return "interrupted"
+    if isinstance(e, Refused):
+        return str(e)
+    traceback.print_exception(e)
+    return f"{type(e).__name__}: {e}"
+
+
+def prepare(a: argparse.Namespace) -> Ready:
+    """Steps 1 to 4. Nothing here changes anything outside this PC."""
+    update.check_notes(a.notes)
+    code, name = source.declared_version()
+    print(f"version {name} ({code})")
+    check_version_is_free(code, f"v{name}", a.publish)
+    commit = source.pushed_commit() if a.publish else source.read_tree().commit
     out = REPO / "data" / "releases" / f"v{name}"
     out.mkdir(parents=True, exist_ok=True)
-    last = latest_published()
-    if last is not None and code <= last:
-        raise SystemExit(f"version code {code} is not above the latest release's {last}: raise it in android/app/build.gradle.kts")
-    head = None
-    if a.publish:
-        if run(["git", "status", "--porcelain", "--untracked-files=no"], capture_output=True).stdout.strip():
-            raise SystemExit("uncommitted changes: commit and push first, so the release is the public code")
-        run(["git", "fetch", "-q", "origin"])
-        head = run(["git", "rev-parse", "HEAD"], capture_output=True).stdout.strip()
-        if head != run(["git", "rev-parse", "origin/main"], capture_output=True).stdout.strip():
-            raise SystemExit("HEAD is not origin/main: push main first")
-        if subprocess.run(["gh", "release", "view", f"v{name}", "--repo", GH_REPO], capture_output=True).returncode == 0:
-            raise SystemExit(f"release v{name} exists already")
-
-    files = {"universal": out / f"beamline-{name}.apk", ABI: out / f"beamline-{name}-arm64.apk"}
+    require_checks(out, commit, a.publish, a.despite_checks)
+    files = apks.apk_paths(out, name)
     if not a.skip_build:
-        files = build(out, name)
-    signer = apksigner()
-    for abi, p in files.items():
-        if not p.is_file():
-            raise SystemExit(f"{p} missing: build first (leave out --skip-build)")
-        check_apk(p, abi, signer, code, name)
-    update = {
-        "format": "beamline-update/1",
-        "version_code": code,
-        "version_name": name,
-        "min_sdk": min_sdk,
-        "published_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "notes": a.notes,
-        "apks": {abi: {"file": p.name, "size": p.stat().st_size, "sha256": sha256(p)} for abi, p in sorted(files.items())},
-    }
-    (out / "update.json").write_text(json.dumps(update, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
-    for abi, p in sorted(files.items()):
-        print(f"  {abi:10s} {p.name}  {p.stat().st_size / 1048576:.1f} MB")
-    print(f"  update.json  version {name} ({code}), latest published: {last}")
-    if not a.publish:
-        print(f"dry run: files in {out.relative_to(REPO).as_posix()}; publish with --publish")
+        if a.publish:
+            source.refuse_if_moved(commit)
+        apks.build(files)
+    from_commit_alone = apks.check_record(files, commit, a.publish)
+    facts = apks.check_apks(files, code, name)
+    start_finished_app(files)
+    update_json = write_update(out, facts, a.notes, files)
+    return Ready(name, code, commit, a.notes, [update_json, *files.values()], from_commit_alone)
+
+
+def check_version_is_free(code: int, tag: str, to_publish: bool) -> None:
+    last = publish.latest_code()
+    print(f"  latest published: {last}")
+    if last is not None and code <= last:
+        raise Refused(f"version code {code} is not above the latest release's {last}: raise it in android/app/build.gradle.kts")
+    if to_publish:
+        publish.refuse_used_tag(tag)
+
+
+def require_checks(out: Path, commit: str, to_publish: bool, reason: str | None) -> None:
+    """The local scans, then GitHub's checks of [commit]; what is not green stops the release, or is
+    printed and kept beside a written [reason]."""
+    print("local scans ...", flush=True)
+    wrong = source.failed_scans()
+    jobs: dict[str, checks.Job] = {}
+    if to_publish and (reason or not wrong):
+        print(f"GitHub's checks of {commit[:10]} ...", flush=True)
+        try:
+            jobs = checks.read_jobs(commit) if reason else checks.wait_for_jobs(commit)
+            wrong += checks.problems(jobs)
+        except Refused as e:
+            wrong.append(f"GitHub's checks could not be read: {e}")
+    if wrong and not reason:
+        raise Refused("\n".join(wrong) + '\nmend it, or go on with --despite-checks "<reason>"')
+    if wrong:
+        print("NOT GREEN:\n" + "\n".join(wrong) + f"\ngoing on despite this. Reason given: {reason}")
+    kept = {"commit": commit, "github": {n: [j.state, j.url] for n, j in sorted(jobs.items())}, "not_green": wrong, "reason_to_go_on": reason}
+    (out / "checks.json").write_text(json.dumps(kept, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def start_finished_app(files: dict[str, Path]) -> None:
+    """The place for trying the finished APKs on an emulator before anything is published: raise Refused
+    when the app does not start. Not built yet, and the output says so."""
+    print("  note: the finished app was not started by this tool; nothing here proves that it opens")
+
+
+def write_update(out: Path, facts: apks.Facts, notes: str, files: dict[str, Path]) -> Path:
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    path = out / "update.json"
+    path.write_text(update.update_text(facts, notes, now, update.describe_apks(files)), encoding="utf-8")
+    for p in (path, *files.values()):
+        print(f"  {p.name}  {p.stat().st_size / 1048576:.1f} MB")
+    return path
+
+
+def publish_release(ready: Ready) -> int:
+    """Step 5. From here on only GitHub's own answer says what was done; whatever goes wrong before that
+    answer is read and compared ends as "unknown", never as "nothing published"."""
+    print(f"publishing {ready.tag} ...", flush=True)
+    try:
+        complaint = publish.create(ready.tag, ready.commit, f"Beamline {ready.name}", ready.notes, [str(p) for p in ready.files])
+        if complaint:
+            print(f"gh reported a failure: {complaint}\nasking GitHub what is there ...", flush=True)
+        return report(ready, publish.read_state_patiently(ready.tag), gh_succeeded=not complaint)
+    except (Exception, KeyboardInterrupt) as e:
+        return unknown(ready.tag, what_stopped(e))
+
+
+def unknown(tag: str, why: str) -> int:
+    print(f"UNKNOWN whether {tag} was published: {why}\nlook at https://github.com/{GH_REPO}/releases before running this again")
+    return 3
+
+
+def report(ready: Ready, state: publish.OnGitHub, gh_succeeded: bool) -> int:
+    """Says what is on GitHub, compared with what was built, and how to go on."""
+    tag = ready.tag
+    missing = [p for p in ready.files if p.name not in state.files]
+    unproven = [p.name for p in ready.files if state.files.get(p.name) == ""]
+    differing = [p.name for p in ready.files if state.files.get(p.name) not in (None, "", f"sha256:{apks.sha256(p)}")]
+    print(f"on GitHub now:\n  release {tag}: {state.release}\n  tag {tag}: {state.tag_commit or 'none'}\n"
+          f"  files uploaded: {len(ready.files) - len(missing)} of {len(ready.files)}"
+          + "".join(f"\n  missing: {p.name}" for p in missing)
+          + "".join(f"\n  not compared, GitHub gave no checksum: {n}" for n in unproven)
+          + "".join(f"\n  NOT the file built here: {n}" for n in differing))
+    if gh_succeeded and state.release != "published":
+        return unknown(tag, f"gh reported success, but GitHub shows the release as \"{state.release}\"; it may only be late")
+    if state.release == "none":
+        if state.tag_commit:
+            print(f"Not published, but the tag was made: delete it (git push origin --delete {tag}), then run the same command with --skip-build")
+            return 3
+        print("Not published. The built files are still good: run the same command again with --skip-build")
+        return 1
+    if state.release == "draft":
+        print(f"Not published; phones do not see a draft: {publish.delete_draft(tag)}, then run the same command with --skip-build")
+        return 3
+    if differing or state.tag_commit not in ("", ready.commit):
+        print(f"PUBLISHED, but not what was built from {ready.commit}: take it back from phones "
+              f"(gh release edit {tag} --repo {GH_REPO} --draft), then publish a higher version")
+        return 3
+    if missing:
+        print(f"PUBLISHED, but not complete: gh release upload {tag} --repo {GH_REPO} --clobber " + " ".join(str(p) for p in missing))
+        return 3
+    if not state.tag_commit:
+        print(f"PUBLISHED, but tag {tag} is not visible yet. Do not publish again; look in a while with "
+              f"git ls-remote --tags origin {tag}: it must name {ready.commit}")
+        return 3
+    return report_served(ready)
+
+
+def report_served(ready: Ready) -> int:
+    page = f"https://github.com/{GH_REPO}/releases/tag/{ready.tag}"
+    print("waiting until the address phones read serves it ...", flush=True)
+    try:
+        served = publish.wait_until_served(ready.code)
+    except KeyboardInterrupt:
+        served = False
+    if served:
+        print(f"published {page} (the latest address serves it)")
         return 0
-    run(["gh", "release", "create", f"v{name}", "--repo", GH_REPO, "--target", head, "--title", f"Beamline {name}",
-         "--notes", a.notes, str(out / "update.json"), *(str(p) for p in files.values())])
-    # GitHub's "latest" address switches to a new release a minute or two later (2026-11-24): report
-    # it published only when the address phones read serves it, so nobody checks too early
-    import time
-    for _ in range(60):
-        if latest_published() == code:
-            print(f"published https://github.com/{GH_REPO}/releases/tag/v{name} (the latest address serves it)")
-            return 0
-        time.sleep(10)
-    print(f"published https://github.com/{GH_REPO}/releases/tag/v{name}, but the latest address did not serve it within 10 minutes")
-    return 0
+    print(f"PUBLISHED {page}, but phones are not offered it yet. Do not publish again; look in a while at {publish.LATEST_UPDATE}")
+    return 3
 
 
 if __name__ == "__main__":
