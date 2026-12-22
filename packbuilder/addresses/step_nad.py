@@ -5,10 +5,16 @@
 Source: USDOT's hosted view of NAD r24 on ArcGIS Online (same release as the
 8.5 GB national TXT.zip, compiled 2026-09-30). For one state the hosted view is
 far cheaper than the national file: per county we ask for the object IDs
-(State=<usps> AND County=<name>) and then fetch them in pages of 2,000.
+(State=<usps> AND County=<name>, in the county's box; in the state's box when that lists
+fewer than the service counts) and then fetch them in pages of 2,000.
 Raw pages are kept as gzip JSON lines in data/addresses/download/nad_service/
 (one file per county, re-used on re-runs). Output: <data>/work/nad_<state>.sqlite
 (the state and the folders: common.py, BEAMLINE_ADDR_STATE and BEAMLINE_ADDR_DATA)
+
+The step stops when the service counts no rows, or delivers clearly fewer rows of a county than it counts
+or lists for it (check_rows in step_extra.py). The files of an earlier run are
+replaced only when all counties are there: until then a county's new file is <name>.new (<name>.part while it
+is written), and a run after a stopped one goes on with the .new files.
 """
 from __future__ import annotations
 
@@ -22,6 +28,7 @@ import urllib.request
 from pathlib import Path
 
 from common import DL, REPORTS, SOURCES, STATE_KEY, USER_AGENT, WORK, Step, file_mb
+from step_extra import check_rows
 
 SERVICE = ("https://services.arcgis.com/xOi1kZaI0eWDREZv/ArcGIS/rest/services/"
            "Address_Points_from_National_Address_Database_view/FeatureServer/0")
@@ -75,15 +82,24 @@ def county_envelopes() -> dict:
 
 
 def fetch_county(county: str, expect: int, out_dir: Path, envelope: str) -> int:
+    """The county's number of rows, now in <county>.jsonl.gz.new, or in <county>.jsonl.gz from an earlier run."""
     out = out_dir / f"{county}.jsonl.gz"
-    if out.exists():
-        with gzip.open(out, "rt", encoding="utf-8") as f:
-            n = sum(1 for _ in f)
-        if n == expect:
-            return n
+    new = out.with_name(out.name + ".new")
+    for have in (new, out):
+        if have.exists():
+            with gzip.open(have, "rt", encoding="utf-8") as f:
+                n = sum(1 for _ in f)
+            if n == expect:
+                return n
+            new.unlink(missing_ok=True)  # outdated: main would put it in the place of an old file that fits
     where = f"State='{USPS}' AND County='{county}'"
-    ids = call({"where": where, "geometry": envelope, "geometryType": "esriGeometryEnvelope",
-                "inSR": "4326", "returnIdsOnly": "true"})["objectIds"] or []
+    # The count is made with the state's box: it takes in a row far from the county it names, which the
+    # county's box does not list.
+    for box in (envelope, STATE_ENVELOPE):
+        ids = call({"where": where, "geometry": box, "geometryType": "esriGeometryEnvelope",
+                    "inSR": "4326", "returnIdsOnly": "true"})["objectIds"] or []
+        if len(ids) >= expect:
+            break
     ids.sort()
     pages = [ids[i:i + PAGE] for i in range(0, len(ids), PAGE)]
 
@@ -102,7 +118,8 @@ def fetch_county(county: str, expect: int, out_dir: Path, envelope: str) -> int:
             n += len(rows)
             if k % 25 == 0:
                 print(f"  {county}: {n}/{len(ids)} in {time.time() - t0:.0f}s", flush=True)
-    tmp.replace(out)
+    check_rows(county, n, max(expect, len(ids)))
+    tmp.replace(new)
     return n
 
 
@@ -117,19 +134,23 @@ def main():
             STATE_ENVELOPE = ",".join(f"{v:.4f}" for v in (min(b[0] for b in boxes), min(b[1] for b in boxes),
                                                              max(b[2] for b in boxes), max(b[3] for b in boxes)))
         counts = county_counts()
-        (REPORTS / f"nad_{STATE_KEY}_county_counts.json").write_text(json.dumps(counts, indent=2), encoding="utf-8")
         total = sum(counts.values())
         print(f"[nad] {USPS} rows in NAD r24: {total} in {len(counts)} counties", flush=True)
-        got = {}
+        check_rows(SOURCES["state"]["name"], total, total)  # no county at all; each county has its own check
         for county, n in sorted(counts.items(), key=lambda kv: -kv[1]):
-            got[county] = fetch_county(county, n, out_dir, env.get(county, STATE_ENVELOPE))
-            print(f"  {county}: {got[county]} rows (expected {n})", flush=True)
+            got = fetch_county(county, n, out_dir, env.get(county, STATE_ENVELOPE))
+            print(f"  {county}: {got} rows (expected {n})", flush=True)
+        (REPORTS / f"nad_{STATE_KEY}_county_counts.json").write_text(json.dumps(counts, indent=2), encoding="utf-8")
+        for county in counts:  # not every .new file: a stopped run can have left one of another county
+            new = out_dir / f"{county}.jsonl.gz.new"
+            if new.exists():
+                new.replace(new.with_suffix(""))
         dl_bytes = sum(p.stat().st_size for p in out_dir.glob("*.jsonl.gz"))
 
         db = WORK / f"nad_{STATE_KEY}.sqlite"
-        if db.exists():
-            db.unlink()
-        con = sqlite3.connect(db)
+        db_part = db.with_name(db.name + ".part")
+        db_part.unlink(missing_ok=True)
+        con = sqlite3.connect(db_part)
         cols = [c for c in FIELDS]
         con.execute(f"CREATE TABLE nad ({', '.join(c + ' TEXT' for c in cols)})")
         for p in sorted(out_dir.glob("*.jsonl.gz")):
@@ -140,6 +161,7 @@ def main():
         con.commit()
         nrows = con.execute("SELECT count(*) FROM nad").fetchone()[0]
         con.close()
+        db_part.replace(db)
         st.info.update({"state": USPS, "nad_rows": nrows, "nad_counties": len(counts),
                         "expected_rows": total, "download_mb_gzip_jsonl": round(dl_bytes / 1e6, 1),
                         "work_db_mb": file_mb(db)})

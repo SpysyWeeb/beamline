@@ -8,6 +8,9 @@ requested (house number, street parts, unit, municipality, ZIP, position); the l
 also carries owner names and phone fields, which are never fetched.
 Output: data/addresses/work/extra_pa.sqlite  table extra(source, src_id, hn, street, unit, city, zip, lon, lat)
 
+The step stops when a source lists no rows or delivers clearly fewer than it lists (check_rows). The files of
+an earlier run are replaced only at the end, when every source is there; until then the new ones are <name>.part.
+
 A state with no source of its own (every state but Pennsylvania today) skips the step: it prints one
 line and writes nothing; the build step reads the extra points only when the file exists.
 """
@@ -22,6 +25,7 @@ import urllib.request
 from common import DL, SOURCES, STATE_KEY, USER_AGENT, WORK, Step, file_mb
 
 UA = USER_AGENT
+MIN_ROWS_RATIO = 0.99  # not 1: a live layer can be edited between its id list and its pages
 
 
 def call(url, params, retries=6):
@@ -40,6 +44,15 @@ def call(url, params, retries=6):
     raise RuntimeError("query failed")
 
 
+def check_rows(name: str, got: int, listed: int) -> None:
+    """Stop when a server listed no rows, or delivered under MIN_ROWS_RATIO of the rows it listed (a page
+    limit lowered on the server cuts every page short without an error)."""
+    if not listed:
+        raise SystemExit(f"{name}: fetch refused, the server lists no rows; nothing old was replaced")
+    if got < MIN_ROWS_RATIO * listed:
+        raise SystemExit(f"{name}: fetch refused, only {got} of {listed} rows arrived; nothing old was replaced")
+
+
 def clean(v):
     v = (v or "").strip() if isinstance(v, str) else v
     return v or None
@@ -56,24 +69,18 @@ def main():
         print(f"[extra] skipped: sources.json has no extra point source for {STATE_KEY}", flush=True)
         return
     with Step("extra") as st:
-        db = WORK / f"extra_{STATE_KEY}.sqlite"
-        if db.exists():
-            db.unlink()
-        con = sqlite3.connect(db)
-        con.execute("CREATE TABLE extra (source TEXT, src_id TEXT, hn TEXT, street TEXT, unit TEXT, city TEXT, "
-                    "zip TEXT, lon REAL, lat REAL, municipality TEXT)")
-        info = {}
+        rows, raws, info = [], [], {}
         for src in sources:
             f = src["fields"]
-            ids = sorted(call(src["service"], {"where": "1=1", "returnIdsOnly": "true"})["objectIds"])
+            ids = sorted(call(src["service"], {"where": "1=1", "returnIdsOnly": "true"})["objectIds"] or [])
             raw = DL / f"extra_{src['tag']}.jsonl"
+            raw_part = raw.with_name(raw.name + ".part")
             n = 0
-            with open(raw, "w", encoding="utf-8") as out:
+            with open(raw_part, "w", encoding="utf-8") as out:
                 for i in range(0, len(ids), 2000):
                     d = call(src["service"], {"objectIds": ",".join(map(str, ids[i:i + 2000])),
                                               "outFields": ",".join(["OBJECTID"] + list(f.values())),
                                               "outSR": "4326", "returnGeometry": "true"})
-                    rows = []
                     for feat in d["features"]:
                         a, g = feat["attributes"], feat.get("geometry") or {}
                         out.write(json.dumps({"a": a, "g": g}) + "\n")
@@ -82,12 +89,23 @@ def main():
                         rows.append((src["tag"], str(a["OBJECTID"]), clean(str(a.get(f["hn"]) or "")), street or None,
                                      clean(a.get(f["unit"])), None, clean(a.get(f["zip"])), g.get("x"), g.get("y"),
                                      clean(a.get(f["municipality"]))))
-                    con.executemany("INSERT INTO extra VALUES (?,?,?,?,?,?,?,?,?,?)", rows)
-                    n += len(rows)
-            con.commit()
-            info[src["tag"]] = {"rows": n, "ids": len(ids), "raw_mb": file_mb(raw)}
+                    n += len(d["features"])
+            check_rows(src["tag"], n, len(ids))
+            raws.append((raw_part, raw))
+            info[src["tag"]] = {"rows": n, "ids": len(ids), "raw_mb": file_mb(raw_part)}
             print(f"[extra] {src['tag']}: {n} rows", flush=True)
+
+        db = WORK / f"extra_{STATE_KEY}.sqlite"
+        db_part = db.with_name(db.name + ".part")
+        db_part.unlink(missing_ok=True)
+        con = sqlite3.connect(db_part)
+        con.execute("CREATE TABLE extra (source TEXT, src_id TEXT, hn TEXT, street TEXT, unit TEXT, city TEXT, "
+                    "zip TEXT, lon REAL, lat REAL, municipality TEXT)")
+        con.executemany("INSERT INTO extra VALUES (?,?,?,?,?,?,?,?,?,?)", rows)
+        con.commit()
         con.close()
+        for part, dest in (*raws, (db_part, db)):
+            part.replace(dest)
         st.info.update({"sources": info, "work_db_mb": file_mb(db)})
 
 
