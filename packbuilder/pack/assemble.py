@@ -20,7 +20,8 @@ Writes into --out (default data/r3-packs):
 Refuses (nothing written): parts of different OpenStreetMap snapshots; a search and an address file
 built with different street-key fingerprints (or without one); a part whose recorded size or SHA-256
 (the map's .map.json, the routing index's tar_sha256) differs from the file; a file that is not what
-its part says (PMTiles, tar, SQLite, JSON); a search or address file of another state.
+its part says (PMTiles, tar, SQLite, JSON); a search or address file of another state; a pack that is
+not what its version stands for (PACK_VERSIONS).
 
 The manifest's pack_version is the build time YYYYMMDDhhmm (UTC) of created_utc: a higher number is a
 newer build of the same pack_id (docs/architecture-downloads.md 6.6).
@@ -43,6 +44,21 @@ REPO = Path(__file__).resolve().parents[2]
 STATES_TABLE = REPO / "packbuilder" / "states" / "states.json"
 OSM_CREDIT = "© OpenStreetMap contributors"
 MANIFEST_VERSION = 3
+# What each pack version stands for. The version is all an app compares before it downloads a pack: a pack that
+# holds something else under the same number is downloaded by apps that cannot use it. So an entry is never
+# changed: a new route engine, street table, street-key fingerprint or format gets a new version with its own entry.
+PACK_VERSIONS = {
+    3: {
+        "map": {"format": "pmtiles", "format_version": 3, "tile_type": "mvt",
+                "schema": "protomaps-basemap", "schema_major": "4"},
+        "routing": {"format": "valhalla-tar", "format_version": 1, "valhalla_version": "3.9.1"},
+        "routing_index": {"format": "beamline-routing-pack", "format_version": 1},
+        "search": {"format": "beamline-search-sqlite", "format_version": 1, "addr_key_table_version": 2,
+                   "addr_key_fingerprint": "97c8d281115ec4d4b186051b18efe3f15bb5b1c74d60902854665f83d228d73a"},
+        "addresses": {"format": "beamline-addresses-sqlite", "format_version": 1, "normalisation_table_version": 2,
+                      "key_fingerprint": "97c8d281115ec4d4b186051b18efe3f15bb5b1c74d60902854665f83d228d73a"},
+    },
+}
 
 
 def states() -> dict:
@@ -171,6 +187,38 @@ def addresses_part(path: Path, usps: str) -> tuple[dict, str]:
     return part, snapshot_of(meta.get("osm_extract", ""))
 
 
+def check_version(parts: dict, who_has: str) -> None:
+    """Refuses manifest parts that are not what MANIFEST_VERSION stands for, naming every field that differs."""
+    differ = []
+    for name, part in parts.items():
+        for field, want in PACK_VERSIONS[MANIFEST_VERSION][name].items():
+            # an app draws every map of the schema's major version
+            have = part["schema_version"].split(".")[0] if field == "schema_major" else part.get(field)
+            if have != want:
+                differ.append(f"{name} {field} {want}, {who_has} {have}")
+    if differ:
+        raise Refused(f"pack version {MANIFEST_VERSION} stands for {'; '.join(differ)}: a new value needs a new pack "
+                      "version (MANIFEST_VERSION and PACK_VERSIONS in packbuilder/pack/assemble.py)")
+
+
+def check_sources() -> None:
+    """Refuses, before anything is built, sources whose packs assemble() would refuse for their version: the
+    pinned route engine, the street table and the street-key fingerprint."""
+    addresses = str(REPO / "packbuilder" / "addresses")
+    if addresses not in sys.path:
+        sys.path.insert(0, addresses)
+    from addrlib.normalize import tables
+    from key_fingerprint import key_fingerprint
+    requirements = (REPO / "packbuilder" / "routing" / "requirements.txt").read_text(encoding="utf-8")
+    engine = re.search(r"^pyvalhalla==(\S+)", requirements, re.M)
+    version = PACK_VERSIONS[MANIFEST_VERSION]
+    check_version({
+        "routing": {**version["routing"], "valhalla_version": engine and engine.group(1)},
+        "search": {**version["search"], "addr_key_table_version": tables().raw["version"],
+                   "addr_key_fingerprint": key_fingerprint()},
+    }, "the sources have")
+
+
 def assemble(state: str, src: dict, out: Path, with_addresses: bool, archive: bool, folder: bool,
              created: datetime) -> dict:
     cfg = states()[state]
@@ -195,6 +243,7 @@ def assemble(state: str, src: dict, out: Path, with_addresses: bool, archive: bo
     if None in snaps.values() or len(set(snaps.values())) != 1:
         raise Refused(f"the parts are not from one OpenStreetMap snapshot: {snaps}")
     snapshot = map_snap
+    check_version(parts, "this pack has")
 
     for name, part in parts.items():
         n, sha = sha256_file(files[name])

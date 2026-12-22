@@ -9,6 +9,10 @@ tools/read_pack.py). SOURCE.md records this repository's commit. One file is cha
 (TRANSFORMS): packbuilder/routing/presets.json loses its "note" keys, which describe the owner's own
 test places; no code reads them.
 
+First of all the sources are checked against the pack version (packbuilder/pack/assemble.py,
+check_sources): another route engine, street table or street-key fingerprint under the same version
+refuses the export.
+
 Before anything is written, every file is scanned with packs-repo/build/privacy_scan.py (generic
 patterns: home paths, private addresses, e-mail addresses, token-like strings, device identifiers,
 binary or large files). One finding refuses the whole export: nothing is written. --extra-terms FILE
@@ -31,6 +35,8 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 OWN = REPO / "packs-repo"
+sys.path.insert(0, str(REPO / "packbuilder" / "pack"))
+import assemble  # noqa: E402
 
 # (path in this repository, path in the packs repository); the same path unless given.
 FILES = [
@@ -142,6 +148,11 @@ def main() -> int:
     ap.add_argument("--check", action="store_true", help="write nothing; exit 1 when the destination differs")
     ap.add_argument("--extra-terms", type=Path, help="a local file of words no exported file may contain")
     a = ap.parse_args()
+    try:
+        assemble.check_sources()
+    except assemble.Refused as e:
+        print(f"export refused: {e}; nothing was written")
+        return 1
     files = plan()
     scan = load_scan()
     terms = []
