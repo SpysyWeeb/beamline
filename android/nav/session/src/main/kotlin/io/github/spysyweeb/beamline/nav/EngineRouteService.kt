@@ -82,9 +82,12 @@ class EngineRouteService(
     fun plan(generation: Long, set: RoutingSet, stops: List<Stop>, preset: Preset): PlanResult =
         planned(generation, set, { it }) { it.plan(RouteRequest(stops), preset) }
 
-    /** The route sheet's cards, one plan for both ([RoutePlanner.planSheet]) with the options [optionIds]; failures as in [plan]. */
-    fun planSheet(generation: Long, set: RoutingSet, stops: List<Stop>, optionIds: Set<String>): SheetResult =
-        planned(generation, set, { SheetResult.Failed(it) }) { it.planSheet(RouteRequest(stops), optionIds) }
+    /**
+     * The route sheet's cards, one plan for both ([RoutePlanner.planSheet]) with the options [optionIds]; failures as in
+     * [plan]. A plan [goOn] ended before its last request is a failed plan too: whoever ended it does not read it.
+     */
+    fun planSheet(generation: Long, set: RoutingSet, stops: List<Stop>, optionIds: Set<String>, goOn: () -> Boolean = { true }): SheetResult =
+        planned(generation, set, { SheetResult.Failed(it) }) { it.planSheet(RouteRequest(stops), optionIds, goOn) }
 
     /** [ask] of the planner on [generation]'s engine; whatever it throws, or an engine that cannot be opened, as a failed plan ([failed]). */
     private fun <R> planned(generation: Long, set: RoutingSet, failed: (PlanResult.Failed) -> R, ask: (RoutePlanner) -> R): R {

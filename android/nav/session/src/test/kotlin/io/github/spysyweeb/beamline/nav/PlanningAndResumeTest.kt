@@ -18,7 +18,12 @@ import io.github.spysyweeb.beamline.api.nav.TripStop
 import io.github.spysyweeb.beamline.routing.banner.BannerRules
 import io.github.spysyweeb.beamline.routing.engine.EngineException
 import io.github.spysyweeb.beamline.routing.model.Geo
+import io.github.spysyweeb.beamline.routing.model.LatLon
 import io.github.spysyweeb.beamline.routing.model.RoadFlag
+import io.github.spysyweeb.beamline.routing.model.RouteRequest
+import io.github.spysyweeb.beamline.routing.model.Stop
+import io.github.spysyweeb.beamline.routing.planner.PlanResult
+import io.github.spysyweeb.beamline.routing.planner.RoutePlanner
 import io.github.spysyweeb.beamline.routing.planner.RouteWarning
 import io.github.spysyweeb.beamline.routing.preset.PresetSet
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -42,6 +47,7 @@ import org.junit.jupiter.api.Test
 import java.io.File
 import java.nio.file.Files
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /** Rules P1-P5 (planning and Start) and R1-R3 (resume), docs/architecture.md 3.5 and 3.10, and trip.json. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -174,8 +180,9 @@ class PlanningAndResumeTest {
         h.at(m(2) + 150.0)
         h.send(NavIntent.Estimate(Data.DOWNS_DRIVE))
         h.advance(1_000)
-        assertEquals(asked + 1, h.engine.routeRequests.size, "moved: routed again")
-        val from = h.engine.routeRequests.last()["locations"]!!.jsonArray[0].jsonObject
+        val again = h.planRequests(asked)
+        assertTrue(again.any { it.ownCosting() == setOf("maneuver_penalty") }, "moved: the sheet's set is asked again")
+        val from = again.map { it["locations"]!!.jsonArray[0].jsonObject }.distinct().single()
         assertEquals(PEACH_STOP.point.lat, from["lat"]!!.jsonPrimitive.content.toDouble(), 1e-5, "from the new fix")
         val second = h.state.estimate!!
         assertEquals(Data.DOWNS_DRIVE.point, second.point)
@@ -328,22 +335,155 @@ class PlanningAndResumeTest {
         assertTrue(asked.single().isPlainFastest())
     }
 
+    /** A standing phone at [place]. */
+    private fun Harness.standAt(place: Place) = gps(place.point.lat, place.point.lon, speed = 0f)
+
+    private fun Harness.selectedCard() = state.choices.single { it.id == state.selectedChoiceId }
+
+    /** Minutes as the screens show them. */
+    private fun minutes(timeS: Double) = (timeS / 60.0).roundToInt()
+
+    /** A trip with a Simpler card of its own, whose Fastest card is quicker than the route one plain Fastest request gives. */
+    private val allentown by lazy { Data.tripPlace("allentown") }
+    private val williamsport by lazy { Data.tripPlace("williamsport") }
+
+    /** The place window's drive time is what the route sheet then opens with: the selected card's time, whichever type the settings remember. */
     @Test
-    fun `the Directions estimate is one plan of the settings' type`() = sessionTest { h ->
-        h.fixAtOrigin()
-        h.send(NavIntent.Estimate(Data.DOWNS_DRIVE))
+    fun `the Directions time is the selected card's, with Fastest and with Simpler in the settings`() = sessionTest { h ->
+        val shown = listOf("fastest", "simpler").map { type ->
+            h.settings.update { it.copy(routeType = type) }
+            h.standAt(allentown)
+            h.send(NavIntent.Estimate(williamsport))
+            h.advance(1_000)
+            val e = h.state.estimate!!
+            assertEquals(Phase.IDLE, h.phase())
+            h.send(NavIntent.PlanTo(williamsport))
+            h.advance(1_000)
+            val card = h.selectedCard()
+            assertEquals(listOf(type), card.typeIds)
+            assertEquals(card.timeS to card.lengthM, e.timeS to e.lengthM, type)
+            h.send(NavIntent.End)
+            minutes(e.timeS)
+        }
+        val ends = listOf(allentown, williamsport).map { Stop(LatLon(it.point.lat, it.point.lon)) }
+        val plain = RoutePlanner(h.engine).plan(RouteRequest(ends)) as PlanResult.Ok
+        assertEquals(listOf(126, 127, 128), shown + minutes(plain.route.timeS), "Fastest's card, Simpler's, the plain request")
+    }
+
+    /** A store large enough for its front door to count, and that door. */
+    private val store = Place("Walmart Supercenter", GeoPoint(42.0520658, -80.0798629), PlaceSource.SEARCH, subtitle = "1825 Downs Drive, Erie",
+        categoryId = "grocery")
+    private val storeDoor = GeoPoint(42.0518263, -80.0804005)
+    private val acrossTown = Place("West 26th Street", GeoPoint(42.1050, -80.1080), PlaceSource.MAP_PIN)
+
+    @Test
+    fun `the window's estimate ends where the plan ends - by a large store's front door`() = runTest {
+        val read = mutableListOf<Place>()
+        val h = Harness(this, doorOf = { p, _ -> read += p; storeDoor.takeIf { p == store } })
+        try {
+            fun end() = h.planRequests().last()["locations"]!!.jsonArray.last()
+            h.standAt(acrossTown)
+            h.send(NavIntent.Estimate(store))
+            h.advance(1_000)
+            assertEquals(listOf(store), read, "the door is read before the estimate is planned")
+            val e = h.state.estimate!!
+            val estimated = end()
+            h.send(NavIntent.PlanTo(store))
+            h.advance(1_000)
+            assertEquals(end(), estimated)
+            assertEquals(h.selectedCard().timeS, e.timeS)
+            assertEquals(listOf(store), read, "one read serves both")
+            h.assertAllRecorded()
+        } finally {
+            h.close()
+        }
+    }
+
+    @Test
+    fun `an estimate uses the maps installed once the door is read`() = runTest {
+        val h = Harness(this, doorOf = { _, _ -> storeDoor })
+        try {
+            h.standAt(acrossTown)
+            h.routingGate.gated = true
+            h.send(NavIntent.Estimate(store))
+            // the maps go while the read waits for the routing thread
+            h.installed.value = InstalledSet(generation = 2, scanned = true, routing = null)
+            h.run()
+            h.routingGate.release()
+            h.advance(1_000)
+            assertEquals(0, h.engine.asked.size, "nothing is asked of maps no longer installed")
+            assertEquals(0, h.opens)
+            assertNull(h.state.estimate)
+            h.assertAllRecorded()
+        } finally {
+            h.close()
+        }
+    }
+
+    /** "+N min" of a stop looked at before the drive is what the selected card's time then grows by when the stop is added. */
+    @Test
+    fun `the added time of a looked-at stop compares a card with the like card`() = sessionTest { h ->
+        val onTheWay = Data.tripPlace("erie_presque_isle")
+        h.askTrip("B4")
         h.advance(1_000)
-        assertNotNull(h.state.estimate)
-        assertTrue(h.planRequests().single().isPlainFastest(), "Fastest: one request, not the set of the route sheet")
-        // the answer has grown old: asked again, now with Simpler in the settings
-        h.advance(61_000)
-        h.settings.update { it.copy(routeType = "simpler") }
-        val before = h.engine.routeRequests.size
-        h.fixAtOrigin()
-        h.send(NavIntent.Estimate(Data.DOWNS_DRIVE))
+        for (type in listOf("fastest", "simpler")) {
+            h.send(NavIntent.SetRouteType(type))
+            val without = h.selectedCard()
+            assertEquals(listOf(type), without.typeIds)
+            h.send(NavIntent.PreviewStop(onTheWay))
+            h.advance(1_000)
+            val look = h.state.stopPreview!!
+            h.send(NavIntent.AddStop(onTheWay))
+            h.advance(1_000)
+            val with = h.selectedCard()
+            assertEquals(listOf(type), with.typeIds)
+            assertEquals(with.timeS to with.lengthM, look.route!!.timeS to look.route!!.lengthM, type)
+            assertEquals(with.timeS - without.timeS, look.addedS!!, 1e-6, type)
+            h.send(NavIntent.RemoveStop(0))
+            h.advance(1_000)
+        }
+    }
+
+    /**
+     * Asks for the drive time to [place]; while the engine works on its second request the session handles [intent]
+     * (on the phone the two threads run side by side). The routing thread takes nothing new until its gate is released.
+     */
+    private fun Harness.estimateInterrupted(place: Place, intent: NavIntent) {
+        val second = engine.asked.size + 2
+        engine.failWhen = {
+            if (engine.asked.size == second && !routingGate.gated) {
+                routingGate.gated = true
+                send(intent)
+            }
+            null
+        }
+        send(NavIntent.Estimate(place))
+        engine.failWhen = null
+        assertEquals(second, engine.asked.size, "the request under way was the estimate's last")
+        routingGate.release()
+    }
+
+    @Test
+    fun `an estimate under way stops between two requests when a trip begins, the trip asks its own`() = sessionTest { h ->
+        h.standAt(allentown)
+        h.estimateInterrupted(williamsport, NavIntent.PlanTo(williamsport))
+        assertEquals(Phase.PLANNING, h.phase())
         h.advance(1_000)
-        assertTrue(h.planRequests(before).any { it.ownCosting() == setOf("maneuver_penalty") }, "Simpler: its pool")
-        assertEquals(Phase.IDLE, h.phase())
+        assertEquals(Phase.CHOOSING, h.phase(), "${h.state.problem}")
+        assertEquals(listOf(listOf("fastest"), listOf("simpler")), h.state.choices.map { it.typeIds })
+        assertEquals(h.engine.asked.take(2), h.engine.asked.drop(2).take(2), "what the estimate had asked is asked again")
+        assertNull(h.state.estimate)
+    }
+
+    @Test
+    fun `an estimate under way stops when an ended trip is taken back`() = sessionTest { h ->
+        h.guideExit24()
+        h.fixAtOrigin()
+        h.send(NavIntent.End)
+        h.estimateInterrupted(Data.DOWNS_DRIVE, NavIntent.UndoEnd)
+        h.advance(500)
+        assertEquals(Phase.GUIDING, h.phase(), "${h.state.problem}")
+        assertNull(h.state.estimate)
     }
 
     @Test

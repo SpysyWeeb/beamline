@@ -57,6 +57,12 @@ object Data {
 
     fun json(name: String): JsonObject = Json.parseToJsonElement(text(name)).jsonObject
 
+    /** A place of trips.json as a searched place without an address. */
+    fun tripPlace(id: String): Place {
+        val p = json("trips.json")["places"]!!.jsonObject[id]!!.jsonObject
+        return Place(p["name"]!!.jsonPrimitive.content, GeoPoint(p["lat"]!!.jsonPrimitive.double, p["lon"]!!.jsonPrimitive.double), PlaceSource.SEARCH)
+    }
+
     fun exists(name: String) = Data::class.java.getResource("/$name") != null
 
     /** The owner's exit 24 trip (docs/architecture.md section 8): origin with heading 57, Downs Dr. */
@@ -299,12 +305,8 @@ class Harness(
 
     /** Asks for a public trip of the routing reference (trips.json) between two searched places without an address, and waits until its plan is about to be asked. */
     fun askTrip(id: String) {
-        val file = Data.json("trips.json")
-        val trip = file["trips"]!!.jsonArray.map { it.jsonObject }.first { it["id"]!!.jsonPrimitive.content == id }
-        fun place(end: String): Place {
-            val p = file["places"]!!.jsonObject[trip[end]!!.jsonPrimitive.content]!!.jsonObject
-            return Place(p["name"]!!.jsonPrimitive.content, GeoPoint(p["lat"]!!.jsonPrimitive.double, p["lon"]!!.jsonPrimitive.double), PlaceSource.SEARCH)
-        }
+        val trip = Data.json("trips.json")["trips"]!!.jsonArray.map { it.jsonObject }.first { it["id"]!!.jsonPrimitive.content == id }
+        fun place(end: String) = Data.tripPlace(trip[end]!!.jsonPrimitive.content)
         send(NavIntent.PlanTo(place("to")))
         send(NavIntent.SetOrigin(Origin.FromPlace(place("from"))))
         advance(400)

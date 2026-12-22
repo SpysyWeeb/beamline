@@ -27,6 +27,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.intOrNull
+import java.util.concurrent.CancellationException
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.floor
@@ -204,11 +205,14 @@ class RoutePlanner(
      *
      * A card that is the main route of its request carries the request without `alternates`, as [checkRoute] asks a main
      * route; an alternate keeps its request and its index.
+     *
+     * [goOn] is read before each engine request; once it is false the plan ends there with a [CancellationException]
+     * (an engine call itself cannot be stopped).
      */
-    fun planSheet(request: RouteRequest, optionIds: Set<String>): SheetResult {
+    fun planSheet(request: RouteRequest, optionIds: Set<String>, goOn: () -> Boolean = { true }): SheetResult {
         val sheet = requireNotNull(presets.sheet) { "the presets have no sheet rule" }
         if (request.stops.size < 2) return SheetResult.Failed(PlanResult.Failed(RoutingProblem.NeedTwoStops, 0))
-        val calls = Calls(engine, presets.everyRequest)
+        val calls = Calls(engine, presets.everyRequest, goOn)
         val plain = presets.decisionPreset(presets.compose(sheet.leastTime, optionIds))
         val decided = decide(calls, request.stops, plain)
         val stops = decideEntrances(calls, decided.stops, plain)
@@ -798,8 +802,9 @@ class RoutePlanner(
      * Engine calls of one plan, answered once per distinct request. A request whose stops' tie
      * (every_request stops) finds no street (171) is asked once more without it
      * ([EveryRequest.untie], route_lib.route); [effective] then gives the request that answered.
+     * [goOn]: see [planSheet].
      */
-    private class Calls(private val engine: RoutingEngine, private val every: EveryRequest) {
+    private class Calls(private val engine: RoutingEngine, private val every: EveryRequest, private val goOn: () -> Boolean = { true }) {
         private val memo = HashMap<String, Result<RouteResponse>>()
         private val untied = HashMap<String, JsonObject>()
         var count = 0
@@ -807,9 +812,15 @@ class RoutePlanner(
 
         fun effective(req: JsonObject): JsonObject = untied[canonicalJson(req)] ?: req
 
+        /** Counts the engine call about to be made, unless the plan is no longer wanted. */
+        private fun next() {
+            if (!goOn()) throw CancellationException("the plan is no longer wanted")
+            count++
+        }
+
         /** One trace_attributes call (the address street's probe); null when the engine fails it. */
         fun traceAttributes(req: JsonObject): JsonObject? {
-            count++
+            next()
             return try {
                 Json.parseToJsonElement(engine.traceAttributes(req.toString())).jsonObject
             } catch (e: EngineException) {
@@ -842,7 +853,7 @@ class RoutePlanner(
         }
 
         private fun once(req: JsonObject): Result<RouteResponse> = memo.getOrPut(canonicalJson(req)) {
-            count++
+            next()
             try {
                 Result.success(ValhallaResponses.parseRoute(engine.route(req.toString())))
             } catch (e: EngineException) {

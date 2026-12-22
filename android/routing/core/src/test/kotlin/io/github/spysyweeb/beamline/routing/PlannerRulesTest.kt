@@ -28,8 +28,10 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.util.concurrent.CancellationException
 
 /** Planner rules with a scripted fake engine (no recordings needed) and with recorded errors. */
 class PlannerRulesTest {
@@ -735,6 +737,20 @@ class PlannerRulesTest {
             RoutePlanner(simpler, presets).plan(RouteRequest(stops), presets.compose("simpler", options))
             RoutePlanner(engine, presets).planSheet(RouteRequest(stops), options)
             assertEquals(simpler.asked, engine.asked, "$name: the same requests in the same order")
+        }
+    }
+
+    @Test
+    fun `a sheet plan stops between two requests once its caller no longer wants it`() {
+        // a point of interest in no known lot: the ends' probes and tail walks are asked too
+        val request = RouteRequest(listOf(stops[0], stops[1].copy(pointOfInterest = true)))
+        val answer = { _: JsonObject -> way(600, 3) }
+        val whole = SheetEngine(answer = answer).also { RoutePlanner(it, presets).planSheet(request, emptySet()) }.asked
+        assertTrue(whole.any { "shape" in it } && whole.count { "locations" in it } > 4, "both kinds of request")
+        for (n in whole.indices) {
+            val engine = SheetEngine(answer = answer)
+            assertThrows(CancellationException::class.java) { RoutePlanner(engine, presets).planSheet(request, emptySet()) { engine.asked.size < n } }
+            assertEquals(whole.take(n), engine.asked, "nothing after request $n")
         }
     }
 }

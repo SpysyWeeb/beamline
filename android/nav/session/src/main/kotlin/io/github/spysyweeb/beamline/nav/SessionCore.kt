@@ -57,6 +57,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -487,10 +488,11 @@ internal class SessionCore(
     /**
      * Item 47: a drive time for the place window's Directions. IDLE only (a trip's own times are on
      * its cards), from an acceptable fix, inside the installed routing, with the default route type
-     * and the user's options; the same place asked again within [ESTIMATE_FRESH_MS] is not asked
-     * again while the phone is within [ESTIMATE_MOVED_M] of where it was worked out from (play test,
-     * 0.1.43: the time follows the phone as the window's distance does). Its answer is dropped when a
-     * trip has begun meanwhile.
+     * and the user's options: the time of the card that would stand selected on the route sheet asked
+     * from the same position ([cardOf]). The same place asked again within [ESTIMATE_FRESH_MS] is not
+     * asked again while the phone is within [ESTIMATE_MOVED_M] of where it was worked out from (play
+     * test, 0.1.43: the time follows the phone as the window's distance does). A trip that begins
+     * meanwhile ends it: its plan asks the engine nothing more, and nothing of it is kept.
      */
     private fun estimate(place: Place) {
         if (st.phase != Phase.IDLE) return
@@ -500,15 +502,10 @@ internal class SessionCore(
         val stayed = fix == null || estimateFrom.let { it != null && Geo.distanceM(it, LatLon(fix.lat, fix.lon)) < ESTIMATE_MOVED_M }
         if (st.estimate?.point == at && now - estimateAtMs < ESTIMATE_FRESH_MS && stayed) return
         fix ?: return
-        val inst = installed.value
-        val set = inst.routing ?: return
-        if (!set.covers(at) || !set.covers(GeoPoint(fix.lat, fix.lon))) return
         val s = settings.settings.value
-        // audit F26: the type a trip would start with (the settings' type when offered), planned alone; the route
-        // sheet picks its cards from more routes (P2), so its Fastest card can be quicker than this time
+        // audit F26: the type a trip would start with (the settings' type when offered)
         val type = s.routeType.takeIf { id -> presets.offered().any { it.id == id } } ?: presets.default.routeType
-        val preset = presets.compose(type, optionIds(RouteOptions(s.avoidHighways, s.avoidTolls)))
-        val stops = listOf(stopFromFix(fix), placeStop(TripStop(place)))
+        val opts = optionIds(RouteOptions(s.avoidHighways, s.avoidTolls))
         val rev = st.revision
         estimateJob?.cancel()
         // audit F37: an estimate that fails unexpectedly gives no time (never an older place's)
@@ -516,12 +513,19 @@ internal class SessionCore(
             if (estimateJob === self) estimateJob = null
             if (rev == st.revision && st.phase == Phase.IDLE && st.estimate != null) st = st.copy(estimate = null)
         }) {
-            val r = withContext(routingDispatcher) { service.plan(inst.generation, set, stops, preset) }
+            // as runPlanning: the door first, then the maps installed now
+            learnDoors(listOf(place))
+            if (rev != st.revision || st.phase != Phase.IDLE) return@launchGuarded
+            val inst = installed.value
+            val set = inst.routing ?: return@launchGuarded
+            if (!set.covers(at) || !set.covers(GeoPoint(fix.lat, fix.lon))) return@launchGuarded
+            val stops = listOf(stopFromFix(fix), placeStop(TripStop(place)))
+            val r = withContext(routingDispatcher) { service.planSheet(inst.generation, set, stops, opts, goOn = { isActive }) }
             batch {
                 if (rev != st.revision || st.phase != Phase.IDLE) return@batch
                 estimateAtMs = clock.elapsedMs()
                 estimateFrom = LatLon(fix.lat, fix.lon)
-                st = st.copy(estimate = (r as? PlanResult.Ok)?.let { DriveEstimate(at, it.route.timeS, it.route.lengthM) })
+                st = st.copy(estimate = (r as? SheetResult.Ok)?.let { cardOf(it, type).route }?.let { DriveEstimate(at, it.timeS, it.lengthM) })
             }
         }
     }
@@ -575,7 +579,7 @@ internal class SessionCore(
     private fun newTrip(stops: List<TripStop>) {
         dropStopWork()
         planJob?.cancel()
-        estimateJob?.cancel() // audit F26: a waiting estimate never runs ahead of the trip's own plan
+        estimateJob?.cancel() // audit F26: an estimate waiting or under way never runs ahead of the trip's own plan
         val s = settings.settings.value
         val type = s.routeType.takeIf { id -> presets.offered().any { it.id == id } } ?: presets.default.routeType
         // a stored type that is not offered (Eco, or Shortest, which left in batch D) is replaced in settings too
@@ -728,10 +732,10 @@ internal class SessionCore(
      */
     private fun undoEnd(e: EndedTrip) {
         if (st.phase != Phase.IDLE || clock.elapsedMs() - e.atMs > END_UNDO_MS) return
+        estimateJob?.cancel() // as in newTrip
         val origin = e.origin
         if (origin != null) {
             // audit F31: a closed route comes back as it was (its start, stops, type and options), planned again
-            estimateJob?.cancel()
             swappedPosition = closedSwap
             st = st.copy(phase = Phase.PLANNING, revision = st.revision + 1, origin = origin, stops = e.stops, routeType = e.routeType,
                 options = e.options, choices = emptyList(), selectedChoiceId = null, guidance = null, problem = null, replanning = false)
@@ -884,8 +888,9 @@ internal class SessionCore(
 
     /**
      * Item 51 (rule C8): the route the trip would have with [place] added where AddStop without an index puts
-     * it, planned once with the trip's type: from the car (the trip's decided ends) while guiding, before
-     * guidance from the stops a new plan would get (P2). Null ends the look. The trip itself does not change.
+     * it: while guiding planned once with the trip's type, from the car to the trip's decided ends; before
+     * guidance the card of the trip's type ([cardOf]) of the route sheet's plan with the stop (P2), so that the
+     * time it adds is measured against the like card. Null ends the look. The trip itself does not change.
      */
     private fun previewStop(place: Place?) {
         previewJob?.cancel()
@@ -923,7 +928,7 @@ internal class SessionCore(
         }) {
             // before guidance the stops are built as runPlanning builds them: a point of interest by its door
             if (!guiding0) learnDoors(next.map { it.place })
-            val (stops, preset) = batch {
+            val stops = batch {
                 if (!fits()) {
                     dropOwn()
                     return@launchGuarded
@@ -935,10 +940,17 @@ internal class SessionCore(
                 }
                 val unreached = next.filter { !it.reached }
                 // while guiding as C3 will send them: the decided ends of the trip's stops, the new place as the planner decides it
-                val stops = listOf(origin) + if (guiding0) unreached.map { if (it.place == place) placeStop(it) else planStop(it) } else unreached.map(::placeStop)
-                stops to presets.compose(st.routeType, optionIds(st.options))
+                listOf(origin) + if (guiding0) unreached.map { if (it.place == place) placeStop(it) else planStop(it) } else unreached.map(::placeStop)
             }
-            val r = withContext(routingDispatcher) { service.plan(inst.generation, set, stops, preset) }
+            val type = st.routeType
+            val opts = optionIds(st.options)
+            val r = withContext(routingDispatcher) {
+                if (guiding0) service.plan(inst.generation, set, stops, presets.compose(type, opts))
+                else when (val sheet = service.planSheet(inst.generation, set, stops, opts)) {
+                    is SheetResult.Ok -> cardOf(sheet, type)
+                    is SheetResult.Failed -> sheet.result
+                }
+            }
             batch {
                 if (!fits()) {
                     dropOwn()
@@ -1174,7 +1186,7 @@ internal class SessionCore(
                 is SheetResult.Ok -> {
                     // batch E2: the plan decided where each stop ends, the same for both cards
                     keepEnds(unreached.map { st.stops[it].place }, r.fastest)
-                    presets.offered().map { it.id to if (it.id == presets.sheet?.leastTime) r.fastest else r.simpler }
+                    presets.offered().map { it.id to cardOf(r, it.id) }
                 }
                 is SheetResult.Failed -> emptyList()
             }
@@ -1191,8 +1203,12 @@ internal class SessionCore(
         }
     }
 
+    /** The route on the card of route type [type] in the route sheet's plan [r]; when both types give the same route, one card (Fastest's) holds both (P3). */
+    private fun cardOf(r: SheetResult.Ok, type: String): PlanResult.Ok =
+        if (type == presets.sheet?.leastTime || sameRoute(r.simpler.route, r.fastest.route)) r.fastest else r.simpler
+
     /**
-     * The cards of a plan's [answers] (route type, its route): P3 (same route = one choice with every
+     * The cards of a plan's [answers] (route type, its route: [cardOf]): P3 (same route = one choice with every
      * type id) and P4 (the selection holds the trip's type; a type no choice holds gives way to the
      * selected card's first, C7).
      * Audit F37: a route whose card cannot be made (an unexpected failure, recorded in [failures]) counts
@@ -1201,7 +1217,7 @@ internal class SessionCore(
     private fun publishChoices(answers: List<Pair<String, PlanResult.Ok>>, legStops: List<Int>) {
         val groups = ArrayList<Pair<MutableList<String>, PlanResult.Ok>>()
         for ((type, r) in answers) {
-            val same = groups.firstOrNull { sameRoute(it.second.route, r.route) }
+            val same = groups.firstOrNull { it.second === r }
             if (same != null) same.first += type else groups += mutableListOf(type) to r
         }
         planned = groups.mapNotNull { (types, r) ->
