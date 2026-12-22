@@ -12,6 +12,7 @@ that fails the test.
 import ast
 import collections
 import contextlib
+import hashlib
 import importlib
 import importlib.util
 import io
@@ -331,17 +332,18 @@ class DownloadCounts(unittest.TestCase):
     def tearDown(self):
         self.assertEqual(self.lock_before, (HERE / "sources.lock.json").read_bytes())
 
-    def run_step(self, fake, ends_well=False, downloads=None):
-        """step_download.main() for Pennsylvania with the stand-in server and an empty lock (a state never
-        fetched before); self.counts = the counts file (None if it was not written), self.out = what the
-        step printed. `downloads`: another path for the counts file. The lock is never written: a run that
-        should end well saves into a stand-in, any other run fails the test if it gets that far."""
+    def run_step(self, fake, ends_well=False, downloads=None, lock=None):
+        """step_download.main() for Pennsylvania with the stand-in server and the lock entries `lock` (by
+        default none: a state never fetched before); self.counts = the counts file (None if it was not
+        written), self.out = what the step printed. `downloads`: another path for the counts file. The lock
+        is never written: a run that should end well saves into a stand-in, any other run fails the test if
+        it gets that far."""
         no_save = mock.Mock(side_effect=AssertionError("sources.lock.json must not be written here"))
         target = downloads or step_download.DOWNLOADS
         self.out = io.StringIO()
         with mock.patch.object(step_download.urllib.request, "urlopen", fake), \
                 mock.patch.object(step_download.time, "sleep", lambda s: None), \
-                mock.patch.object(step_download, "load_lock", dict), \
+                mock.patch.object(step_download, "load_lock", lambda: dict(lock or {})), \
                 mock.patch.object(step_download, "save_lock", mock.Mock() if ends_well else no_save), \
                 mock.patch.object(step_download, "DOWNLOADS", target), \
                 mock.patch.object(sys, "argv", ["step_download.py", "--skip-nad"]), \
@@ -398,9 +400,9 @@ class DownloadCounts(unittest.TestCase):
         self.assertEqual(1, self.out.getvalue().count("[download] warning: "))
 
     def test_files_on_disk_are_not_counted(self):
-        """Files on disk are not fetched again: readable zips, and a file not named .zip whatever it holds."""
+        """Files on disk are not fetched again when they are readable zips; an .xlsx is a zip too."""
         (common.DL / "cb_2025_us_county_500k.zip").write_bytes(ZIP)
-        (common.DL / "NST-EST2025-HU.xlsx").write_bytes(b"y" * 5)
+        (common.DL / "NST-EST2025-HU.xlsx").write_bytes(ZIP)
         (common.DL / "addrfeat").mkdir()
         (common.DL / "addrfeat" / "tl_2026_42001_addrfeat.zip").write_bytes(ZIP)
         fake = FakeCensus()
@@ -408,7 +410,14 @@ class DownloadCounts(unittest.TestCase):
         self.assert_shape(files=68, size=68_000, retries=0, failed=0)
         self.assertNotIn(CB_URL, fake.tries)
         self.assertNotIn(ADDRFEAT_URL.format("42001"), fake.tries)
-        self.assertEqual(b"y" * 5, (common.DL / "NST-EST2025-HU.xlsx").read_bytes())
+
+    def test_an_error_page_kept_as_a_table_is_fetched_again(self):
+        """An .xlsx on disk that is an error page is deleted with one line and fetched again."""
+        table = common.DL / "NST-EST2025-HU.xlsx"
+        table.write_bytes(HTML)
+        self.run_step(FakeCensus(), ends_well=True)
+        self.assertEqual(ZIP, table.read_bytes())
+        self.assertIn("  NST-EST2025-HU.xlsx: not a zip file, it starts with", self.out.getvalue())
 
     def test_damaged_zip_on_disk_is_fetched_again(self):
         """A .zip on disk that is not a readable zip (here one cut short) is deleted with one line and
@@ -447,6 +456,18 @@ class DownloadCounts(unittest.TestCase):
         self.assertEqual(HTML, kept.read_bytes())
         self.assertNotIn(ADDRFEAT_URL.format("42001"), fake.tries)
         self.assertFalse((common.DL / "addrfeat" / "tl_2026_42001_addrfeat.zip").exists())
+
+    def test_a_file_unlike_its_lock_entry_stops_the_step(self):
+        """Every file is compared with the SHA-256 its lock entry holds, also one of the entry's own length."""
+        def lock(z):
+            return {"county_cb": {"url": CB_URL, "bytes": 1000, "sha256": hashlib.sha256(z).hexdigest()}}
+        other = stored_zip(b"z" * (1000 - len(stored_zip(b""))))
+        self.assertEqual(len(ZIP), len(other))
+        with self.assertRaises(SystemExit) as cm:
+            self.run_step(FakeCensus(), lock=lock(other))
+        self.assertIn("county_cb: SHA-256 differs from sources.lock.json", str(cm.exception))
+        self.assertFalse((common.METRICS / "download.json").exists())
+        self.run_step(FakeCensus(), ends_well=True, lock=lock(ZIP))
 
     def test_skipped_as_done(self):
         """A download restored from the store (metrics/download.json present): nothing fetched, all 0."""
@@ -488,8 +509,8 @@ class DownloadCounts(unittest.TestCase):
 
 
 class DownloadChecks(unittest.TestCase):
-    """fetch_simple keeps a file only when it has the announced length and, if named .zip, is a readable
-    zip; any other answer is a failed try, and the tries after it ask past the server's cache."""
+    """fetch_simple keeps a file only when it has the announced length and, if named .zip or .xlsx, is a
+    readable zip; any other answer is a failed try, and the tries after it ask past the server's cache."""
 
     def setUp(self):
         shutil.rmtree(common.DL, ignore_errors=True)
@@ -525,6 +546,12 @@ class DownloadChecks(unittest.TestCase):
         self.assert_kept(ZIP, retries=1)
         self.assertIn('retry 1 for tl_2026_42001_addrfeat.zip: not a zip file, it starts with '
                       '"<!DOCTYPE html>..<html><head><title>Service unavailable</tit"', self.out.getvalue())
+
+    def test_error_page_then_table(self):
+        """An .xlsx is a zip too: an error page in its place is asked for again past the server's cache."""
+        self.fetch("NST-EST2025-HU.xlsx", [Answer(REJECTED, {}), Answer(ZIP)])
+        self.assert_kept(ZIP, retries=1)
+        self.assert_asked("", "?retry=1")
 
     def test_cut_short_then_whole(self):
         """A body cut short is a wrong answer too: the next try asks past the server's cache."""
@@ -608,7 +635,7 @@ class DownloadChecks(unittest.TestCase):
         self.assertIn("damaged zip file (member 'a.txt' fails its CRC check)", self.out.getvalue())
 
     def test_other_names_only_need_their_length(self):
-        """A file not named .zip is not read as a zip: any body of the announced length is kept."""
+        """A file not named .zip or .xlsx is not read as a zip: any body of the announced length is kept."""
         self.fetch("table.csv", [Answer(HTML)])
         self.assert_kept(HTML, retries=0)
 

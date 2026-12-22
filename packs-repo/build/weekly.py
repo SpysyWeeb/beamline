@@ -118,7 +118,8 @@ routing  The joint routing graph of the given states, cut into one routing pack 
          one state was cut.
 inputs   The shared (not per-state) inputs: restored from the store, refreshed by the rule of run, and the
          ones that differ from the store's packed into OUT with OUT/shared-inputs.json (always written:
-         what was refreshed and kept, and whether Mapd's program, copied to OUT/mapd-tool/, was built).
+         what was damaged in the store, what was refreshed, what was kept and why, and whether Mapd's
+         program, copied to OUT/mapd-tool/, was built).
 
 The store holds the slower-changing inputs between runs: --store DIR (a folder) or --store-release
 TAG (the assets of that GitHub release). Everything this script writes is under data/ (git-ignored).
@@ -138,6 +139,7 @@ import re
 import shutil
 import signal
 import socket
+import sqlite3
 import subprocess
 import sys
 import tarfile
@@ -145,6 +147,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+import zlib
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
@@ -402,7 +405,9 @@ def step(run: dict, name: str, cmd: list, env: dict | None = None, check: bool =
         lf.write("$ " + " ".join(rel(Path(c)) if os.path.isabs(str(c)) else str(c) for c in cmd) + "\n")
         lf.flush()
         proc = subprocess.Popen([str(c) for c in cmd], stdout=lf, stderr=subprocess.STDOUT, cwd=REPO,
-                                env={**os.environ, **(env or {})}, start_new_session=time_limit_s is not None)
+                                # unbuffered: the error a builder ends with is then the last line of its log
+                                env={**os.environ, "PYTHONUNBUFFERED": "1", **(env or {})},
+                                start_new_session=time_limit_s is not None)
         s = Sampler(proc.pid)
         try:
             rc = proc.wait(timeout=time_limit_s)
@@ -436,6 +441,15 @@ def step(run: dict, name: str, cmd: list, env: dict | None = None, check: bool =
         print("\n".join("   | " + t for t in tail))
         raise SystemExit(f"step {name} failed (exit {rc}); log {rel(log)}")
     return rc
+
+
+def log_end(name: str, lines: int = 1) -> str:
+    """The last lines of a step's log (its command, "$ ...", is not one): a builder that fails ends with its
+    reason."""
+    log = LOGS / f"{name}.log"
+    said = log.read_text(encoding="utf-8", errors="replace").splitlines() if log.exists() else []
+    said = [t.strip() for t in said if t.strip() and not t.startswith("$ ")]
+    return " | ".join(said[-lines:]) or "its log gives no reason"
 
 
 # ------------------------------------------------------------------ the store of slower-changing inputs
@@ -599,12 +613,15 @@ def unpack_item(it: dict, src: Path) -> None:
 
 
 def restore_inputs(run: dict, store: Store, its: list[dict] | None = None) -> dict:
-    """Every input item (of its, default all) the store holds and data/ lacks is restored. Returns the
-    store's index."""
+    """Every input item (of its, default all) the store holds and data/ lacks is restored. A copy that is not
+    the one its record in the index describes is left out, so that it is fetched from its publisher again
+    (run "inputs_damaged"). The companion, the list of the map sources' downloads, only has to be readable:
+    each file is checked itself. Returns the store's index, without the records of the copies left out, so
+    that the ones fetched again are saved over them."""
     its = items() if its is None else its
     idx = store.index()
     names = store.names()
-    restored = []
+    restored, damaged = [], []
     for it in its:
         if item_identity(it) is not None or it["name"] not in names or it["name"] not in idx["assets"]:
             continue
@@ -613,10 +630,26 @@ def restore_inputs(run: dict, store: Store, its: list[dict] | None = None) -> di
         else:
             tmp = DATA / "store-tmp" / it["name"]
             store.get(it["name"], tmp)
-            unpack_item(it, tmp)
+            try:
+                unpack_item(it, tmp)
+            except (tarfile.TarError, gzip.BadGzipFile, EOFError, zlib.error):
+                pass   # what was unpacked is not the whole item: left out below
             tmp.unlink()
+        if it["policy"] == "companion":
+            fault = None if isinstance(read_json_or_none(REPO / it["path"]), dict) else "cannot be read"
+        else:
+            ident = item_identity(it)
+            same = ident is not None and ident[0] == idx["assets"][it["name"]].get("identity")
+            fault = None if same else "is not the one its record describes"
+        if fault:
+            for p in item_files(it):
+                p.unlink()
+            del idx["assets"][it["name"]]
+            damaged.append(it["name"])
+            print(f"== WARNING: the kept {it['name']} {fault}; it is not used", flush=True)
+            continue
         restored.append(it["name"])
-    run["inputs_restored"] = restored
+    run["inputs_restored"], run["inputs_damaged"] = restored, damaged
     print(f"== inputs restored from the store: {len(restored)} of {len(its)} items", flush=True)
     return idx
 
@@ -627,16 +660,48 @@ def head_last_modified(url: str) -> str:
         return r.headers.get("Last-Modified", "")
 
 
+def point_rows(it: dict) -> dict[str, int]:
+    """{source: its rows with a house number, a street and a position} in the work table of an item of
+    address points."""
+    rows = Counter()
+    for p in item_files(it):
+        if p.suffix == ".sqlite":
+            con = sqlite3.connect(p)
+            rows.update(dict(con.execute("SELECT source, count(*) FROM extra WHERE hn IS NOT NULL AND "
+                                         "street IS NOT NULL AND lon IS NOT NULL AND lat IS NOT NULL "
+                                         "GROUP BY source")))
+            con.close()
+    return rows
+
+
 def refresh_inputs(run: dict, idx: dict, its: list[dict] | None = None) -> None:
     """Upstream items: fetched again when the publisher has a newer file and the kept one is old enough.
-    max_age items: fetched again when older than max_age_days (the kept copy stays if that fails).
+    max_age items: fetched again when older than max_age_days (the kept copy stays if that fails, or if a
+    source has fewer than min_rows_ratio of the kept copy's usable rows).
+    Map sources that restore_inputs left out as damaged: fetched here once, not by each state's job. Any
+    other shared item left out is only said: the build that needs it fetches its own copy.
     The school list of the address check (fetch "school-list"): fetched when neither the store nor data/
     has it, kept only with its pinned SHA-256 (build/check_addresses.py --fetch-schools); when that fails
-    there is none, and the address check skips its schools. Of its (default all items)."""
-    manifest_p = REPO / "data/map/work/data/sources/manifest.json"
-    manifest = json.loads(manifest_p.read_text(encoding="utf-8")) if manifest_p.exists() else {}
+    there is none, and the address check skips its schools. Of its (default all items). What was not
+    refreshed is in run "inputs_kept_on_failure" with the reason, and a warning on the run's page."""
+    its = items() if its is None else its
     refreshed, kept = [], []
-    for it in (items() if its is None else its):
+    damaged = [it for it in its if it["name"] in run.get("inputs_damaged", [])]
+    map_sources = [it for it in damaged if it["path"].startswith("data/map/")]
+    if map_sources:   # without --force: only what is missing
+        name = "refetch-map-sources"
+        rc = step(run, name, [py("map"), "packbuilder/map/fetch_sources.py"], check=False)
+        for it in map_sources:
+            # after a failure a file that is there is whole; the Census folder and the list of downloads may lack some
+            if rc == 0 or (it["policy"] == "upstream" and item_files(it)):
+                refreshed.append(it["name"])
+                continue
+            for p in item_files(it):
+                p.unlink()
+            kept.append(f"{it['name']} (damaged in the store and not fetched: {log_end(name)}; "
+                        f"each state's build fetches it)")
+    manifest = sources_manifest()
+    for it in its:
         pol = it["policy"]
         if pol == "upstream" and it["name"] in manifest and (REPO / it["path"]).exists():
             rec = manifest[it["name"]]
@@ -650,7 +715,10 @@ def refresh_inputs(run: dict, idx: dict, its: list[dict] | None = None) -> None:
             if lm and lm != rec.get("last_modified") and age >= it.get("min_age_days", 0):
                 rc = step(run, f"refresh-{it['name']}", [py("map"), "packbuilder/map/fetch_sources.py", "--only",
                                                           it["name"], "--force"], check=False)
-                (refreshed if rc == 0 else kept).append(it["name"])
+                if rc == 0:
+                    refreshed.append(it["name"])
+                else:
+                    kept.append(f"{it['name']} (refresh failed: {log_end('refresh-' + it['name'])})")
         elif pol == "max_age" and it["name"] in idx["assets"] and item_identity(it) is not None:
             got = idx["assets"][it["name"]].get("fetched_utc", "1970-01-01T00:00:00Z")
             age = (now_utc() - datetime.strptime(got, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)).days
@@ -658,16 +726,26 @@ def refresh_inputs(run: dict, idx: dict, its: list[dict] | None = None) -> None:
                 base = REPO / it["path"]
                 backup = DATA / "store-tmp" / ("old-" + it["name"])
                 pack_item(it, backup)
+                before = point_rows(it)
                 for p in item_files(it):
                     p.unlink()
                 st = it["state"]
                 rc = step(run, f"refresh-{it['name']}", [py("addresses"), "packbuilder/addresses/run.py", "--only",
                                                           it["only_if_step"]], env=addr_env(st), check=False)
-                if rc == 0:
+                if rc != 0:   # two lines: the reason, then run.py's own
+                    why = f"refresh failed: {log_end('refresh-' + it['name'], 2)}"
+                else:
+                    now = point_rows(it)
+                    few = [f"{source} {now[source]} of {n}" for source, n in sorted(before.items())
+                           if now[source] < it["min_rows_ratio"] * n]
+                    why = f"too few usable rows: {', '.join(few)}" if few else None
+                if why is None:
                     refreshed.append(it["name"])
                 else:
+                    for p in item_files(it):
+                        p.unlink()
                     unpack_item(it, backup)
-                    kept.append(f"{it['name']} (refresh failed, the kept copy is used)")
+                    kept.append(f"{it['name']} ({why}, the kept copy is used)")
                 backup.unlink(missing_ok=True)
                 _ = base
         elif it.get("fetch") == "school-list" and it["name"] not in idx["assets"] and item_identity(it) is None:
@@ -676,9 +754,15 @@ def refresh_inputs(run: dict, idx: dict, its: list[dict] | None = None) -> None:
             if rc == 0 and item_identity(it) is not None:
                 refreshed.append(it["name"])
             else:
-                kept.append(f"{it['name']} (not fetched, see its log: the address check skips its schools)")
+                kept.append(f"{it['name']} (not fetched: {log_end('fetch-' + it['name'])}; the address check "
+                            f"skips its schools)")
+        elif it in damaged and it not in map_sources and not it.get("per_state"):
+            kept.append(f"{it['name']} (damaged in the store and not fetched here: the build that needs it fetches it "
+                        f"every week until a good copy is put into the store under this name)")
     run["inputs_refreshed"], run["inputs_kept_on_failure"] = refreshed, kept
-    print(f"== inputs refreshed: {refreshed or 'none'}; kept: {kept or 'none'}", flush=True)
+    print(f"== inputs refreshed: {refreshed or 'none'}; kept: {len(kept) or 'none'}", flush=True)
+    for k in kept:   # a job that goes on keeps no logs: the reason must be seen without them
+        print(f"::warning::input kept: {k}", flush=True)
 
 
 def sources_manifest() -> dict:
@@ -2222,7 +2306,7 @@ def cmd_inputs(a) -> None:
     out.mkdir(parents=True)
     run = {"format": "beamline-inputs-run/1", "started_utc": iso(now_utc())}
     rec = {"format": "beamline-shared-inputs/1", "created_utc": run["started_utc"], "ok": False, "error": None,
-           "restored": [], "refreshed": [], "kept": [], "assets": {}, "mapd": share_mapd(out / "mapd-tool")}
+           "restored": [], "damaged": [], "refreshed": [], "kept": [], "assets": {}, "mapd": share_mapd(out / "mapd-tool")}
     try:
         its = shared_items()
         idx = restore_inputs(run, store, its)
@@ -2234,6 +2318,7 @@ def cmd_inputs(a) -> None:
         raise
     finally:
         rec["restored"] = run.get("inputs_restored", [])
+        rec["damaged"] = run.get("inputs_damaged", [])
         rec["refreshed"] = run.get("inputs_refreshed", [])
         rec["kept"] = run.get("inputs_kept_on_failure", [])
         (out / "shared-inputs.json").write_text(json.dumps(rec, indent=1, sort_keys=True) + "\n", encoding="utf-8")

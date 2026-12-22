@@ -5,10 +5,10 @@
 Files land in data/addresses/download/. Each file's size and SHA-256 are written
 to packbuilder/addresses/sources.lock.json; when a lock entry exists, a
 re-download that does not match it fails loudly (upstream changed the file).
-A download is kept only when it has the length the server announced and, if its name ends in .zip,
-is a readable zip (every member's CRC); otherwise it is asked for again past the server's cache (with a
-query string the cache has not stored). A .zip left in the download folder by an earlier run that fails
-that test is deleted and fetched again.
+A download is kept only when it has the length the server announced and, if its name ends in .zip or
+.xlsx (a zip too), is a readable zip (every member's CRC); otherwise it is asked for again past the
+server's cache (with a query string the cache has not stored). A .zip or .xlsx left in the download
+folder by an earlier run that fails that test is deleted and fetched again.
 The NAD text file (8.5 GB) is fetched with up to 4 parallel HTTP range
 requests into part files, so an interrupted download resumes.
 
@@ -25,15 +25,18 @@ import concurrent.futures as cf
 import json
 import os
 import shutil
+import sys
 import threading
 import time
 import urllib.parse
 import urllib.request
-import zipfile
 from pathlib import Path
 
 from common import (DL, HERE, MAX_THREADS, REPORTS, SOURCES, STATE_INFO, USER_AGENT, Step, dl_file, file_mb, rel,
                     sha256_file)
+
+sys.path.append(str(HERE.parent / "map"))
+from fetch_sources import file_fault  # noqa: E402
 
 LOCK = HERE / "sources.lock.json"
 UA = USER_AGENT
@@ -93,20 +96,6 @@ def http_size(url: str) -> int:
         return int(r.headers.get("Content-Length", "0"))
 
 
-def zip_fault(path: Path) -> str | None:
-    """Why a file named *.zip is not a readable zip (None: it is one, every member's CRC checked)."""
-    if not zipfile.is_zipfile(path):
-        with open(path, "rb") as f:
-            head = "".join(chr(b) if 32 <= b < 127 else "." for b in f.read(60))
-        return f'not a zip file, it starts with "{head}"'
-    try:
-        with zipfile.ZipFile(path) as z:
-            bad = z.testzip()
-    except Exception as e:  # a damaged zip fails in several ways (BadZipFile, zlib.error, EOFError)
-        return f"damaged zip file ({e})"
-    return None if bad is None else f"damaged zip file (member {bad!r} fails its CRC check)"
-
-
 def fetch_simple(url: str, dest: Path, retries: int = len(WAITS) + 1, counts: CensusCounts | None = None) -> None:
     tmp = dest.with_name(dest.name + ".part")
     start = time.time()
@@ -126,8 +115,8 @@ def fetch_simple(url: str, dest: Path, retries: int = len(WAITS) + 1, counts: Ce
             got = tmp.stat().st_size
             if announced is not None and got != int(announced):
                 fault = f"{got} bytes arrived but the server announced {announced}"
-            elif dest.name.endswith(".zip"):
-                fault = zip_fault(tmp)
+            else:
+                fault = file_fault(tmp, dest.name)
             if fault:
                 raise ValueError(fault)
             tmp.replace(dest)
@@ -217,12 +206,12 @@ def jobs(skip_nad: bool, only: str | None, info: dict = STATE_INFO):
 
 
 def missing(dest: Path) -> bool:
-    """Whether a small file must be fetched: it is not on disk, or it is a .zip in this run's download
-    folder that is not a readable zip (cut short or an error page, from an earlier run), which is then
-    deleted. A file of BEAMLINE_ADDR_INPUTS is only read: kept as it is."""
+    """Whether a small file must be fetched: it is not on disk, or it is a .zip or .xlsx in this run's
+    download folder that is not a readable zip (cut short or an error page, from an earlier run), which is
+    then deleted. A file of BEAMLINE_ADDR_INPUTS is only read: kept as it is."""
     if not dest.exists():
         return True
-    fault = zip_fault(dest) if dest.name.endswith(".zip") and dest.is_relative_to(DL) else None
+    fault = file_fault(dest, dest.name) if dest.is_relative_to(DL) else None
     if fault:
         print(f"  {dest.name}: {fault}; deleted, fetching it again", flush=True)
         dest.unlink()
@@ -254,12 +243,7 @@ def download(st: Step, counts: CensusCounts) -> None:
         sizes = {}
         lock = load_lock()  # re-read: another download run may have updated it meanwhile
         for key, url, dest, _ in todo:
-            entry = {"url": url, "file": rel(dest), "bytes": dest.stat().st_size}
-            if key in lock and lock[key].get("sha256") and lock[key]["bytes"] == entry["bytes"] \
-                    and not st.args.force:
-                entry["sha256"] = lock[key]["sha256"]
-            else:
-                entry["sha256"] = sha256_file(dest)
+            entry = {"url": url, "file": rel(dest), "bytes": dest.stat().st_size, "sha256": sha256_file(dest)}
             if key in lock and lock[key]["sha256"] != entry["sha256"]:
                 raise SystemExit(f"{key}: SHA-256 differs from sources.lock.json; upstream changed. "
                                  f"Delete the lock entry to accept the new file.")

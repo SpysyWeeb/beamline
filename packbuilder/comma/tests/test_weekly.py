@@ -23,6 +23,7 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tarfile
@@ -4649,6 +4650,127 @@ class SharedInputs(WeeklyTest):
         self.assertEqual(run["shared_inputs"]["used"], [])
         self.assertIn("the inputs job failed (made-up failure)", run["shared_inputs"]["note"])
 
+    def damage(self, name, data: bytes) -> None:
+        """The store's copy of an item is another one than its index describes, on a fresh machine."""
+        (self.tmp / "store" / name).write_bytes(data)
+        shutil.rmtree(weekly.DATA / "map", ignore_errors=True)
+
+    def test_a_kept_input_unlike_its_index_record_is_not_used(self):
+        census = "map-census.tar"
+        whole = (self.tmp / "store" / census).read_bytes()
+        cases = (("qrank.csv.gz", b"cut short", self.qrank), (census, whole[:700], self.census),
+                 (census, whole.replace(b"made-up", b"MADE-up"), self.census))
+        for name, data, file in cases:
+            with self.subTest(name):
+                good = (self.tmp / "store" / name).read_bytes()
+                self.damage(name, data)
+                run = {}
+                with contextlib.redirect_stdout(io.StringIO()) as said:
+                    idx = weekly.restore_inputs(run, self.store)
+                self.assertFalse(file.exists())
+                self.assertEqual(run["inputs_damaged"], [name])
+                self.assertNotIn(name, run["inputs_restored"])
+                self.assertNotIn(name, idx["assets"])            # so a copy fetched again is saved over it
+                self.assertIn(f"WARNING: the kept {name} is not the one its record describes", said.getvalue())
+                (self.tmp / "store" / name).write_bytes(good)
+
+    def test_the_inputs_job_fetches_a_damaged_map_source_again_and_hands_it_on(self):
+        self.damage("qrank.csv.gz", b"cut short")
+        rec = self.inputs()
+        self.assertEqual(self.steps, ["refetch-map-sources"])
+        self.assertEqual((rec["ok"], rec["refreshed"]), (True, ["qrank.csv.gz"]))
+        self.assertEqual((self.out / "qrank.csv.gz").read_bytes(), b"new ranks")
+        self.assertIn("qrank.csv.gz", rec["assets"])
+
+    def test_a_damaged_map_source_that_cannot_be_fetched_is_said(self):
+        self.damage("qrank.csv.gz", b"cut short")
+        self.patch(weekly, "step", lambda *a, **k: 1)
+        rec = self.inputs()
+        self.assertEqual((rec["ok"], rec["refreshed"], rec["assets"]), (True, [], {}))
+        self.assertIn("qrank.csv.gz (damaged in the store and not fetched", rec["kept"][0])
+
+    def refuse(self, before=lambda: None):
+        """The fetch of the map sources does before(), then ends with an error, its reason last in its log.
+        The step is the real one with a stand-in program."""
+        said = "qrank.csv.gz: download refused, not a gzip file: the file already there is kept"
+
+        def step(run, name, cmd, env=None, check=True, time_limit_s=None, kill=None):
+            before()
+            return REAL_STEP(run, name, [sys.executable, "-c", f"print('download'); raise SystemExit({said!r})"],
+                             check=check)
+        self.patch(weekly, "step", step)
+        return said
+
+    def inputs_said(self) -> tuple[dict, str]:
+        """The inputs command: (shared-inputs.json, what the job printed)."""
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            weekly.cmd_inputs(argparse.Namespace(store=str(self.tmp / "store"), store_release=None, out=str(self.out)))
+        return json.loads((self.out / "shared-inputs.json").read_text()), out.getvalue()
+
+    def test_a_refused_refresh_says_why(self):
+        self.last_modified = "Sun, 29 Nov 2026 00:00:00 GMT"
+        why = self.refuse()
+        rec, said = self.inputs_said()
+        self.assertEqual((rec["ok"], rec["refreshed"], rec["assets"]), (True, [], {}))
+        self.assertEqual(rec["kept"], [f"qrank.csv.gz (refresh failed: {why})"])
+        self.assertIn(f"\n::warning::input kept: {rec['kept'][0]}\n", said)      # seen on the run's page too
+        self.assertEqual(self.qrank.read_bytes(), b"old ranks")
+
+    def test_a_damaged_map_source_that_is_refused_says_why(self):
+        self.damage("qrank.csv.gz", b"cut short")
+        why = self.refuse()
+        rec, said = self.inputs_said()
+        self.assertEqual((rec["refreshed"], rec["damaged"], len(rec["kept"])), ([], ["qrank.csv.gz"], 1))
+        self.assertIn(why, rec["kept"][0])
+        self.assertIn(f"\n::warning::input kept: {rec['kept'][0]}\n", said)
+
+    def test_only_whole_items_of_a_failed_fetch_are_handed_on(self):
+        """Both damaged: the ranks arrive and one of the Census files, then the fetch fails."""
+        self.damage("map-census.tar", b"cut short")
+        self.damage("qrank.csv.gz", b"cut short")
+
+        def before():
+            for p in (self.qrank, self.census):
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_bytes(b"fetched")
+        self.refuse(before)
+        rec, _ = self.inputs_said()
+        self.assertEqual((rec["refreshed"], sorted(rec["assets"])), (["qrank.csv.gz"], ["qrank.csv.gz"]))
+        self.assertEqual([k.split(" ")[0] for k in rec["kept"]], ["map-census.tar"])
+
+    def test_a_damaged_input_this_job_does_not_fetch_is_said(self):
+        name = "routing-timezones.zip"
+        item = next(it for it in weekly.shared_items() if it["name"] == name)
+        file = weekly.REPO / item["path"]
+        file.parent.mkdir(parents=True)
+        file.write_bytes(b"made-up zones")
+        fill_store(self.store)
+        file.unlink()
+        self.damage(name, b"cut short")
+        rec, said = self.inputs_said()
+        self.assertEqual((rec["ok"], self.steps, rec["damaged"], rec["assets"]), (True, [], [name], {}))
+        self.assertEqual([k.split(" ")[0] for k in rec["kept"]], [name])
+        self.assertIn(f"\n::warning::input kept: {name} (damaged in the store", said)
+
+    def test_an_unreadable_list_of_downloads_is_made_anew(self):
+        """The companion, the list of the map sources' downloads, cut short in the store."""
+        name = "map-sources-manifest.json"
+        self.damage(name, (self.tmp / "store" / name).read_bytes()[:20])
+
+        def step(run, step_name, cmd, env=None, check=True, time_limit_s=None, kill=None):
+            self.steps.append(step_name)
+            self.assertFalse(self.manifest.exists())             # fetch_sources.py could not read it either
+            self.qrank.write_bytes(b"new ranks")
+            self.manifest.write_text(json.dumps({"qrank.csv.gz": {
+                "url": "https://example.invalid/qrank.csv.gz", "downloaded_utc": "2026-11-30T09:17:00Z",
+                "last_modified": self.last_modified}}))
+            return 0
+        self.patch(weekly, "step", step)
+        rec, said = self.inputs_said()
+        self.assertEqual((rec["ok"], self.steps, rec["damaged"]), (True, ["refetch-map-sources"], [name]))
+        self.assertEqual(sorted(rec["assets"]), [name, "qrank.csv.gz"])
+        self.assertIn(f"WARNING: the kept {name} cannot be read", said)
+
     def test_an_out_folder_that_is_not_its_own_is_refused(self):
         for bad in (self.tmp / "store", weekly.DATA, self.tmp / "elsewhere"):
             with self.assertRaises(SystemExit) as cm:
@@ -4681,6 +4803,70 @@ class SharedInputs(WeeklyTest):
         self.assertEqual([it["name"] for it in per_state], [it["name"] for it in weekly.items() if it.get("per_state")])
         self.assertIsNone(every)                                  # without the option: every item, as before
         self.assertEqual(self.steps, ["refresh-qrank.csv.gz"])     # only the run without the option asked
+
+
+class RefreshedPoints(WeeklyTest):
+    """The address points of a state's own source, fetched again when the kept ones are old enough (a faked
+    step): the new ones are used only when they hold most of the rows the kept ones have."""
+
+    def setUp(self):
+        super().setUp()
+        self.patch(weekly, "REPO", self.tmp)
+        self.patch(weekly, "now_utc", lambda: datetime(2026, 11, 30, 9, 17, tzinfo=timezone.utc))
+        self.item = next(it for it in weekly.items() if it["name"] == "addresses-pa-extra.tar")
+        self.db = weekly.DATA / "addresses-pa" / "work" / "extra_pa.sqlite"
+        self.metrics = weekly.DATA / "addresses-pa" / "metrics" / "extra.json"
+        self.points(town=100, city=1000)
+        self.kept = self.db.read_bytes()
+        (weekly.DATA / "store-tmp").mkdir()
+        self.idx = {"assets": {self.item["name"]: {"fetched_utc": "2026-10-01T00:00:00Z"}}}
+
+    def points(self, street="Made-up St", hn="1", lon=-80.0, lat=42.0, **rows):
+        """The step's files, with this many rows of each source."""
+        for p in (self.db, self.metrics):
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.unlink(missing_ok=True)
+        with contextlib.closing(sqlite3.connect(self.db)) as con, con:
+            con.execute("CREATE TABLE extra (source TEXT, hn TEXT, street TEXT, lon REAL, lat REAL)")
+            for source, n in rows.items():
+                con.executemany("INSERT INTO extra VALUES (?, ?, ?, ?, ?)", [(source, hn, street, lon, lat)] * n)
+        self.metrics.write_text("{}")
+
+    def refresh(self, returncode=0, **new):
+        """refresh_inputs with a step that leaves these points: (refreshed, kept)."""
+        def step(run, name, cmd, env=None, check=True, time_limit_s=None, kill=None):
+            self.assertFalse(self.db.exists())                    # the builder starts without the old files
+            self.points(**new)
+            return returncode
+        self.patch(weekly, "step", step)
+        run = {}
+        quiet(weekly.refresh_inputs, run, self.idx, [self.item])
+        return run["inputs_refreshed"], run["inputs_kept_on_failure"]
+
+    def test_a_little_fewer_rows_are_used(self):
+        self.assertEqual(self.refresh(town=90, city=1100), ([self.item["name"]], []))
+        self.assertNotEqual(self.db.read_bytes(), self.kept)
+
+    def test_a_source_with_far_fewer_rows_keeps_the_old_points(self):
+        for new, said in (({"town": 50, "city": 1100}, "town 50 of 100"), ({"city": 1100}, "town 0 of 100"),
+                          ({}, "city 0 of 1000, town 0 of 100"),
+                          *(({"town": 100, "city": 1000, column: None}, "city 0 of 1000, town 0 of 100")
+                            for column in ("street", "hn", "lon", "lat"))):
+            with self.subTest(new=new):
+                refreshed, kept = self.refresh(**new)
+                self.assertEqual((refreshed, len(kept)), ([], 1))
+                self.assertIn(f"too few usable rows: {said}, the kept copy is used", kept[0])
+                self.assertEqual(self.db.read_bytes(), self.kept)
+
+    def test_a_failed_refresh_keeps_the_old_points(self):
+        weekly.LOGS.mkdir(parents=True)
+        (weekly.LOGS / f"refresh-{self.item['name']}.log").write_text(
+            "$ run.py\nOSError: no answer\nstep extra failed with exit code 1\n")
+        refreshed, kept = self.refresh(returncode=1, town=100, city=1000)
+        self.assertEqual((refreshed, kept), ([], [
+            f"{self.item['name']} (refresh failed: OSError: no answer | step extra failed with exit code 1, "
+            f"the kept copy is used)"]))
+        self.assertEqual(self.db.read_bytes(), self.kept)
 
 
 # ==================================================================== the command line

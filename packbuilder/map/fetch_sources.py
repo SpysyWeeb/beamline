@@ -13,21 +13,27 @@ with its SHA-256, size, Last-Modified header and download time in
 data/map/work/data/sources/manifest.json, and build_pack.py copies that
 manifest into each pack's build record.
 
-Re-running skips files that are already present unless --force is given.
+Re-running skips files that are already present unless --force is given. A download takes the place of
+the file already there only when it is a readable file of its kind and not much smaller (place()); any
+other download is deleted, the old file stays and the program ends with an error.
 
 The US Census files (TIGER/Line 2026 state outlines and primary roads, a
 cartographic boundary file for comparison) are versioned by year and pinned
-by SHA-256 in PINNED; they go to data/map/work/data/census/.
+by SHA-256 in PINNED; they go to data/map/work/data/census/. One that is there with the right SHA-256
+is never fetched again, also not with --force.
 --pinned-only fetches only those.
 daylight-landcover.gpkg (CC-BY 4.0) is only fetched when build_config.json has
 "landcover": true; by default the build feeds the profile an empty layer.
 """
 import argparse
+import gzip
 import hashlib
 import json
 import sys
 import time
 import urllib.request
+import zipfile
+import zlib
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
@@ -104,6 +110,8 @@ PINNED = {
     ),
 }
 
+MIN_SIZE_RATIO = 0.8  # a new file smaller than this share of the old one is taken for a broken one
+
 
 def sha256_file(path: Path) -> str:
     h = hashlib.sha256()
@@ -113,19 +121,63 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def fetch_pinned(force: bool) -> None:
+def file_fault(path: Path, name: str) -> str | None:
+    """Why the file at path is not a readable file of the kind its name says (None: it is one, or it is of a
+    kind not looked into). A .zip, an .xlsx (a zip too) and a .gz are read to the end, so every checksum in
+    them is checked."""
+    if name.endswith((".zip", ".xlsx")):
+        if not zipfile.is_zipfile(path):
+            with open(path, "rb") as f:
+                head = "".join(chr(b) if 32 <= b < 127 else "." for b in f.read(60))
+            return f'not a zip file, it starts with "{head}"'
+        try:
+            with zipfile.ZipFile(path) as z:
+                bad = z.testzip()
+        except Exception as e:  # a damaged zip fails in several ways (BadZipFile, zlib.error, EOFError)
+            return f"damaged zip file ({e})"
+        return None if bad is None else f"damaged zip file (member {bad!r} fails its CRC check)"
+    if name.endswith(".gz"):
+        try:
+            with gzip.open(path) as f:
+                if not f.read(1):
+                    return "empty gzip file"
+                while f.read(1 << 20):
+                    pass
+        except (OSError, EOFError, zlib.error) as e:
+            return f"damaged gzip file ({e})"
+    return None
+
+
+def place(tmp: Path, dest: Path, sha256: str, want: str | None) -> None:
+    """Put the finished download tmp (its SHA-256 is given) in the place of dest. A file pinned by SHA-256
+    (want) must match it; any other must be a readable file of its kind with at least MIN_SIZE_RATIO of the
+    size of the file already there. If not, tmp is deleted, dest stays as it is and the program ends."""
+    if want:
+        fault = None if sha256 == want else f"SHA-256 {sha256} does not match the pinned {want}"
+    else:
+        fault = file_fault(tmp, dest.name)
+        size, old = tmp.stat().st_size, dest.stat().st_size if dest.exists() else 0
+        if not fault and size < MIN_SIZE_RATIO * old:
+            fault = (f"{size} bytes, under {MIN_SIZE_RATIO * 100:.0f} % of the {old} bytes of the old file "
+                     f"(if that is right, delete the old file and fetch again)")
+    if fault:
+        tmp.unlink()
+        raise SystemExit(f"{dest.name}: download refused, {fault}"
+                         + (": the file already there is kept" if dest.exists() else ""))
+    tmp.replace(dest)
+
+
+def fetch_pinned(only: list[str] | None) -> None:
     CENSUS.mkdir(parents=True, exist_ok=True)
     for name, (url, want, licence, use) in PINNED.items():
+        if only and name not in only:
+            continue
         dest = CENSUS / name
-        if dest.exists() and not force and sha256_file(dest) == want:
+        if dest.exists() and sha256_file(dest) == want:
             print(f"skip {name} (present, sha256 ok)")
             continue
         print(f"download {name} from {url}", flush=True)
-        download(name, url, dest)
-        got = sha256_file(dest)
-        if got != want:
-            dest.unlink()
-            raise SystemExit(f"{name}: SHA-256 {got} does not match the pinned {want}")
+        download(name, url, dest, want)
         print(f"  ok {name} ({licence}; {use})")
 
 
@@ -205,9 +257,9 @@ def download_segmented(name: str, url: str, dest: Path, segments: int) -> dict:
                     out.write(chunk)
     if tmp.stat().st_size != total:
         raise SystemExit(f"{name}: assembled {tmp.stat().st_size} bytes, expected {total}")
-    tmp.replace(dest)
     for p in parts:
         p.unlink()
+    place(tmp, dest, h.hexdigest(), None)
     return {
         "url": url, "sha256": h.hexdigest(), "bytes": total, "last_modified": last_modified,
         "downloaded_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -215,11 +267,12 @@ def download_segmented(name: str, url: str, dest: Path, segments: int) -> dict:
     }
 
 
-def download(name: str, url: str, dest: Path, attempts: int = 20) -> dict:
+def download(name: str, url: str, dest: Path, want: str | None = None, attempts: int = 20) -> dict:
     """Download with resume (HTTP Range) and a size check against Content-Length.
 
     A dropped connection can end the response early without an error, so the
     byte count is compared with the expected total and the transfer resumed.
+    want: the SHA-256 of a pinned file.
     """
     tmp = dest.with_suffix(dest.suffix + ".part")
     t0 = time.time()
@@ -269,7 +322,7 @@ def download(name: str, url: str, dest: Path, attempts: int = 20) -> dict:
     with open(tmp, "rb") as f:
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
-    tmp.replace(dest)
+    place(tmp, dest, h.hexdigest(), want)
     return {
         "url": url,
         "sha256": h.hexdigest(),
@@ -282,13 +335,14 @@ def download(name: str, url: str, dest: Path, attempts: int = 20) -> dict:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--force", action="store_true", help="download again even if present")
+    ap.add_argument("--force", action="store_true",
+                    help="download again even if present (never a Census file that is right)")
     ap.add_argument("--only", nargs="*", help="only these file names")
     ap.add_argument("--segments", type=int, default=4,
                     help="parallel range requests for files over 64 MB (1 = single stream)")
     ap.add_argument("--pinned-only", action="store_true", help="only the SHA-256-pinned Census files")
     a = ap.parse_args()
-    fetch_pinned(a.force)
+    fetch_pinned(a.only)
     if a.pinned_only:
         return 0
     SOURCES.mkdir(parents=True, exist_ok=True)

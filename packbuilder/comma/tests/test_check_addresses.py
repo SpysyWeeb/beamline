@@ -401,16 +401,29 @@ class SchoolListInput(tw.WeeklyTest):
                 self.assertEqual(list(self.file.parent.iterdir()) if self.file.parent.exists() else [], [])
                 self.assertEqual((rec["ok"], rec["refreshed"], rec["assets"]), (True, [], {}))   # the build goes on
                 self.assertEqual([k.split(" ")[0] for k in rec["kept"]], [name])
+                self.assertIn(said, rec["kept"][0])
                 self.assertIn(said, (weekly.LOGS / f"fetch-{name}.log").read_text())
 
-    def test_a_school_list_the_store_holds_is_not_fetched_again(self):
+    def store_the_list(self):
+        """The store holds the list, and the machine is a fresh one."""
         self.file.parent.mkdir(parents=True)
         self.file.write_bytes(LIST_BYTES)
         idx = self.store.index()
         dest = weekly.DATA / "store-tmp" / "made"
         assets = weekly.export_inputs([self.item], idx, dest)
         weekly.put_inputs(self.store, [(dest, assets, set(assets))], idx)
-        shutil.rmtree(self.file.parent)                                          # a fresh machine
+        shutil.rmtree(self.file.parent)
+
+    def test_a_damaged_school_list_in_the_store_is_fetched_again(self):
+        self.store_the_list()
+        (self.tmp / "store" / self.item["name"]).write_bytes(LIST_BYTES[:-5])
+        rec = self.inputs()
+        self.assertEqual(self.calls, [f"fetch-{self.item['name']}"])
+        self.assertEqual(self.file.read_bytes(), LIST_BYTES)
+        self.assertEqual(sorted(rec["assets"]), [self.item["name"]])             # handed on, so saved over the damaged one
+
+    def test_a_school_list_the_store_holds_is_not_fetched_again(self):
+        self.store_the_list()
         rec = self.inputs()
         self.assertEqual((self.calls, self.requests), ([], []))
         self.assertEqual(self.file.read_bytes(), LIST_BYTES)                     # restored from the store
