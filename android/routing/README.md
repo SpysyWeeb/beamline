@@ -10,7 +10,7 @@ measurements and the reasons behind each choice: `docs/experiments/09-routing-on
 | `:routing:banner` | The banner model: a pure function from a route to one banner per maneuver (main instruction with display-ready road names, following turn, lane row), rules from `banner.json`. Makes no distance text (`:core:units` does). | Kotlin/JVM |
 | `:routing:packs` | Install, update and remove per-state routing packs in the one `routing.tar` the engine loads (rules of `packbuilder/routing/packs.py`, tar layout). | Kotlin/JVM |
 | `:routing:valhalla` | `ValhallaEngine`: valhalla-mobile 0.6.4 behind `RoutingEngine`, opened from a config file. | Android library |
-| `:routing:demo` | Demo app `io.github.spysyweeb.beamline.routingdemo`: routes one trip with the four route types and Fastest with each option, and draws them on the PA map pack. Its androidTest holds the on-device checks and measurements (`DeviceRoutingTest`: presets format 2 and the old 126 plans against pyvalhalla). | Android app |
+| `:routing:demo` | Demo app `io.github.spysyweeb.beamline.routingdemo`: routes one trip with the three route types and Fastest with each option, and draws them on the PA map pack. Its androidTest holds the on-device checks and measurements (`DeviceRoutingTest`: presets format 2 and the old 126 plans against pyvalhalla). | Android app |
 
 Screens and the later Android Auto screen only display what these produce. `:routing:valhalla` is
 the only module with native code.
@@ -43,7 +43,7 @@ python android/routing/scripts/sync_data.py --device data/routing/device --check
 
 | Source | Copy | Used for |
 |---|---|---|
-| `packbuilder/routing/presets.json` | `core/src/main/resources/io/github/spysyweeb/beamline/routing/presets.json` | format 2: four route types (Eco not offered), the options Avoid highways and Avoid tolls, the default, result checks |
+| `packbuilder/routing/presets.json` | `core/src/main/resources/io/github/spysyweeb/beamline/routing/presets.json` | format 2: three route types (Eco not offered), the options Avoid highways and Avoid tolls, the default, result checks |
 | `packbuilder/routing/device_config.json` | `core/.../device_config.json` | engine settings of the device |
 | `packbuilder/routing/banner.json` | `banner/src/main/resources/io/github/spysyweeb/beamline/routing/banner/banner.json` | banner thresholds and road-name abbreviations |
 | `packbuilder/routing/guidance.json` | `../nav/session/src/main/resources/io/github/spysyweeb/beamline/nav/guidance.json` | the navigation session's thresholds (`--only guidance.json`) |
@@ -126,7 +126,7 @@ Test data (`testdata/`, committed): `banner_cases.json` and `reference/`, record
 | File | What |
 |---|---|
 | `reference/trips.json`, `reference/recordings.json.gz` | the old 126 plans: 21 trips x the six format-1 presets of `reference/presets-format1.json`, their alternates, four motorway-origin trips, the 1x40 matrix (the format-1 presets run by today's route_lib: since batch D the arrival side and the tie check also apply to an alternate a pool picked, so Simpler U4 and its alternates changed) |
-| `reference/plans.json`, `reference/recordings-plans.json.gz` | presets format 2: 21 trips x {fastest, simpler, eco} x {none, highways, tolls, both} (Shortest left in batch D), and the cases of 2.11 (Carlisle to King of Prussia, the Turnpike and I-90 destinations, a start on the Turnpike, the C1 routing fix, batch D's Erie to Butler and Erie to Center Township, batch E's lot cases); `route_index` names a pool's alternate; under `sheet` the route sheet's cards for the 21 trips x the four option sets and for the cases that run both types; the new file holds only requests the format-1 one lacks |
+| `reference/plans.json`, `reference/recordings-plans.json.gz` | presets format 2: 21 trips x {fastest, simpler, eco} x {none, highways, tolls, both} (Shortest left in batch D), and the cases of 2.11 (Carlisle to King of Prussia, the Turnpike and I-90 destinations, a start on the Turnpike, the C1 routing fix, batch D's Erie to Butler and Erie to Center Township, batch E's lot cases); `real_turns` counts a route's real turns; `route_index` names a pool's alternate; under `sheet` the route sheet's cards for the 21 trips x the four option sets and for the cases that run both types; the new file holds only requests the format-1 one lacks |
 | `reference/banner-routes.json.gz`, `exit24-osrm.json`, `reorder.json`, `errors.json` | banner trips, the exit 24 trip in OSRM form, an 8-stop matrix, failing requests |
 | `nav/exit24.json` | the golden trace of the exit 24 drive (`:nav:session`, `Exit24DriveTest`) |
 | `nav/session-recordings.json.gz` | the session tests' other engine answers (`scripts/record_session.py`) |
@@ -138,9 +138,15 @@ flag, so a run never overwrites another run's output under `data/`; in a paralle
 
 `reference_routes.py --replay --only sheet` needs no engine and no device folder: it plans every row of
 `plans.json` again from the recordings, stops when a row differs or a request is not recorded, and rewrites
-only the key `sheet`. `RoutePlanner.planSheet` plans the route sheet's two cards from one set of routes
-(`presets.json` `sheet`; `route_lib.run_sheet`); `PlansReferenceTest` compares both planners on the 21 trips x
-4 option sets and the cases that run both types.
+only the key `sheet`. `reference_routes.py --replay --rewrite-simpler --only simpler sheet` is for a change
+of the rule Simpler picks with (its pool and requests as they were): it stops when a row of another type
+differs or a request is not recorded, writes Simpler's rows and the key `sheet` anew and prints the rows
+that moved. A run with an engine records both with `plans`.
+
+`RoutePlanner.planSheet` plans the route sheet's two cards from one set of routes (`presets.json` `sheet`;
+`route_lib.run_sheet`). Simpler counts real turns (`select` `min_turns`, `Route.realTurnCount`; the rule
+`min_maneuvers`, `Route.turnCount`, stays valid). `PlansReferenceTest` compares both planners on the 21
+trips x 4 option sets and the cases that run both types.
 
 ## On a device
 

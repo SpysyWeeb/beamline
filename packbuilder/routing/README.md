@@ -183,8 +183,10 @@ for those modules and remove the stand-ins afterwards. `test_routing.py` needs t
 
 ## Data files (rules live here, not in code)
 
-- `presets.json`: the six route presets as Valhalla `auto` costing options
-  (or a candidate pool with a select rule, or a fallback with a condition),
+- `presets.json`: the three route types (Eco not offered) and the two
+  options as Valhalla `auto` costing options (or a candidate pool with a
+  select rule: `min_turns`, `min_maneuvers` or `min_distance`; or a
+  fallback with a condition),
   with the tuning notes, the engine settings they need (`requires_config`)
   and the app-side result checks (`checks`, e.g. warn when a route end is
   more than 1 km from the requested point). `route_lib.validate_preset`
@@ -196,12 +198,16 @@ for those modules and remove the stand-ins afterwards. `test_routing.py` needs t
   (Fastest). The end of each stop is decided once, with the `least_time`
   type and the driver's options, and the pool is asked once, to those ends.
   Fastest is the quickest route of the set. Simpler is the route with the
-  fewest instructions among those within its type's time limit, and it is a
-  card of its own only when it has fewer instructions than Fastest;
-  otherwise one card carries both names. When no request of the pool finds a
-  route, or when its quickest route uses more of an avoided road than
-  `fallback_when` allows and the fallback pool's quickest uses less, both
-  cards come from the fallback pool. Simpler never uses more of an avoided
+  fewest real turns among those within its type's time limit (equal ones:
+  the quicker, then the first asked), and it is a card of its own only when
+  it has fewer real turns than Fastest; otherwise one card carries both
+  names. What is counted is the select rule of the `set_of` type:
+  `min_turns` counts real turns (right, left, sharp right or left, U-turn,
+  entering a roundabout: `route_lib.REAL_TURN_TYPES`), `min_maneuvers` every
+  guidance instruction but the start and the arrival. When no request of
+  the pool finds a route, or when its quickest route uses more of an avoided
+  road than `fallback_when` allows and the fallback pool's quickest uses
+  less, both cards come from the fallback pool. Simpler never uses more of an avoided
   road that has such a limit than the limit or than Fastest, whichever is
   more. `route_lib.validate_preset_file` requires the block, and refuses an
   offered type that is neither of the two.

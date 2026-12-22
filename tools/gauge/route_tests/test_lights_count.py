@@ -249,6 +249,7 @@ class Run(unittest.TestCase):
     EDGES = [edge(1, node=True, junction="both"), edge(2)]
 
     def setUp(self):
+        (REPO / "data").mkdir(exist_ok=True)
         self.dir = Path(tempfile.mkdtemp(prefix="lights-count-test-", dir=REPO / "data"))
         self.addCleanup(shutil.rmtree, self.dir)
 

@@ -80,6 +80,7 @@ class Roads(P.FakeActor):
 
 class Gauge(unittest.TestCase):
     def setUp(self):
+        (REPO / "data").mkdir(exist_ok=True)
         self.dir = Path(tempfile.mkdtemp(prefix="ends-gauge-test-", dir=REPO / "data"))
         self.addCleanup(shutil.rmtree, self.dir)
 

@@ -529,7 +529,7 @@ internal class SessionCore(
     /**
      * Item 47: the trip the other way round before guidance ([NavIntent.SwapEnds]). A trip from the
      * current position ends at that position as it is now ([swappedPosition], so a second swap starts
-     * from the current position again); the stops between are reversed; every type is planned again.
+     * from the current position again); the stops between are reversed; the route sheet is planned again (P2).
      */
     private fun swapEnds() {
         if (st.phase != Phase.PLANNING && st.phase != Phase.CHOOSING) return
@@ -603,7 +603,7 @@ internal class SessionCore(
     /**
      * A change of the stops (C1): refused for reached stops and above planning.max_stops stops not
      * reached (TOO_MANY_STOPS; audit F38: a reached stop is no longer planned, so it does not count);
-     * before guidance a re-plan of every offered type (C2), during guidance a re-plan from the car
+     * before guidance a new plan of the route sheet (C2, P2), during guidance a re-plan from the car
      * with the trip's type (C3).
      */
     private fun changeStops(change: (List<TripStop>) -> List<TripStop>?) {
@@ -885,7 +885,7 @@ internal class SessionCore(
     /**
      * Item 51 (rule C8): the route the trip would have with [place] added where AddStop without an index puts
      * it, planned once with the trip's type: from the car (the trip's decided ends) while guiding, before
-     * guidance as C2's first request would be. Null ends the look. The trip itself does not change.
+     * guidance from the stops a new plan would get (P2). Null ends the look. The trip itself does not change.
      */
     private fun previewStop(place: Place?) {
         previewJob?.cancel()
@@ -921,7 +921,7 @@ internal class SessionCore(
             val p = st.stopPreview
             if (p != null && p.place == place && p.busy) st = st.copy(stopPreview = StopPreview(place, null, null, busy = false, problem = engineProblem()))
         }) {
-            // before guidance the stops are built as runPlanning's first request: a point of interest by its door
+            // before guidance the stops are built as runPlanning builds them: a point of interest by its door
             if (!guiding0) learnDoors(next.map { it.place })
             val (stops, preset) = batch {
                 if (!fits()) {

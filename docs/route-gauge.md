@@ -4,7 +4,7 @@ Two gauges and a count plan trips with the project's Python planner on real road
 ends gauge and the count of lights, each in its own section at the end.
 
 The route sheet shows one card per route. "Fastest" is the quickest route of the set the planner asked, "Simpler" is
-a card of its own only when it has fewer instructions, and one card carries both names otherwise. The gauge counts
+a card of its own only when it has fewer real turns, and one card carries both names otherwise. The gauge counts
 how often those names are true. It plans a list of trips with the project's Python planner
 (`packbuilder/routing/route_lib.py`) on real road data and builds the cards with the planner's own rule for the sheet.
 
@@ -47,7 +47,7 @@ too. The address gauge's own tests (`tools/gauge/tests`) are apart from them and
 
 **The cards.** The planner's own rule for the route sheet (`route_lib.run_sheet`): the end is decided once, Simpler's
 requests are asked once to that end, Fastest is the quickest of those routes, and Simpler is a card of its own only
-when it has fewer instructions; otherwise one card carries both names. For the counts, two routes are the same when
+when it has fewer real turns; otherwise one card carries both names. For the counts, two routes are the same when
 their lengths are within 1 m, their times within 0.5 s and their shapes have the same number of points. A destination
 of the public list is planned as a point of interest (it may end in the place's own lot); the list holds no address
 line and no front door, so the end can differ from the one the app picks for a search result.
@@ -68,16 +68,18 @@ instructions that are a right or left turn, a sharp turn, a U-turn or a roundabo
 | `one_card`, `two_cards` | planned trips | how many cards the sheet shows |
 | A | trips with a card named Fastest | that card shows more minutes than another card |
 | B | trips with a card named Fastest | its route is not the quickest of the set |
-| C | trips with a Fastest card and a Simpler card | Simpler does not have fewer instructions than Fastest |
+| C | trips with a Fastest card and a Simpler card | Simpler does not have fewer instructions than Fastest (it can still save a real turn) |
 | D | the same | Simpler has more real turns than Fastest |
 | `E_instruction` | the same | Simpler saves exactly one instruction |
 | `E_turn` | the same | Simpler saves exactly one real turn |
 | `behind_quickest_s` | trips with a card named Fastest | seconds between its route and the quickest of the set: the middle, the middle of the B trips, the largest |
 | `plan_ms` | planned trips | time to plan all the cards of a trip on the PC: the middle and the worst tenth |
 
-A to D are faults of the names; E says how little a second card can offer. With the present rule A, B and C
-must be 0: another number means that the planner no longer follows it. Every share is written with its count and
-the number of trips it is a share of.
+A, B and D are faults of the names; E says how little a second card can offer. With the present rule A, B and D
+must be 0: another number means that the planner no longer follows it. C is no fault: the planner counts real turns, so
+a Simpler card with fewer turns can have as many instructions as Fastest or more (a keep, an exit or a new road name is
+an instruction and no turn), and C says how often that is so. Every share is written with its count and the number of
+trips it is a share of.
 
 ## The public list
 
