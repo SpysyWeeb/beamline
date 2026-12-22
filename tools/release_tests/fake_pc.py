@@ -33,7 +33,7 @@ def job(name: str, conclusion: str | None = "success", steps: list[tuple[str, st
 
 
 def green_run() -> dict:
-    return {"id": 1, "status": "completed", "jobs": [job("scans"), job("tests", steps=[("Unit tests", "success")])]}
+    return {"id": 1, "status": "completed", "jobs": [job("scans"), job("tests", steps=[("Unit tests", "success")]), job("python-tests")]}
 
 
 class FakePc:

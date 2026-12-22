@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from .outside import GH_REPO, Refused, ask_github
 
 WORKFLOW = "checks.yml"
-REQUIRED = ("scans", "tests")
+REQUIRED = ("scans", "tests", "python-tests")
 # A tests job that skipped this step is green on GitHub but has tested nothing.
 TESTS_STEP = "Unit tests"
 POLL_S = 20

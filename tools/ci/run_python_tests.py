@@ -28,6 +28,7 @@ TESTS = {
     "android/scripts/phone/test_phone.py": "",
     "packbuilder/addresses/tests/test_addrlib.py": "numpy shapely",
     "packbuilder/addresses/tests/test_centroid.py": "numpy osmium shapely shapefile",
+    "packbuilder/addresses/tests/test_point_fetch.py": "",
     "packbuilder/addresses/tests/test_states.py": "",
     "packbuilder/addresses/tests/test_towns.py": "numpy osmium shapely shapefile",
     "packbuilder/catalog/tests/test_catalog.py": "",
@@ -49,6 +50,7 @@ TESTS = {
     "packbuilder/pack/tests/test_assemble.py": "",
     "packbuilder/routing/test_driveways.py": "osmium",
     "packbuilder/routing/test_presets.py": "psutil valhalla",
+    "packbuilder/routing/tests/test_build_faults.py": "",
     "packbuilder/routing/tests/test_build_steps.py": "",
     "packbuilder/routing/tests/test_graph_states.py": "",
     "packbuilder/search/tests/test_boundary_rebuild.py": "numpy shapely",
@@ -58,6 +60,7 @@ TESTS = {
     "packbuilder/search/tests/test_lines.py": "",
     "packbuilder/search/tests/test_meta_bbox.py": "",
     "packbuilder/search/tests/test_no_county.py": "numpy shapely",
+    "packbuilder/search/tests/test_saved_places.py": "",
     "packbuilder/search/tests/test_signals.py": "",
     "packbuilder/search/tests/test_state_table.py": "",
     "packbuilder/search/tests/test_table_box.py": "",
@@ -82,7 +85,6 @@ NEEDS_DATA = (
 
 LEFT_OUT = {
     "packbuilder/routing/test_routing.py": "it checks built routing packs, not the code; run it by hand after a build",
-    "packbuilder/search/tests/test_saved_places.py": "it is written for pytest, which nothing else here needs",
 }
 
 FILE_LIMIT_S = 300  # the slowest file takes about half a minute; the job on GitHub has 20 minutes for all of them

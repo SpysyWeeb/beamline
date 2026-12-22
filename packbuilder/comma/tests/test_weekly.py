@@ -3276,7 +3276,9 @@ class StepTimeLimit(WeeklyTest):
 
     def test_a_step_within_its_limit_is_untouched(self):
         run = {}
-        rc = quiet(weekly.step, run, "comma-quick", [sys.executable, "-c", "print('done')"], None, False, 60)
+        # it lives a second, so that its memory is read at least once (every half second, from another thread)
+        lives_a_second = "import time; print('done', flush=True); time.sleep(1)"
+        rc = quiet(weekly.step, run, "comma-quick", [sys.executable, "-c", lives_a_second], None, False, 60)
         self.assertEqual(rc, 0)
         self.assertNotIn("timed_out", run["steps"]["comma-quick"])
         self.assertIn("done", (weekly.LOGS / "comma-quick.log").read_text(encoding="utf-8"))

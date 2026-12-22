@@ -179,8 +179,10 @@ class CatalogTests(unittest.TestCase):
         f.unlink()  # a hard link to the input pack: replace it, never write through it
         f.write_bytes(bytes(data))
         s = self.serve()
+        s.httpd.daemon_threads = False  # so that close() waits for the end of every request
         with self.assertRaises(catalog_client.Damaged):
             self.get(s, self.tmp / "got")
+        s.close()  # the server notes a request only after the client has all of the answer
         self.assertEqual(2, len([r for r in s.opts.log if r["path"].endswith("/map.pmtiles")]))
 
     def test_redirects_off_the_local_server_are_refused(self):

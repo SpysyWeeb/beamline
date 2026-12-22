@@ -72,19 +72,25 @@ class TheWholeWay(OnAPretendPc):
 
 class RedChecks(OnAPretendPc):
     def test_a_red_scan_on_github_stops_the_release_before_the_build(self):
-        self.pc.runs = [{"id": 1, "status": "completed", "jobs": [job("scans", "failure"), job("tests")]}]
+        self.pc.runs = [{"id": 1, "status": "completed", "jobs": [job("scans", "failure"), job("tests"), job("python-tests")]}]
         self.refused("GitHub check `scans` is red: https://example.org/job/scans", "--publish")
 
+    def test_a_job_that_is_missing_stops_the_release(self):
+        for name in ("scans", "tests", "python-tests"):
+            with self.subTest(name):
+                self.pc.runs = [{**green_run(), "jobs": [j for j in green_run()["jobs"] if j["name"] != name]}]
+                self.refused(f"GitHub check `{name}` never ran on this commit", "--publish")
+
     def test_tests_that_never_ran_stop_the_release(self):
-        self.pc.runs = [{"id": 1, "status": "completed", "jobs": [job("scans"), job("tests", "skipped")]}]
+        self.pc.runs = [{"id": 1, "status": "completed", "jobs": [job("scans"), job("tests", "skipped"), job("python-tests")]}]
         self.refused("GitHub check `tests` never ran on this commit", "--publish")
 
     def test_a_green_tests_job_that_skipped_the_tests_does_not_count(self):
-        self.pc.runs = [{"id": 1, "status": "completed", "jobs": [job("scans"), job("tests", steps=[("Unit tests", "skipped")])]}]
+        self.pc.runs = [{"id": 1, "status": "completed", "jobs": [job("scans"), job("tests", steps=[("Unit tests", "skipped")]), job("python-tests")]}]
         self.refused("GitHub check `tests` never ran on this commit", "--publish")
 
     def test_green_tests_of_another_run_of_the_commit_count(self):
-        self.pc.runs = [{"id": 1, "status": "completed", "jobs": [job("scans"), job("tests", "cancelled")]},
+        self.pc.runs = [{"id": 1, "status": "completed", "jobs": [job("scans"), job("tests", "cancelled"), job("python-tests")]},
                         {"id": 2, "status": "completed", "jobs": [job("scans", "skipped"), job("tests")]}]
         self.assertEqual(0, self.pc.release("--publish"), self.pc.printed)
 
@@ -146,7 +152,7 @@ class RedChecks(OnAPretendPc):
         self.assertEqual(5, len(self.pc.called(sys.executable)))
 
     def test_a_written_reason_goes_on_and_is_printed_and_kept(self):
-        self.pc.runs = [{"id": 1, "status": "completed", "jobs": [job("scans", "failure"), job("tests")]}]
+        self.pc.runs = [{"id": 1, "status": "completed", "jobs": [job("scans", "failure"), job("tests"), job("python-tests")]}]
         self.assertEqual(0, self.pc.release("--publish", "--despite-checks", "a made-up address in a test"), self.pc.printed)
         self.assertIn("a made-up address in a test", self.pc.printed)
         kept = json.loads((self.pc.out / "checks.json").read_text())
