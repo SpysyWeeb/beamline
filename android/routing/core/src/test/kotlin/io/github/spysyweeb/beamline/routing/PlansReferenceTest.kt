@@ -14,6 +14,8 @@ import io.github.spysyweeb.beamline.routing.planner.RoutePlanner
 import io.github.spysyweeb.beamline.routing.planner.RouteWarning
 import io.github.spysyweeb.beamline.routing.planner.SheetResult
 import io.github.spysyweeb.beamline.routing.preset.PresetSet
+import io.github.spysyweeb.beamline.routing.preset.resourceText
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.double
@@ -264,6 +266,14 @@ class PlansReferenceTest {
         assertEquals(6, center.candidatesConsidered, "4 candidates, the first with 2 alternates")
     }
 
+    /** presets.json with every_request.tie_check.door_walk_m_per_s taken out. */
+    private fun presetsWithoutDoorWalk(): String {
+        val file = Json.parseToJsonElement(resourceText("presets.json")).jsonObject
+        val every = file["every_request"]!!.jsonObject
+        val tie = JsonObject(every["tie_check"]!!.jsonObject - "door_walk_m_per_s")
+        return JsonObject(file + ("every_request" to JsonObject(every + ("tie_check" to tie)))).toString()
+    }
+
     /** Item 28 (docs/next-round.md): a large store's route ends at the lane by its door, not behind the building. */
     @Test
     fun `a large store ends at the lane by its front door`() {
@@ -282,6 +292,12 @@ class PlansReferenceTest {
         val rule = presets.everyRequest.tieCheck!!
         assertEquals(1.4, rule.doorWalkMPerS)
         assertEquals(TieCheckResult.KEPT, walk.tieCheck)
+        // the walk is what keeps that lot: the same plan with door_walk_m_per_s taken out ends on the street, far from the door
+        val noWalk = RoutePlanner(engine, PresetSet.parse(presetsWithoutDoorWalk()))
+        val street = noWalk.plan(RouteRequest(case("door_walk", "fastest/none").first), presets.compose("fastest", emptySet())) as PlanResult.Ok
+        assertEquals(StopEnd.STREET, street.ends.last().end, "door_walk without the walk rule")
+        assertEquals(TieCheckResult.UNTIED, street.tieCheck)
+        assertTrue(Geo.distanceM(lastPoint(street), door("door_walk")) > 200.0, "${Geo.distanceM(lastPoint(street), door("door_walk"))} m")
         // without the door (an older pack): as before, the lane nearest to the middle of the roof, behind the building
         val (stops, _) = case("door_parking", "fastest/none")
         val old = planCase("door_none", "fastest/none")

@@ -30,6 +30,10 @@ packbuilder/routing/packs.py (PA+OH tar, device valhalla.json) and records, as t
 
 The app's request is route_lib.request() plus "turn_lanes": true (lanes do not change the route).
 
+The files in the repository were recorded on the Pennsylvania and Ohio road build 261210-pa-oh-v3.9.1-b32049
+(each file's "meta" names it). Answers of two road builds are never mixed: on another build, record every step anew,
+the session's recordings too (record_session.py).
+
 Usage, from the repo root, with the routing venv (Python 3.12, pyvalhalla 3.9.1), on the device
 folder that packbuilder/routing/packs.py wrote (report 01; in a worktree without data/, point
 --device at the checkout that has it):
@@ -124,11 +128,12 @@ WALMART_DOWNS = {"lat": 42.0520658, "lon": -80.0798629, "_street": "Downs Drive"
 ELM_NW = {"lat": 42.14274, "lon": -80.067754}
 WALMART_ELM = {"lat": 42.122977, "lon": -80.0411089, "_street": "Elm Street", "_poi": True,
                "_door": {"lat": 42.1225111, "lon": -80.0416271}}
-# The same on Buffalo Road from the south-east: the way to the lane by the door is 97 s longer than the route
-# to Buffalo Road, which ends 224 m from the door; the walk saved allows it (tie_check.door_walk_m_per_s).
-WALMART_BUFFALO = {"lat": 42.1594394, "lon": -79.9680847, "_street": "Buffalo Road", "_poi": True,
-                   "_door": {"lat": 42.1590627, "lon": -79.9685117}}
-BUFFALO_SE = {"lat": 42.139676, "lon": -79.941422}
+# A third one, on South Main Avenue in Taylor, from the middle of Scranton: the way to the lane by the door is 159 s
+# longer than the route to South Main Avenue, which ends 221 m from the door; the walk saved allows up to 244 s
+# (tie_check.door_walk_m_per_s).
+SCRANTON = {"lat": 41.408687, "lon": -75.662129}
+WALMART_TAYLOR = {"lat": 41.3955309, "lon": -75.6861081, "_street": "South Main Avenue", "_poi": True,
+                  "_door": {"lat": 41.3958151, "lon": -75.686681}}
 BOTH = [("fastest", "none"), ("simpler", "none")]
 # id -> (stops, [(type, option set key)], what 2.11 says)
 PLAN_CASES = {
@@ -184,8 +189,8 @@ PLAN_CASES = {
     "entrance_other": ([ELM_NW, WALMART_ELM], BOTH,
                        "two ways into one lot: the engine's own choice is 15 s slower by the clock than the other way in "
                        "and costs it hardly less, so the plan leaves that way in out (item 35)"),
-    "door_walk": ([BUFFALO_SE, WALMART_BUFFALO], BOTH,
-                  "a large store whose lot route is 97 s longer than its street end, 224 m from the door: the walk "
+    "door_walk": ([SCRANTON, WALMART_TAYLOR], BOTH,
+                  "a large store whose lot route is 159 s longer than its street end, 221 m from the door: the walk "
                   "saved allows it, the route ends by the door (item 28)"),
     "door_none": ([WEST_26, {k: v for k, v in WALMART_DOWNS.items() if k != "_door"}], [("fastest", "none")],
                   "the same store without its door (a pack built before 2026-11-21): as 0.1.13, the lane nearest to "
@@ -429,6 +434,12 @@ def run_plans(actor, log: list, timings: dict) -> dict:
         for tid, key in runs:
             row[f"{tid}/{key}"] = plan_summary(R.run_preset(rec, stops, R.compose(tid, OPTION_SETS[key], pf)))
         out["cases"][cid] = row
+    # door_walk once more with the walk rule taken out: only its requests are recorded (PlansReferenceTest shows
+    # that this plan ends on the street)
+    tie = R.every_request()["tie_check"]
+    speed = tie.pop("door_walk_m_per_s")
+    R.run_preset(rec, PLAN_CASES["door_walk"][0], R.compose("fastest", (), pf))
+    tie["door_walk_m_per_s"] = speed
     return out
 
 

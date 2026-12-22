@@ -44,8 +44,8 @@
     "ok": true
    }, 
    "U4": {
-    "time_s": 739.2, 
-    "length_km": 12.242, 
+    "time_s": 741.0, 
+    "length_km": 12.241, 
     "legs": 1, 
     "maneuvers": 9, 
     "maneuvers_total": 11, 
@@ -72,7 +72,7 @@
     "ok": true
    }, 
    "R1": {
-    "time_s": 1214.8, 
+    "time_s": 1205.3, 
     "length_km": 23.135, 
     "legs": 1, 
     "maneuvers": 8, 
@@ -156,13 +156,13 @@
     "ok": true
    }, 
    "T1": {
-    "time_s": 16609.0, 
-    "length_km": 491.193, 
+    "time_s": 16609.8, 
+    "length_km": 491.112, 
     "legs": 1, 
-    "maneuvers": 16, 
-    "maneuvers_total": 18, 
-    "highway_km": 486.71, 
-    "toll_km": 461.03, 
+    "maneuvers": 15, 
+    "maneuvers_total": 17, 
+    "highway_km": 486.63, 
+    "toll_km": 460.95, 
     "endpoint_gap_m": [
      80, 
      32
@@ -226,11 +226,11 @@
     "ok": true
    }, 
    "B1": {
-    "time_s": 5868.8, 
-    "length_km": 165.591, 
+    "time_s": 5852.2, 
+    "length_km": 165.435, 
     "legs": 1, 
-    "maneuvers": 15, 
-    "maneuvers_total": 17, 
+    "maneuvers": 13, 
+    "maneuvers_total": 15, 
     "highway_km": 162.73, 
     "toll_km": 0, 
     "endpoint_gap_m": [
@@ -298,8 +298,8 @@
   }, 
   "shortest": {
    "U1": {
-    "time_s": 481.2, 
-    "length_km": 4.956, 
+    "time_s": 524.8, 
+    "length_km": 4.957, 
     "legs": 1, 
     "maneuvers": 4, 
     "maneuvers_total": 6, 
@@ -326,7 +326,7 @@
     "ok": true
    }, 
    "U3": {
-    "time_s": 659.3, 
+    "time_s": 660.1, 
     "length_km": 7.043, 
     "legs": 1, 
     "maneuvers": 7, 
@@ -368,7 +368,7 @@
     "ok": true
    }, 
    "R1": {
-    "time_s": 1580.7, 
+    "time_s": 1571.2, 
     "length_km": 22.532, 
     "legs": 1, 
     "maneuvers": 15, 
@@ -383,7 +383,7 @@
    }, 
    "R2": {
     "time_s": 5184.4, 
-    "length_km": 85.896, 
+    "length_km": 85.895, 
     "legs": 1, 
     "maneuvers": 16, 
     "maneuvers_total": 18, 
@@ -452,8 +452,8 @@
     "ok": true
    }, 
    "T1": {
-    "time_s": 24620.0, 
-    "length_km": 467.789, 
+    "time_s": 24622.3, 
+    "length_km": 467.788, 
     "legs": 1, 
     "maneuvers": 48, 
     "maneuvers_total": 50, 
@@ -522,7 +522,7 @@
     "ok": true
    }, 
    "B1": {
-    "time_s": 8357.3, 
+    "time_s": 8357.9, 
     "length_km": 156.981, 
     "legs": 1, 
     "maneuvers": 18, 
@@ -536,7 +536,7 @@
     "ok": true
    }, 
    "B2": {
-    "time_s": 5152.5, 
+    "time_s": 5152.6, 
     "length_km": 102.945, 
     "legs": 1, 
     "maneuvers": 26, 
@@ -550,7 +550,7 @@
     "ok": true
    }, 
    "B3": {
-    "time_s": 10102.6, 
+    "time_s": 10103.7, 
     "length_km": 200.525, 
     "legs": 1, 
     "maneuvers": 26, 
@@ -564,8 +564,8 @@
     "ok": true
    }, 
    "B4": {
-    "time_s": 9564.9, 
-    "length_km": 193.522, 
+    "time_s": 9570.6, 
+    "length_km": 193.519, 
     "legs": 1, 
     "maneuvers": 25, 
     "maneuvers_total": 27, 
@@ -669,7 +669,7 @@
     "candidates_considered": 5
    }, 
    "R1": {
-    "time_s": 1214.8, 
+    "time_s": 1205.3, 
     "length_km": 23.135, 
     "legs": 1, 
     "maneuvers": 8, 
@@ -744,12 +744,12 @@
     "candidates_considered": 3
    }, 
    "I4": {
-    "time_s": 7627.2, 
-    "length_km": 210.84, 
+    "time_s": 7627.3, 
+    "length_km": 210.842, 
     "legs": 1, 
     "maneuvers": 11, 
     "maneuvers_total": 13, 
-    "highway_km": 203.6, 
+    "highway_km": 203.61, 
     "toll_km": 62.86, 
     "endpoint_gap_m": [
      1, 
@@ -759,13 +759,13 @@
     "candidates_considered": 5
    }, 
    "T1": {
-    "time_s": 16609.0, 
-    "length_km": 491.193, 
+    "time_s": 16609.8, 
+    "length_km": 491.112, 
     "legs": 1, 
-    "maneuvers": 16, 
-    "maneuvers_total": 18, 
-    "highway_km": 486.71, 
-    "toll_km": 461.03, 
+    "maneuvers": 15, 
+    "maneuvers_total": 17, 
+    "highway_km": 486.63, 
+    "toll_km": 460.95, 
     "endpoint_gap_m": [
      80, 
      32
@@ -981,7 +981,7 @@
     "ok": true
    }, 
    "R1": {
-    "time_s": 1214.8, 
+    "time_s": 1205.3, 
     "length_km": 23.135, 
     "legs": 1, 
     "maneuvers": 8, 
@@ -1010,7 +1010,7 @@
    }, 
    "I1": {
     "time_s": 17932.2, 
-    "length_km": 437.823, 
+    "length_km": 437.822, 
     "legs": 1, 
     "maneuvers": 23, 
     "maneuvers_total": 25, 
@@ -1065,13 +1065,13 @@
     "ok": true
    }, 
    "T1": {
-    "time_s": 16609.0, 
-    "length_km": 491.193, 
+    "time_s": 16609.8, 
+    "length_km": 491.112, 
     "legs": 1, 
-    "maneuvers": 16, 
-    "maneuvers_total": 18, 
-    "highway_km": 486.71, 
-    "toll_km": 461.03, 
+    "maneuvers": 15, 
+    "maneuvers_total": 17, 
+    "highway_km": 486.63, 
+    "toll_km": 460.95, 
     "endpoint_gap_m": [
      80, 
      32
@@ -1135,8 +1135,8 @@
     "ok": true
    }, 
    "B1": {
-    "time_s": 5874.9, 
-    "length_km": 164.533, 
+    "time_s": 5877.4, 
+    "length_km": 164.525, 
     "legs": 1, 
     "maneuvers": 13, 
     "maneuvers_total": 15, 
@@ -1207,11 +1207,11 @@
   }, 
   "avoid_highways": {
    "U1": {
-    "time_s": 418.1, 
-    "length_km": 5.173, 
+    "time_s": 505.1, 
+    "length_km": 5.491, 
     "legs": 1, 
-    "maneuvers": 4, 
-    "maneuvers_total": 6, 
+    "maneuvers": 6, 
+    "maneuvers_total": 8, 
     "highway_km": 0, 
     "toll_km": 0, 
     "endpoint_gap_m": [
@@ -1277,7 +1277,7 @@
     "ok": true
    }, 
    "R1": {
-    "time_s": 1646.5, 
+    "time_s": 1637.0, 
     "length_km": 23.804, 
     "legs": 1, 
     "maneuvers": 14, 
@@ -1292,7 +1292,7 @@
    }, 
    "R2": {
     "time_s": 5218.7, 
-    "length_km": 86.412, 
+    "length_km": 86.411, 
     "legs": 1, 
     "maneuvers": 14, 
     "maneuvers_total": 16, 
@@ -1306,7 +1306,7 @@
    }, 
    "I1": {
     "time_s": 24454.2, 
-    "length_km": 513.882, 
+    "length_km": 513.881, 
     "legs": 1, 
     "maneuvers": 27, 
     "maneuvers_total": 29, 
@@ -1319,8 +1319,8 @@
     "ok": true
    }, 
    "I2": {
-    "time_s": 26028.6, 
-    "length_km": 515.787, 
+    "time_s": 26030.9, 
+    "length_km": 515.796, 
     "legs": 1, 
     "maneuvers": 46, 
     "maneuvers_total": 48, 
@@ -1333,7 +1333,7 @@
     "ok": true
    }, 
    "I3": {
-    "time_s": 12290.4, 
+    "time_s": 12292.5, 
     "length_km": 232.333, 
     "legs": 1, 
     "maneuvers": 25, 
@@ -1361,11 +1361,11 @@
     "ok": true
    }, 
    "T1": {
-    "time_s": 25737.4, 
-    "length_km": 492.589, 
+    "time_s": 25748.5, 
+    "length_km": 492.618, 
     "legs": 1, 
-    "maneuvers": 43, 
-    "maneuvers_total": 45, 
+    "maneuvers": 45, 
+    "maneuvers_total": 47, 
     "highway_km": 0, 
     "toll_km": 0, 
     "endpoint_gap_m": [
@@ -1376,7 +1376,7 @@
    }, 
    "T2": {
     "time_s": 10472.1, 
-    "length_km": 181.694, 
+    "length_km": 181.693, 
     "legs": 1, 
     "maneuvers": 28, 
     "maneuvers_total": 30, 
@@ -1431,8 +1431,8 @@
     "ok": true
    }, 
    "B1": {
-    "time_s": 9709.1, 
-    "length_km": 183.56, 
+    "time_s": 9709.2, 
+    "length_km": 183.562, 
     "legs": 1, 
     "maneuvers": 14, 
     "maneuvers_total": 16, 
@@ -1459,8 +1459,8 @@
     "ok": true
    }, 
    "B3": {
-    "time_s": 10969.6, 
-    "length_km": 208.654, 
+    "time_s": 10969.7, 
+    "length_km": 208.655, 
     "legs": 1, 
     "maneuvers": 29, 
     "maneuvers_total": 31, 
@@ -1545,8 +1545,8 @@
     "ok": true
    }, 
    "U4": {
-    "time_s": 739.2, 
-    "length_km": 12.242, 
+    "time_s": 741.0, 
+    "length_km": 12.241, 
     "legs": 1, 
     "maneuvers": 9, 
     "maneuvers_total": 11, 
@@ -1573,7 +1573,7 @@
     "ok": true
    }, 
    "R1": {
-    "time_s": 1214.8, 
+    "time_s": 1205.3, 
     "length_km": 23.135, 
     "legs": 1, 
     "maneuvers": 8, 
@@ -1727,11 +1727,11 @@
     "ok": true
    }, 
    "B1": {
-    "time_s": 5868.8, 
-    "length_km": 165.591, 
+    "time_s": 5852.2, 
+    "length_km": 165.435, 
     "legs": 1, 
-    "maneuvers": 15, 
-    "maneuvers_total": 17, 
+    "maneuvers": 13, 
+    "maneuvers_total": 15, 
     "highway_km": 162.73, 
     "toll_km": 0, 
     "endpoint_gap_m": [
@@ -1808,7 +1808,7 @@
       "legs": 1, 
       "maneuvers": 4, 
       "maneuvers_total": 6, 
-      "highway_km": 0, 
+      "highway_km": 2.93, 
       "toll_km": 0, 
       "endpoint_gap_m": [
        32, 
@@ -1949,7 +1949,7 @@
    "R1": {
     "alternates": [
      {
-      "time_s": 1594.4, 
+      "time_s": 1584.8, 
       "length_km": 31.896, 
       "legs": 1, 
       "maneuvers": 12, 
@@ -1963,12 +1963,12 @@
       "ok": true
      }, 
      {
-      "time_s": 1559.7, 
-      "length_km": 29.554, 
+      "time_s": 1637.0, 
+      "length_km": 23.804, 
       "legs": 1, 
-      "maneuvers": 15, 
-      "maneuvers_total": 17, 
-      "highway_km": 20.99, 
+      "maneuvers": 14, 
+      "maneuvers_total": 16, 
+      "highway_km": 0, 
       "toll_km": 0, 
       "endpoint_gap_m": [
        73, 
@@ -2013,13 +2013,13 @@
    "I1": {
     "alternates": [
      {
-      "time_s": 17474.6, 
-      "length_km": 525.023, 
+      "time_s": 17471.9, 
+      "length_km": 524.936, 
       "legs": 1, 
       "maneuvers": 13, 
       "maneuvers_total": 15, 
-      "highway_km": 515.59, 
-      "toll_km": 345.49, 
+      "highway_km": 515.51, 
+      "toll_km": 345.41, 
       "endpoint_gap_m": [
        2, 
        137
@@ -2244,11 +2244,11 @@
    "B1": {
     "alternates": [
      {
-      "time_s": 6589.0, 
-      "length_km": 168.861, 
+      "time_s": 6572.9, 
+      "length_km": 168.705, 
       "legs": 1, 
-      "maneuvers": 20, 
-      "maneuvers_total": 22, 
+      "maneuvers": 18, 
+      "maneuvers_total": 20, 
       "highway_km": 140.63, 
       "toll_km": 0, 
       "endpoint_gap_m": [
@@ -2308,7 +2308,7 @@
       "ok": true
      }, 
      {
-      "time_s": 8860.2, 
+      "time_s": 8860.3, 
       "length_km": 230.309, 
       "legs": 1, 
       "maneuvers": 26, 
@@ -2359,7 +2359,7 @@
     "alternates": [
      {
       "time_s": 822.7, 
-      "length_km": 15.092, 
+      "length_km": 15.091, 
       "legs": 1, 
       "maneuvers": 2, 
       "maneuvers_total": 4, 
@@ -2397,7 +2397,7 @@
       "legs": 1, 
       "maneuvers": 4, 
       "maneuvers_total": 6, 
-      "highway_km": 0, 
+      "highway_km": 2.68, 
       "toll_km": 0, 
       "endpoint_gap_m": [
        32, 
@@ -2523,7 +2523,7 @@
    "R1": {
     "alternates": [
      {
-      "time_s": 1409.1, 
+      "time_s": 1399.6, 
       "length_km": 22.546, 
       "legs": 1, 
       "maneuvers": 18, 
@@ -2537,7 +2537,7 @@
       "ok": true
      }, 
      {
-      "time_s": 1840.5, 
+      "time_s": 1832.0, 
       "length_km": 22.974, 
       "legs": 1, 
       "maneuvers": 22, 
@@ -2573,8 +2573,8 @@
    "I1": {
     "alternates": [
      {
-      "time_s": 20089.4, 
-      "length_km": 491.883, 
+      "time_s": 20089.3, 
+      "length_km": 491.882, 
       "legs": 1, 
       "maneuvers": 33, 
       "maneuvers_total": 35, 
@@ -2588,7 +2588,7 @@
      }, 
      {
       "time_s": 20821.3, 
-      "length_km": 496.115, 
+      "length_km": 496.114, 
       "legs": 1, 
       "maneuvers": 29, 
       "maneuvers_total": 31, 
@@ -2637,8 +2637,8 @@
    "I3": {
     "alternates": [
      {
-      "time_s": 11959.0, 
-      "length_km": 224.707, 
+      "time_s": 11959.1, 
+      "length_km": 224.708, 
       "legs": 1, 
       "maneuvers": 30, 
       "maneuvers_total": 32, 
@@ -2687,7 +2687,7 @@
    "T1": {
     "alternates": [
      {
-      "time_s": 22937.7, 
+      "time_s": 22940.1, 
       "length_km": 470.929, 
       "legs": 1, 
       "maneuvers": 43, 
@@ -2719,12 +2719,12 @@
    "T2": {
     "alternates": [
      {
-      "time_s": 8483.8, 
-      "length_km": 168.504, 
+      "time_s": 8421.2, 
+      "length_km": 168.153, 
       "legs": 1, 
-      "maneuvers": 16, 
-      "maneuvers_total": 18, 
-      "highway_km": 100.85, 
+      "maneuvers": 15, 
+      "maneuvers_total": 17, 
+      "highway_km": 100.64, 
       "toll_km": 0, 
       "endpoint_gap_m": [
        9, 
@@ -2868,7 +2868,7 @@
    "B3": {
     "alternates": [
      {
-      "time_s": 9036.3, 
+      "time_s": 9037.4, 
       "length_km": 203.603, 
       "legs": 1, 
       "maneuvers": 32, 
@@ -2882,7 +2882,7 @@
       "ok": true
      }, 
      {
-      "time_s": 9562.2, 
+      "time_s": 9563.3, 
       "length_km": 207.545, 
       "legs": 1, 
       "maneuvers": 33, 
@@ -2900,8 +2900,8 @@
    "B4": {
     "alternates": [
      {
-      "time_s": 11541.0, 
-      "length_km": 194.05, 
+      "time_s": 11549.6, 
+      "length_km": 194.047, 
       "legs": 1, 
       "maneuvers": 26, 
       "maneuvers_total": 28, 
@@ -2914,8 +2914,8 @@
       "ok": true
      }, 
      {
-      "time_s": 10675.9, 
-      "length_km": 213.541, 
+      "time_s": 10726.3, 
+      "length_km": 213.542, 
       "legs": 1, 
       "maneuvers": 37, 
       "maneuvers_total": 39, 
@@ -2971,7 +2971,7 @@
       "legs": 1, 
       "maneuvers": 4, 
       "maneuvers_total": 6, 
-      "highway_km": 0, 
+      "highway_km": 2.93, 
       "toll_km": 0, 
       "endpoint_gap_m": [
        32, 
@@ -3048,8 +3048,8 @@
    "U4": {
     "alternates": [
      {
-      "time_s": 739.2, 
-      "length_km": 12.242, 
+      "time_s": 741.0, 
+      "length_km": 12.241, 
       "legs": 1, 
       "maneuvers": 9, 
       "maneuvers_total": 11, 
@@ -3112,7 +3112,7 @@
    "R1": {
     "alternates": [
      {
-      "time_s": 1594.4, 
+      "time_s": 1584.8, 
       "length_km": 31.896, 
       "legs": 1, 
       "maneuvers": 12, 
@@ -3126,12 +3126,12 @@
       "ok": true
      }, 
      {
-      "time_s": 1559.7, 
-      "length_km": 29.554, 
+      "time_s": 1637.0, 
+      "length_km": 23.804, 
       "legs": 1, 
-      "maneuvers": 15, 
-      "maneuvers_total": 17, 
-      "highway_km": 20.99, 
+      "maneuvers": 14, 
+      "maneuvers_total": 16, 
+      "highway_km": 0, 
       "toll_km": 0, 
       "endpoint_gap_m": [
        73, 
@@ -3190,13 +3190,13 @@
       "ok": true
      }, 
      {
-      "time_s": 17474.6, 
-      "length_km": 525.023, 
+      "time_s": 17471.9, 
+      "length_km": 524.936, 
       "legs": 1, 
       "maneuvers": 13, 
       "maneuvers_total": 15, 
-      "highway_km": 515.59, 
-      "toll_km": 345.49, 
+      "highway_km": 515.51, 
+      "toll_km": 345.41, 
       "endpoint_gap_m": [
        2, 
        137
@@ -3422,11 +3422,11 @@
    "B1": {
     "alternates": [
      {
-      "time_s": 5868.8, 
-      "length_km": 165.591, 
+      "time_s": 5852.2, 
+      "length_km": 165.435, 
       "legs": 1, 
-      "maneuvers": 15, 
-      "maneuvers_total": 17, 
+      "maneuvers": 13, 
+      "maneuvers_total": 15, 
       "highway_km": 162.73, 
       "toll_km": 0, 
       "endpoint_gap_m": [
@@ -3436,11 +3436,11 @@
       "ok": true
      }, 
      {
-      "time_s": 6589.0, 
-      "length_km": 168.861, 
+      "time_s": 6572.9, 
+      "length_km": 168.705, 
       "legs": 1, 
-      "maneuvers": 20, 
-      "maneuvers_total": 22, 
+      "maneuvers": 18, 
+      "maneuvers_total": 20, 
       "highway_km": 140.63, 
       "toll_km": 0, 
       "endpoint_gap_m": [
@@ -3500,7 +3500,7 @@
       "ok": true
      }, 
      {
-      "time_s": 8860.2, 
+      "time_s": 8860.3, 
       "length_km": 230.309, 
       "legs": 1, 
       "maneuvers": 26, 
@@ -3551,7 +3551,7 @@
     "alternates": [
      {
       "time_s": 822.7, 
-      "length_km": 15.092, 
+      "length_km": 15.091, 
       "legs": 1, 
       "maneuvers": 2, 
       "maneuvers_total": 4, 
@@ -3589,7 +3589,7 @@
       "legs": 1, 
       "maneuvers": 4, 
       "maneuvers_total": 6, 
-      "highway_km": 0, 
+      "highway_km": 2.93, 
       "toll_km": 0, 
       "endpoint_gap_m": [
        32, 
@@ -3744,7 +3744,7 @@
    "R1": {
     "alternates": [
      {
-      "time_s": 1646.5, 
+      "time_s": 1637.0, 
       "length_km": 23.804, 
       "legs": 1, 
       "maneuvers": 14, 
@@ -3758,7 +3758,7 @@
       "ok": true
      }, 
      {
-      "time_s": 1501.4, 
+      "time_s": 1491.9, 
       "length_km": 23.427, 
       "legs": 1, 
       "maneuvers": 12, 
@@ -3822,13 +3822,13 @@
       "ok": true
      }, 
      {
-      "time_s": 17471.3, 
-      "length_km": 524.281, 
+      "time_s": 17468.5, 
+      "length_km": 524.194, 
       "legs": 1, 
       "maneuvers": 13, 
       "maneuvers_total": 15, 
-      "highway_km": 512.24, 
-      "toll_km": 345.49, 
+      "highway_km": 512.15, 
+      "toll_km": 345.41, 
       "endpoint_gap_m": [
        2, 
        137
@@ -3889,11 +3889,11 @@
       "ok": true
      }, 
      {
-      "time_s": 9727.0, 
-      "length_km": 208.425, 
+      "time_s": 9675.6, 
+      "length_km": 211.334, 
       "legs": 1, 
-      "maneuvers": 26, 
-      "maneuvers_total": 28, 
+      "maneuvers": 20, 
+      "maneuvers_total": 22, 
       "highway_km": 62.58, 
       "toll_km": 0, 
       "endpoint_gap_m": [
@@ -4053,8 +4053,8 @@
    "B1": {
     "alternates": [
      {
-      "time_s": 6619.0, 
-      "length_km": 169.74, 
+      "time_s": 6622.1, 
+      "length_km": 169.732, 
       "legs": 1, 
       "maneuvers": 17, 
       "maneuvers_total": 19, 
@@ -4067,8 +4067,8 @@
       "ok": true
      }, 
      {
-      "time_s": 7905.3, 
-      "length_km": 189.912, 
+      "time_s": 7908.0, 
+      "length_km": 189.906, 
       "legs": 1, 
       "maneuvers": 23, 
       "maneuvers_total": 25, 
@@ -4085,7 +4085,7 @@
    "B2": {
     "alternates": [
      {
-      "time_s": 4945.3, 
+      "time_s": 4945.4, 
       "length_km": 103.593, 
       "legs": 1, 
       "maneuvers": 27, 
@@ -4117,7 +4117,7 @@
    "B3": {
     "alternates": [
      {
-      "time_s": 8666.0, 
+      "time_s": 8667.1, 
       "length_km": 210.513, 
       "legs": 1, 
       "maneuvers": 23, 
@@ -4131,7 +4131,7 @@
       "ok": true
      }, 
      {
-      "time_s": 10120.3, 
+      "time_s": 10121.4, 
       "length_km": 200.561, 
       "legs": 1, 
       "maneuvers": 20, 
@@ -4182,7 +4182,7 @@
     "alternates": [
      {
       "time_s": 822.7, 
-      "length_km": 15.092, 
+      "length_km": 15.091, 
       "legs": 1, 
       "maneuvers": 2, 
       "maneuvers_total": 4, 
@@ -4195,11 +4195,11 @@
       "ok": true
      }, 
      {
-      "time_s": 824.7, 
-      "length_km": 15.711, 
+      "time_s": 801.2, 
+      "length_km": 16.266, 
       "legs": 1, 
-      "maneuvers": 9, 
-      "maneuvers_total": 11, 
+      "maneuvers": 8, 
+      "maneuvers_total": 10, 
       "highway_km": 0, 
       "toll_km": 0, 
       "endpoint_gap_m": [
@@ -4215,11 +4215,11 @@
    "U1": {
     "alternates": [
      {
-      "time_s": 505.1, 
-      "length_km": 5.491, 
+      "time_s": 540.5, 
+      "length_km": 5.282, 
       "legs": 1, 
-      "maneuvers": 6, 
-      "maneuvers_total": 8, 
+      "maneuvers": 4, 
+      "maneuvers_total": 6, 
       "highway_km": 0, 
       "toll_km": 0, 
       "endpoint_gap_m": [
@@ -4229,11 +4229,11 @@
       "ok": true
      }, 
      {
-      "time_s": 496.9, 
-      "length_km": 5.281, 
+      "time_s": 514.2, 
+      "length_km": 6.612, 
       "legs": 1, 
-      "maneuvers": 4, 
-      "maneuvers_total": 6, 
+      "maneuvers": 5, 
+      "maneuvers_total": 7, 
       "highway_km": 0, 
       "toll_km": 0, 
       "endpoint_gap_m": [
@@ -4346,7 +4346,7 @@
    "R1": {
     "alternates": [
      {
-      "time_s": 1661.2, 
+      "time_s": 1651.7, 
       "length_km": 24.541, 
       "legs": 1, 
       "maneuvers": 12, 
@@ -4360,7 +4360,7 @@
       "ok": true
      }, 
      {
-      "time_s": 1614.1, 
+      "time_s": 1606.5, 
       "length_km": 27.032, 
       "legs": 1, 
       "maneuvers": 10, 
@@ -4379,7 +4379,7 @@
     "alternates": [
      {
       "time_s": 5624.3, 
-      "length_km": 95.501, 
+      "length_km": 95.5, 
       "legs": 1, 
       "maneuvers": 23, 
       "maneuvers_total": 25, 
@@ -4392,8 +4392,8 @@
       "ok": true
      }, 
      {
-      "time_s": 6663.0, 
-      "length_km": 122.144, 
+      "time_s": 6663.1, 
+      "length_km": 122.145, 
       "legs": 1, 
       "maneuvers": 18, 
       "maneuvers_total": 20, 
@@ -4411,7 +4411,7 @@
     "alternates": [
      {
       "time_s": 25459.4, 
-      "length_km": 536.146, 
+      "length_km": 536.145, 
       "legs": 1, 
       "maneuvers": 35, 
       "maneuvers_total": 37, 
@@ -4425,7 +4425,7 @@
      }, 
      {
       "time_s": 25052.8, 
-      "length_km": 513.534, 
+      "length_km": 513.533, 
       "legs": 1, 
       "maneuvers": 37, 
       "maneuvers_total": 39, 
@@ -4442,8 +4442,8 @@
    "I2": {
     "alternates": [
      {
-      "time_s": 27293.5, 
-      "length_km": 560.265, 
+      "time_s": 27295.9, 
+      "length_km": 560.274, 
       "legs": 1, 
       "maneuvers": 40, 
       "maneuvers_total": 42, 
@@ -4456,11 +4456,11 @@
       "ok": true
      }, 
      {
-      "time_s": 27677.4, 
-      "length_km": 546.798, 
+      "time_s": 27688.5, 
+      "length_km": 546.828, 
       "legs": 1, 
-      "maneuvers": 43, 
-      "maneuvers_total": 45, 
+      "maneuvers": 45, 
+      "maneuvers_total": 47, 
       "highway_km": 0, 
       "toll_km": 0, 
       "endpoint_gap_m": [
@@ -4474,7 +4474,7 @@
    "I3": {
     "alternates": [
      {
-      "time_s": 12733.4, 
+      "time_s": 12735.4, 
       "length_km": 249.696, 
       "legs": 1, 
       "maneuvers": 36, 
@@ -4488,7 +4488,7 @@
       "ok": true
      }, 
      {
-      "time_s": 15689.6, 
+      "time_s": 15691.6, 
       "length_km": 307.871, 
       "legs": 1, 
       "maneuvers": 35, 
@@ -4538,11 +4538,11 @@
    "T1": {
     "alternates": [
      {
-      "time_s": 26277.6, 
-      "length_km": 512.774, 
+      "time_s": 26290.7, 
+      "length_km": 512.804, 
       "legs": 1, 
-      "maneuvers": 45, 
-      "maneuvers_total": 47, 
+      "maneuvers": 47, 
+      "maneuvers_total": 49, 
       "highway_km": 0, 
       "toll_km": 0, 
       "endpoint_gap_m": [
@@ -4552,8 +4552,8 @@
       "ok": true
      }, 
      {
-      "time_s": 30614.7, 
-      "length_km": 606.055, 
+      "time_s": 30616.8, 
+      "length_km": 606.062, 
       "legs": 1, 
       "maneuvers": 62, 
       "maneuvers_total": 64, 
@@ -4570,7 +4570,7 @@
    "T2": {
     "alternates": [
      {
-      "time_s": 9979.9, 
+      "time_s": 9981.9, 
       "length_km": 179.347, 
       "legs": 1, 
       "maneuvers": 25, 
@@ -4584,7 +4584,7 @@
       "ok": true
      }, 
      {
-      "time_s": 10381.6, 
+      "time_s": 10381.7, 
       "length_km": 179.781, 
       "legs": 1, 
       "maneuvers": 23, 
@@ -4670,8 +4670,8 @@
    "B1": {
     "alternates": [
      {
-      "time_s": 9499.5, 
-      "length_km": 159.588, 
+      "time_s": 9502.1, 
+      "length_km": 159.587, 
       "legs": 1, 
       "maneuvers": 12, 
       "maneuvers_total": 14, 
@@ -4702,7 +4702,7 @@
    "B2": {
     "alternates": [
      {
-      "time_s": 5872.4, 
+      "time_s": 5872.5, 
       "length_km": 111.178, 
       "legs": 1, 
       "maneuvers": 25, 
@@ -4748,8 +4748,8 @@
       "ok": true
      }, 
      {
-      "time_s": 13076.5, 
-      "length_km": 245.394, 
+      "time_s": 13077.4, 
+      "length_km": 245.393, 
       "legs": 1, 
       "maneuvers": 23, 
       "maneuvers_total": 25, 
@@ -4766,8 +4766,8 @@
    "B4": {
     "alternates": [
      {
-      "time_s": 10869.9, 
-      "length_km": 214.543, 
+      "time_s": 10870.0, 
+      "length_km": 214.544, 
       "legs": 1, 
       "maneuvers": 30, 
       "maneuvers_total": 32, 
@@ -4780,7 +4780,7 @@
       "ok": true
      }, 
      {
-      "time_s": 11038.0, 
+      "time_s": 11038.1, 
       "length_km": 217.499, 
       "legs": 1, 
       "maneuvers": 28, 
@@ -4799,7 +4799,7 @@
     "alternates": [
      {
       "time_s": 822.7, 
-      "length_km": 15.092, 
+      "length_km": 15.091, 
       "legs": 1, 
       "maneuvers": 2, 
       "maneuvers_total": 4, 
@@ -4837,7 +4837,7 @@
       "legs": 1, 
       "maneuvers": 4, 
       "maneuvers_total": 6, 
-      "highway_km": 0, 
+      "highway_km": 2.93, 
       "toll_km": 0, 
       "endpoint_gap_m": [
        32, 
@@ -4978,7 +4978,7 @@
    "R1": {
     "alternates": [
      {
-      "time_s": 1594.4, 
+      "time_s": 1584.8, 
       "length_km": 31.896, 
       "legs": 1, 
       "maneuvers": 12, 
@@ -4992,12 +4992,12 @@
       "ok": true
      }, 
      {
-      "time_s": 1559.7, 
-      "length_km": 29.554, 
+      "time_s": 1637.0, 
+      "length_km": 23.804, 
       "legs": 1, 
-      "maneuvers": 15, 
-      "maneuvers_total": 17, 
-      "highway_km": 20.99, 
+      "maneuvers": 14, 
+      "maneuvers_total": 16, 
+      "highway_km": 0, 
       "toll_km": 0, 
       "endpoint_gap_m": [
        73, 
@@ -5042,12 +5042,12 @@
       "ok": true
      }, 
      {
-      "time_s": 20644.6, 
-      "length_km": 537.924, 
+      "time_s": 20644.7, 
+      "length_km": 537.926, 
       "legs": 1, 
       "maneuvers": 22, 
       "maneuvers_total": 24, 
-      "highway_km": 386.16, 
+      "highway_km": 386.17, 
       "toll_km": 0, 
       "endpoint_gap_m": [
        2, 
@@ -5259,11 +5259,11 @@
    "B1": {
     "alternates": [
      {
-      "time_s": 6589.0, 
-      "length_km": 168.861, 
+      "time_s": 6572.9, 
+      "length_km": 168.705, 
       "legs": 1, 
-      "maneuvers": 20, 
-      "maneuvers_total": 22, 
+      "maneuvers": 18, 
+      "maneuvers_total": 20, 
       "highway_km": 140.63, 
       "toll_km": 0, 
       "endpoint_gap_m": [
@@ -5291,12 +5291,12 @@
       "ok": true
      }, 
      {
-      "time_s": 4978.0, 
-      "length_km": 118.213, 
+      "time_s": 4906.2, 
+      "length_km": 105.317, 
       "legs": 1, 
-      "maneuvers": 30, 
-      "maneuvers_total": 32, 
-      "highway_km": 72.37, 
+      "maneuvers": 24, 
+      "maneuvers_total": 26, 
+      "highway_km": 59.88, 
       "toll_km": 0, 
       "endpoint_gap_m": [
        29, 
@@ -5374,7 +5374,7 @@
     "alternates": [
      {
       "time_s": 822.7, 
-      "length_km": 15.092, 
+      "length_km": 15.091, 
       "legs": 1, 
       "maneuvers": 2, 
       "maneuvers_total": 4, 
@@ -5733,7 +5733,7 @@
   "engine": "pyvalhalla 3.9.1", 
   "device_layout": "tar", 
   "graph_build": [
-   "261114-pa-oh-v3.9.1-b53087"
+   "261210-pa-oh-v3.9.1-b32049"
   ], 
   "packs": [
    "oh", 
@@ -5918,7 +5918,7 @@
   }, 
   "times_s": [
    600, 
-   1132, 
+   1136, 
    1428, 
    2261, 
    2300, 
@@ -5960,7 +5960,7 @@
   ], 
   "distances_km": [
    6.337, 
-   18.792, 
+   18.8, 
    37.455, 
    49.735, 
    54.941, 
@@ -5990,7 +5990,7 @@
    342.083, 
    355.547, 
    383.288, 
-   379.735, 
+   379.734, 
    390.98, 
    406.444, 
    428.992, 

@@ -84,8 +84,8 @@
      ]
     }, 
     "U4": {
-     "time_s": 739.2, 
-     "length_km": 12.242, 
+     "time_s": 741.0, 
+     "length_km": 12.241, 
      "legs": 1, 
      "maneuvers": 9, 
      "maneuvers_total": 11, 
@@ -128,7 +128,7 @@
      ]
     }, 
     "R1": {
-     "time_s": 1214.8, 
+     "time_s": 1205.3, 
      "length_km": 23.135, 
      "legs": 1, 
      "maneuvers": 8, 
@@ -264,13 +264,13 @@
      ]
     }, 
     "T1": {
-     "time_s": 16609.0, 
-     "length_km": 491.193, 
+     "time_s": 16609.8, 
+     "length_km": 491.112, 
      "legs": 1, 
-     "maneuvers": 16, 
-     "maneuvers_total": 18, 
-     "highway_km": 486.71, 
-     "toll_km": 461.03, 
+     "maneuvers": 15, 
+     "maneuvers_total": 17, 
+     "highway_km": 486.63, 
+     "toll_km": 460.95, 
      "endpoint_gap_m": [
       80, 
       32
@@ -374,11 +374,11 @@
      ]
     }, 
     "B1": {
-     "time_s": 5868.8, 
-     "length_km": 165.591, 
+     "time_s": 5852.2, 
+     "length_km": 165.435, 
      "legs": 1, 
-     "maneuvers": 15, 
-     "maneuvers_total": 17, 
+     "maneuvers": 13, 
+     "maneuvers_total": 15, 
      "highway_km": 162.73, 
      "toll_km": 0, 
      "endpoint_gap_m": [
@@ -487,11 +487,11 @@
    }, 
    "highways": {
     "U1": {
-     "time_s": 418.1, 
-     "length_km": 5.173, 
+     "time_s": 505.1, 
+     "length_km": 5.491, 
      "legs": 1, 
-     "maneuvers": 4, 
-     "maneuvers_total": 6, 
+     "maneuvers": 6, 
+     "maneuvers_total": 8, 
      "highway_km": 0, 
      "toll_km": 0, 
      "endpoint_gap_m": [
@@ -599,7 +599,7 @@
      ]
     }, 
     "R1": {
-     "time_s": 1646.5, 
+     "time_s": 1637.0, 
      "length_km": 23.804, 
      "legs": 1, 
      "maneuvers": 14, 
@@ -622,7 +622,7 @@
     }, 
     "R2": {
      "time_s": 5218.7, 
-     "length_km": 86.412, 
+     "length_km": 86.411, 
      "legs": 1, 
      "maneuvers": 14, 
      "maneuvers_total": 16, 
@@ -645,7 +645,7 @@
     }, 
     "I1": {
      "time_s": 24454.2, 
-     "length_km": 513.882, 
+     "length_km": 513.881, 
      "legs": 1, 
      "maneuvers": 27, 
      "maneuvers_total": 29, 
@@ -667,8 +667,8 @@
      ]
     }, 
     "I2": {
-     "time_s": 26028.6, 
-     "length_km": 515.787, 
+     "time_s": 26030.9, 
+     "length_km": 515.796, 
      "legs": 1, 
      "maneuvers": 46, 
      "maneuvers_total": 48, 
@@ -689,7 +689,7 @@
      ]
     }, 
     "I3": {
-     "time_s": 12290.4, 
+     "time_s": 12292.5, 
      "length_km": 232.333, 
      "legs": 1, 
      "maneuvers": 25, 
@@ -734,11 +734,11 @@
      ]
     }, 
     "T1": {
-     "time_s": 25737.4, 
-     "length_km": 492.589, 
+     "time_s": 25748.5, 
+     "length_km": 492.618, 
      "legs": 1, 
-     "maneuvers": 43, 
-     "maneuvers_total": 45, 
+     "maneuvers": 45, 
+     "maneuvers_total": 47, 
      "highway_km": 0, 
      "toll_km": 0, 
      "endpoint_gap_m": [
@@ -757,7 +757,7 @@
     }, 
     "T2": {
      "time_s": 10472.1, 
-     "length_km": 181.694, 
+     "length_km": 181.693, 
      "legs": 1, 
      "maneuvers": 28, 
      "maneuvers_total": 30, 
@@ -844,8 +844,8 @@
      ]
     }, 
     "B1": {
-     "time_s": 9709.1, 
-     "length_km": 183.56, 
+     "time_s": 9709.2, 
+     "length_km": 183.562, 
      "legs": 1, 
      "maneuvers": 14, 
      "maneuvers_total": 16, 
@@ -889,8 +889,8 @@
      ]
     }, 
     "B3": {
-     "time_s": 10969.6, 
-     "length_km": 208.654, 
+     "time_s": 10969.7, 
+     "length_km": 208.655, 
      "legs": 1, 
      "maneuvers": 29, 
      "maneuvers_total": 31, 
@@ -1024,8 +1024,8 @@
      ]
     }, 
     "U4": {
-     "time_s": 739.2, 
-     "length_km": 12.242, 
+     "time_s": 741.0, 
+     "length_km": 12.241, 
      "legs": 1, 
      "maneuvers": 9, 
      "maneuvers_total": 11, 
@@ -1068,7 +1068,7 @@
      ]
     }, 
     "R1": {
-     "time_s": 1214.8, 
+     "time_s": 1205.3, 
      "length_km": 23.135, 
      "legs": 1, 
      "maneuvers": 8, 
@@ -1314,11 +1314,11 @@
      ]
     }, 
     "B1": {
-     "time_s": 5868.8, 
-     "length_km": 165.591, 
+     "time_s": 5852.2, 
+     "length_km": 165.435, 
      "legs": 1, 
-     "maneuvers": 15, 
-     "maneuvers_total": 17, 
+     "maneuvers": 13, 
+     "maneuvers_total": 15, 
      "highway_km": 162.73, 
      "toll_km": 0, 
      "endpoint_gap_m": [
@@ -1427,11 +1427,11 @@
    }, 
    "both": {
     "U1": {
-     "time_s": 418.1, 
-     "length_km": 5.173, 
+     "time_s": 505.1, 
+     "length_km": 5.491, 
      "legs": 1, 
-     "maneuvers": 4, 
-     "maneuvers_total": 6, 
+     "maneuvers": 6, 
+     "maneuvers_total": 8, 
      "highway_km": 0, 
      "toll_km": 0, 
      "endpoint_gap_m": [
@@ -1539,7 +1539,7 @@
      ]
     }, 
     "R1": {
-     "time_s": 1646.5, 
+     "time_s": 1637.0, 
      "length_km": 23.804, 
      "legs": 1, 
      "maneuvers": 14, 
@@ -1562,7 +1562,7 @@
     }, 
     "R2": {
      "time_s": 5218.7, 
-     "length_km": 86.412, 
+     "length_km": 86.411, 
      "legs": 1, 
      "maneuvers": 14, 
      "maneuvers_total": 16, 
@@ -1585,7 +1585,7 @@
     }, 
     "I1": {
      "time_s": 24454.2, 
-     "length_km": 513.882, 
+     "length_km": 513.881, 
      "legs": 1, 
      "maneuvers": 27, 
      "maneuvers_total": 29, 
@@ -1607,8 +1607,8 @@
      ]
     }, 
     "I2": {
-     "time_s": 26028.6, 
-     "length_km": 515.787, 
+     "time_s": 26030.9, 
+     "length_km": 515.796, 
      "legs": 1, 
      "maneuvers": 46, 
      "maneuvers_total": 48, 
@@ -1629,7 +1629,7 @@
      ]
     }, 
     "I3": {
-     "time_s": 12290.4, 
+     "time_s": 12292.5, 
      "length_km": 232.333, 
      "legs": 1, 
      "maneuvers": 25, 
@@ -1674,11 +1674,11 @@
      ]
     }, 
     "T1": {
-     "time_s": 25737.4, 
-     "length_km": 492.589, 
+     "time_s": 25748.5, 
+     "length_km": 492.618, 
      "legs": 1, 
-     "maneuvers": 43, 
-     "maneuvers_total": 45, 
+     "maneuvers": 45, 
+     "maneuvers_total": 47, 
      "highway_km": 0, 
      "toll_km": 0, 
      "endpoint_gap_m": [
@@ -1697,7 +1697,7 @@
     }, 
     "T2": {
      "time_s": 10472.1, 
-     "length_km": 181.694, 
+     "length_km": 181.693, 
      "legs": 1, 
      "maneuvers": 28, 
      "maneuvers_total": 30, 
@@ -1784,8 +1784,8 @@
      ]
     }, 
     "B1": {
-     "time_s": 9709.1, 
-     "length_km": 183.56, 
+     "time_s": 9709.2, 
+     "length_km": 183.562, 
      "legs": 1, 
      "maneuvers": 14, 
      "maneuvers_total": 16, 
@@ -1829,8 +1829,8 @@
      ]
     }, 
     "B3": {
-     "time_s": 10969.6, 
-     "length_km": 208.654, 
+     "time_s": 10969.7, 
+     "length_km": 208.655, 
      "legs": 1, 
      "maneuvers": 29, 
      "maneuvers_total": 31, 
@@ -2016,7 +2016,7 @@
      ]
     }, 
     "R1": {
-     "time_s": 1214.8, 
+     "time_s": 1205.3, 
      "length_km": 23.135, 
      "legs": 1, 
      "maneuvers": 8, 
@@ -2135,12 +2135,12 @@
      ]
     }, 
     "I4": {
-     "time_s": 7627.2, 
-     "length_km": 210.84, 
+     "time_s": 7627.3, 
+     "length_km": 210.842, 
      "legs": 1, 
      "maneuvers": 11, 
      "maneuvers_total": 13, 
-     "highway_km": 203.6, 
+     "highway_km": 203.61, 
      "toll_km": 62.86, 
      "endpoint_gap_m": [
       1, 
@@ -2158,13 +2158,13 @@
      ]
     }, 
     "T1": {
-     "time_s": 16609.0, 
-     "length_km": 491.193, 
+     "time_s": 16609.8, 
+     "length_km": 491.112, 
      "legs": 1, 
-     "maneuvers": 16, 
-     "maneuvers_total": 18, 
-     "highway_km": 486.71, 
-     "toll_km": 461.03, 
+     "maneuvers": 15, 
+     "maneuvers_total": 17, 
+     "highway_km": 486.63, 
+     "toll_km": 460.95, 
      "endpoint_gap_m": [
       80, 
       32
@@ -2391,8 +2391,8 @@
    }, 
    "highways": {
     "U1": {
-     "time_s": 418.1, 
-     "length_km": 5.173, 
+     "time_s": 540.5, 
+     "length_km": 5.282, 
      "legs": 1, 
      "maneuvers": 4, 
      "maneuvers_total": 6, 
@@ -2407,6 +2407,7 @@
      "has_toll": false, 
      "has_highway": false, 
      "tie_check": "kept", 
+     "route_index": 1, 
      "end": "near", 
      "end_point": [
       40.4441, 
@@ -2508,7 +2509,7 @@
      ]
     }, 
     "R1": {
-     "time_s": 1614.1, 
+     "time_s": 1606.5, 
      "length_km": 27.032, 
      "legs": 1, 
      "maneuvers": 10, 
@@ -2533,7 +2534,7 @@
     }, 
     "R2": {
      "time_s": 5207.4, 
-     "length_km": 86.432, 
+     "length_km": 86.431, 
      "legs": 1, 
      "maneuvers": 12, 
      "maneuvers_total": 14, 
@@ -2557,7 +2558,7 @@
     }, 
     "I1": {
      "time_s": 24454.2, 
-     "length_km": 513.882, 
+     "length_km": 513.881, 
      "legs": 1, 
      "maneuvers": 27, 
      "maneuvers_total": 29, 
@@ -2580,8 +2581,8 @@
      ]
     }, 
     "I2": {
-     "time_s": 26307.7, 
-     "length_km": 522.794, 
+     "time_s": 26310.0, 
+     "length_km": 522.803, 
      "legs": 1, 
      "maneuvers": 43, 
      "maneuvers_total": 45, 
@@ -2603,8 +2604,8 @@
      ]
     }, 
     "I3": {
-     "time_s": 12511.1, 
-     "length_km": 251.716, 
+     "time_s": 12513.1, 
+     "length_km": 251.715, 
      "legs": 1, 
      "maneuvers": 23, 
      "maneuvers_total": 25, 
@@ -2650,11 +2651,11 @@
      ]
     }, 
     "T1": {
-     "time_s": 26307.7, 
-     "length_km": 491.619, 
+     "time_s": 26318.8, 
+     "length_km": 491.648, 
      "legs": 1, 
-     "maneuvers": 34, 
-     "maneuvers_total": 36, 
+     "maneuvers": 36, 
+     "maneuvers_total": 38, 
      "highway_km": 0, 
      "toll_km": 0, 
      "endpoint_gap_m": [
@@ -2673,7 +2674,7 @@
      ]
     }, 
     "T2": {
-     "time_s": 10381.6, 
+     "time_s": 10381.7, 
      "length_km": 179.781, 
      "legs": 1, 
      "maneuvers": 23, 
@@ -2766,7 +2767,7 @@
      ]
     }, 
     "B1": {
-     "time_s": 9454.0, 
+     "time_s": 9456.7, 
      "length_km": 157.908, 
      "legs": 1, 
      "maneuvers": 8, 
@@ -2790,7 +2791,7 @@
      ]
     }, 
     "B2": {
-     "time_s": 5574.3, 
+     "time_s": 5574.4, 
      "length_km": 107.811, 
      "legs": 1, 
      "maneuvers": 17, 
@@ -2813,7 +2814,7 @@
      ]
     }, 
     "B3": {
-     "time_s": 11247.2, 
+     "time_s": 11247.3, 
      "length_km": 208.443, 
      "legs": 1, 
      "maneuvers": 22, 
@@ -3001,7 +3002,7 @@
      ]
     }, 
     "R1": {
-     "time_s": 1214.8, 
+     "time_s": 1205.3, 
      "length_km": 23.135, 
      "legs": 1, 
      "maneuvers": 8, 
@@ -3376,8 +3377,8 @@
    }, 
    "both": {
     "U1": {
-     "time_s": 418.1, 
-     "length_km": 5.173, 
+     "time_s": 540.5, 
+     "length_km": 5.282, 
      "legs": 1, 
      "maneuvers": 4, 
      "maneuvers_total": 6, 
@@ -3392,6 +3393,7 @@
      "has_toll": false, 
      "has_highway": false, 
      "tie_check": "kept", 
+     "route_index": 1, 
      "end": "near", 
      "end_point": [
       40.4441, 
@@ -3493,7 +3495,7 @@
      ]
     }, 
     "R1": {
-     "time_s": 1614.1, 
+     "time_s": 1606.5, 
      "length_km": 27.032, 
      "legs": 1, 
      "maneuvers": 10, 
@@ -3518,7 +3520,7 @@
     }, 
     "R2": {
      "time_s": 5207.4, 
-     "length_km": 86.432, 
+     "length_km": 86.431, 
      "legs": 1, 
      "maneuvers": 12, 
      "maneuvers_total": 14, 
@@ -3542,7 +3544,7 @@
     }, 
     "I1": {
      "time_s": 24454.2, 
-     "length_km": 513.882, 
+     "length_km": 513.881, 
      "legs": 1, 
      "maneuvers": 27, 
      "maneuvers_total": 29, 
@@ -3565,8 +3567,8 @@
      ]
     }, 
     "I2": {
-     "time_s": 26307.7, 
-     "length_km": 522.794, 
+     "time_s": 26310.0, 
+     "length_km": 522.803, 
      "legs": 1, 
      "maneuvers": 43, 
      "maneuvers_total": 45, 
@@ -3588,8 +3590,8 @@
      ]
     }, 
     "I3": {
-     "time_s": 12511.1, 
-     "length_km": 251.716, 
+     "time_s": 12513.1, 
+     "length_km": 251.715, 
      "legs": 1, 
      "maneuvers": 23, 
      "maneuvers_total": 25, 
@@ -3635,11 +3637,11 @@
      ]
     }, 
     "T1": {
-     "time_s": 26307.7, 
-     "length_km": 491.619, 
+     "time_s": 26318.8, 
+     "length_km": 491.648, 
      "legs": 1, 
-     "maneuvers": 34, 
-     "maneuvers_total": 36, 
+     "maneuvers": 36, 
+     "maneuvers_total": 38, 
      "highway_km": 0, 
      "toll_km": 0, 
      "endpoint_gap_m": [
@@ -3658,7 +3660,7 @@
      ]
     }, 
     "T2": {
-     "time_s": 10381.6, 
+     "time_s": 10381.7, 
      "length_km": 179.781, 
      "legs": 1, 
      "maneuvers": 23, 
@@ -3751,7 +3753,7 @@
      ]
     }, 
     "B1": {
-     "time_s": 9454.0, 
+     "time_s": 9456.7, 
      "length_km": 157.908, 
      "legs": 1, 
      "maneuvers": 8, 
@@ -3775,7 +3777,7 @@
      ]
     }, 
     "B2": {
-     "time_s": 5574.3, 
+     "time_s": 5574.4, 
      "length_km": 107.811, 
      "legs": 1, 
      "maneuvers": 17, 
@@ -3798,7 +3800,7 @@
      ]
     }, 
     "B3": {
-     "time_s": 11247.2, 
+     "time_s": 11247.3, 
      "length_km": 208.443, 
      "legs": 1, 
      "maneuvers": 22, 
@@ -3982,7 +3984,7 @@
      ]
     }, 
     "R1": {
-     "time_s": 1214.8, 
+     "time_s": 1205.3, 
      "length_km": 23.135, 
      "legs": 1, 
      "maneuvers": 8, 
@@ -4029,7 +4031,7 @@
     }, 
     "I1": {
      "time_s": 17932.2, 
-     "length_km": 437.823, 
+     "length_km": 437.822, 
      "legs": 1, 
      "maneuvers": 23, 
      "maneuvers_total": 25, 
@@ -4118,13 +4120,13 @@
      ]
     }, 
     "T1": {
-     "time_s": 16609.0, 
-     "length_km": 491.193, 
+     "time_s": 16609.8, 
+     "length_km": 491.112, 
      "legs": 1, 
-     "maneuvers": 16, 
-     "maneuvers_total": 18, 
-     "highway_km": 486.71, 
-     "toll_km": 461.03, 
+     "maneuvers": 15, 
+     "maneuvers_total": 17, 
+     "highway_km": 486.63, 
+     "toll_km": 460.95, 
      "endpoint_gap_m": [
       80, 
       32
@@ -4228,8 +4230,8 @@
      ]
     }, 
     "B1": {
-     "time_s": 5874.9, 
-     "length_km": 164.533, 
+     "time_s": 5877.4, 
+     "length_km": 164.525, 
      "legs": 1, 
      "maneuvers": 13, 
      "maneuvers_total": 15, 
@@ -4341,11 +4343,11 @@
    }, 
    "highways": {
     "U1": {
-     "time_s": 418.1, 
-     "length_km": 5.173, 
+     "time_s": 505.1, 
+     "length_km": 5.491, 
      "legs": 1, 
-     "maneuvers": 4, 
-     "maneuvers_total": 6, 
+     "maneuvers": 6, 
+     "maneuvers_total": 8, 
      "highway_km": 0, 
      "toll_km": 0, 
      "endpoint_gap_m": [
@@ -4453,7 +4455,7 @@
      ]
     }, 
     "R1": {
-     "time_s": 1646.5, 
+     "time_s": 1637.0, 
      "length_km": 23.804, 
      "legs": 1, 
      "maneuvers": 14, 
@@ -4476,7 +4478,7 @@
     }, 
     "R2": {
      "time_s": 5218.7, 
-     "length_km": 86.412, 
+     "length_km": 86.411, 
      "legs": 1, 
      "maneuvers": 14, 
      "maneuvers_total": 16, 
@@ -4499,7 +4501,7 @@
     }, 
     "I1": {
      "time_s": 24454.2, 
-     "length_km": 513.882, 
+     "length_km": 513.881, 
      "legs": 1, 
      "maneuvers": 27, 
      "maneuvers_total": 29, 
@@ -4521,8 +4523,8 @@
      ]
     }, 
     "I2": {
-     "time_s": 26028.6, 
-     "length_km": 515.787, 
+     "time_s": 26030.9, 
+     "length_km": 515.796, 
      "legs": 1, 
      "maneuvers": 46, 
      "maneuvers_total": 48, 
@@ -4543,7 +4545,7 @@
      ]
     }, 
     "I3": {
-     "time_s": 12290.4, 
+     "time_s": 12292.5, 
      "length_km": 232.333, 
      "legs": 1, 
      "maneuvers": 25, 
@@ -4698,8 +4700,8 @@
      ]
     }, 
     "B1": {
-     "time_s": 9487.1, 
-     "length_km": 159.128, 
+     "time_s": 9489.7, 
+     "length_km": 159.127, 
      "legs": 1, 
      "maneuvers": 12, 
      "maneuvers_total": 14, 
@@ -4743,8 +4745,8 @@
      ]
     }, 
     "B3": {
-     "time_s": 11006.0, 
-     "length_km": 205.294, 
+     "time_s": 11006.1, 
+     "length_km": 205.295, 
      "legs": 1, 
      "maneuvers": 27, 
      "maneuvers_total": 29, 
@@ -4765,7 +4767,7 @@
      ]
     }, 
     "B4": {
-     "time_s": 10706.2, 
+     "time_s": 10706.3, 
      "length_km": 215.201, 
      "legs": 1, 
      "maneuvers": 26, 
@@ -4922,7 +4924,7 @@
      ]
     }, 
     "R1": {
-     "time_s": 1214.8, 
+     "time_s": 1205.3, 
      "length_km": 23.135, 
      "legs": 1, 
      "maneuvers": 8, 
@@ -4969,7 +4971,7 @@
     }, 
     "I1": {
      "time_s": 17932.2, 
-     "length_km": 437.823, 
+     "length_km": 437.822, 
      "legs": 1, 
      "maneuvers": 23, 
      "maneuvers_total": 25, 
@@ -5168,8 +5170,8 @@
      ]
     }, 
     "B1": {
-     "time_s": 5874.9, 
-     "length_km": 164.533, 
+     "time_s": 5877.4, 
+     "length_km": 164.525, 
      "legs": 1, 
      "maneuvers": 13, 
      "maneuvers_total": 15, 
@@ -5191,7 +5193,7 @@
      ]
     }, 
     "B2": {
-     "time_s": 4945.3, 
+     "time_s": 4945.4, 
      "length_km": 103.593, 
      "legs": 1, 
      "maneuvers": 27, 
@@ -5213,7 +5215,7 @@
      ]
     }, 
     "B3": {
-     "time_s": 10120.3, 
+     "time_s": 10121.4, 
      "length_km": 200.561, 
      "legs": 1, 
      "maneuvers": 20, 
@@ -5281,11 +5283,11 @@
    }, 
    "both": {
     "U1": {
-     "time_s": 418.1, 
-     "length_km": 5.173, 
+     "time_s": 505.1, 
+     "length_km": 5.491, 
      "legs": 1, 
-     "maneuvers": 4, 
-     "maneuvers_total": 6, 
+     "maneuvers": 6, 
+     "maneuvers_total": 8, 
      "highway_km": 0, 
      "toll_km": 0, 
      "endpoint_gap_m": [
@@ -5393,7 +5395,7 @@
      ]
     }, 
     "R1": {
-     "time_s": 1646.5, 
+     "time_s": 1637.0, 
      "length_km": 23.804, 
      "legs": 1, 
      "maneuvers": 14, 
@@ -5416,7 +5418,7 @@
     }, 
     "R2": {
      "time_s": 5218.7, 
-     "length_km": 86.412, 
+     "length_km": 86.411, 
      "legs": 1, 
      "maneuvers": 14, 
      "maneuvers_total": 16, 
@@ -5439,7 +5441,7 @@
     }, 
     "I1": {
      "time_s": 24454.2, 
-     "length_km": 513.882, 
+     "length_km": 513.881, 
      "legs": 1, 
      "maneuvers": 27, 
      "maneuvers_total": 29, 
@@ -5461,8 +5463,8 @@
      ]
     }, 
     "I2": {
-     "time_s": 26028.6, 
-     "length_km": 515.787, 
+     "time_s": 26030.9, 
+     "length_km": 515.796, 
      "legs": 1, 
      "maneuvers": 46, 
      "maneuvers_total": 48, 
@@ -5483,7 +5485,7 @@
      ]
     }, 
     "I3": {
-     "time_s": 12290.4, 
+     "time_s": 12292.5, 
      "length_km": 232.333, 
      "legs": 1, 
      "maneuvers": 25, 
@@ -5638,8 +5640,8 @@
      ]
     }, 
     "B1": {
-     "time_s": 9487.1, 
-     "length_km": 159.128, 
+     "time_s": 9489.7, 
+     "length_km": 159.127, 
      "legs": 1, 
      "maneuvers": 12, 
      "maneuvers_total": 14, 
@@ -5683,8 +5685,8 @@
      ]
     }, 
     "B3": {
-     "time_s": 11006.0, 
-     "length_km": 205.294, 
+     "time_s": 11006.1, 
+     "length_km": 205.295, 
      "legs": 1, 
      "maneuvers": 27, 
      "maneuvers_total": 29, 
@@ -5705,7 +5707,7 @@
      ]
     }, 
     "B4": {
-     "time_s": 10706.2, 
+     "time_s": 10706.3, 
      "length_km": 215.201, 
      "legs": 1, 
      "maneuvers": 26, 
@@ -5913,7 +5915,7 @@
    }, 
    "fastest/highways": {
     "time_s": 815.4, 
-    "length_km": 12.97, 
+    "length_km": 12.969, 
     "legs": 1, 
     "maneuvers": 5, 
     "maneuvers_total": 7, 
@@ -6391,7 +6393,7 @@
    }, 
    "simpler/none": {
     "time_s": 719.5, 
-    "length_km": 9.436, 
+    "length_km": 9.435, 
     "legs": 1, 
     "maneuvers": 5, 
     "maneuvers_total": 7, 
@@ -6799,7 +6801,7 @@
      0
     ], 
     "ok": true, 
-    "candidates_considered": 6, 
+    "candidates_considered": 5, 
     "has_toll": false, 
     "has_highway": false, 
     "tie_check": "kept", 
@@ -6814,31 +6816,31 @@
   "door_walk": {
    "stops": [
     {
-     "lat": 42.139676, 
-     "lon": -79.941422
+     "lat": 41.408687, 
+     "lon": -75.662129
     }, 
     {
-     "lat": 42.1594394, 
-     "lon": -79.9680847, 
-     "_street": "Buffalo Road", 
+     "lat": 41.3955309, 
+     "lon": -75.6861081, 
+     "_street": "South Main Avenue", 
      "_poi": true, 
      "_door": {
-      "lat": 42.1590627, 
-      "lon": -79.9685117
+      "lat": 41.3958151, 
+      "lon": -75.686681
      }
     }
    ], 
-   "note": "a large store whose lot route is 97 s longer than its street end, 224 m from the door: the walk saved allows it, the route ends by the door (item 28)", 
+   "note": "a large store whose lot route is 159 s longer than its street end, 221 m from the door: the walk saved allows it, the route ends by the door (item 28)", 
    "fastest/none": {
-    "time_s": 447.6, 
-    "length_km": 6.183, 
+    "time_s": 526.0, 
+    "length_km": 5.573, 
     "legs": 1, 
-    "maneuvers": 7, 
-    "maneuvers_total": 9, 
+    "maneuvers": 5, 
+    "maneuvers_total": 7, 
     "highway_km": 0, 
     "toll_km": 0, 
     "endpoint_gap_m": [
-     201, 
+     22, 
      0
     ], 
     "ok": true, 
@@ -6848,32 +6850,32 @@
     "end": "lot", 
     "entry_closed": false, 
     "end_point": [
-     42.159013, 
-     -79.968651
+     41.395832, 
+     -75.686736
     ]
    }, 
    "simpler/none": {
-    "time_s": 447.6, 
-    "length_km": 6.183, 
+    "time_s": 526.0, 
+    "length_km": 5.573, 
     "legs": 1, 
-    "maneuvers": 7, 
-    "maneuvers_total": 9, 
+    "maneuvers": 5, 
+    "maneuvers_total": 7, 
     "highway_km": 0, 
     "toll_km": 0, 
     "endpoint_gap_m": [
-     201, 
+     22, 
      0
     ], 
     "ok": true, 
-    "candidates_considered": 4, 
+    "candidates_considered": 6, 
     "has_toll": false, 
     "has_highway": false, 
     "tie_check": "kept", 
     "end": "lot", 
     "entry_closed": false, 
     "end_point": [
-     42.159013, 
-     -79.968651
+     41.395832, 
+     -75.686736
     ]
    }
   }, 
@@ -7016,7 +7018,7 @@
    }, 
    "simpler/none": {
     "time_s": 750.2, 
-    "length_km": 9.78, 
+    "length_km": 9.779, 
     "legs": 1, 
     "maneuvers": 7, 
     "maneuvers_total": 9, 
@@ -7291,14 +7293,14 @@
   "engine": "pyvalhalla 3.9.1", 
   "device_layout": "tar", 
   "graph_build": [
-   "261114-pa-oh-v3.9.1-b53087"
+   "261210-pa-oh-v3.9.1-b32049"
   ], 
   "packs": [
    "oh", 
    "pa"
   ], 
-  "requests": 1583, 
-  "new_distinct_requests": 625
+  "requests": 2366, 
+  "new_distinct_requests": 628
  }, 
  "sheet": {
   "plans": {
@@ -7550,7 +7552,7 @@
     }, 
     "R1": {
      "fastest": {
-      "time_s": 1214.8, 
+      "time_s": 1205.3, 
       "length_km": 23.135, 
       "legs": 1, 
       "maneuvers": 8, 
@@ -7573,7 +7575,7 @@
       ]
      }, 
      "simpler": {
-      "time_s": 1214.8, 
+      "time_s": 1205.3, 
       "length_km": 23.135, 
       "legs": 1, 
       "maneuvers": 8, 
@@ -7798,8 +7800,8 @@
     }, 
     "I4": {
      "fastest": {
-      "time_s": 7532.6, 
-      "length_km": 208.936, 
+      "time_s": 7532.7, 
+      "length_km": 208.938, 
       "legs": 1, 
       "maneuvers": 12, 
       "maneuvers_total": 14, 
@@ -7820,12 +7822,12 @@
       ]
      }, 
      "simpler": {
-      "time_s": 7627.2, 
-      "length_km": 210.84, 
+      "time_s": 7627.3, 
+      "length_km": 210.842, 
       "legs": 1, 
       "maneuvers": 11, 
       "maneuvers_total": 13, 
-      "highway_km": 203.6, 
+      "highway_km": 203.61, 
       "toll_km": 62.86, 
       "endpoint_gap_m": [
        1, 
@@ -7846,13 +7848,13 @@
     }, 
     "T1": {
      "fastest": {
-      "time_s": 16609.0, 
-      "length_km": 491.193, 
+      "time_s": 16609.8, 
+      "length_km": 491.112, 
       "legs": 1, 
-      "maneuvers": 16, 
-      "maneuvers_total": 18, 
-      "highway_km": 486.71, 
-      "toll_km": 461.03, 
+      "maneuvers": 15, 
+      "maneuvers_total": 17, 
+      "highway_km": 486.63, 
+      "toll_km": 460.95, 
       "endpoint_gap_m": [
        80, 
        32
@@ -7868,13 +7870,13 @@
       ]
      }, 
      "simpler": {
-      "time_s": 16609.0, 
-      "length_km": 491.193, 
+      "time_s": 16609.8, 
+      "length_km": 491.112, 
       "legs": 1, 
-      "maneuvers": 16, 
-      "maneuvers_total": 18, 
-      "highway_km": 486.71, 
-      "toll_km": 461.03, 
+      "maneuvers": 15, 
+      "maneuvers_total": 17, 
+      "highway_km": 486.63, 
+      "toll_km": 460.95, 
       "endpoint_gap_m": [
        80, 
        32
@@ -8086,12 +8088,12 @@
     }, 
     "B1": {
      "fastest": {
-      "time_s": 5855.0, 
-      "length_km": 164.562, 
+      "time_s": 5852.2, 
+      "length_km": 165.435, 
       "legs": 1, 
-      "maneuvers": 12, 
-      "maneuvers_total": 14, 
-      "highway_km": 158.82, 
+      "maneuvers": 13, 
+      "maneuvers_total": 15, 
+      "highway_km": 162.73, 
       "toll_km": 0, 
       "endpoint_gap_m": [
        2, 
@@ -8330,11 +8332,11 @@
    "highways": {
     "U1": {
      "fastest": {
-      "time_s": 418.1, 
-      "length_km": 5.173, 
+      "time_s": 505.1, 
+      "length_km": 5.491, 
       "legs": 1, 
-      "maneuvers": 4, 
-      "maneuvers_total": 6, 
+      "maneuvers": 6, 
+      "maneuvers_total": 8, 
       "highway_km": 0, 
       "toll_km": 0, 
       "endpoint_gap_m": [
@@ -8352,8 +8354,8 @@
       ]
      }, 
      "simpler": {
-      "time_s": 418.1, 
-      "length_km": 5.173, 
+      "time_s": 540.5, 
+      "length_km": 5.282, 
       "legs": 1, 
       "maneuvers": 4, 
       "maneuvers_total": 6, 
@@ -8367,13 +8369,14 @@
       "has_toll": false, 
       "has_highway": false, 
       "tie_check": "kept", 
+      "route_index": 1, 
       "end": "near", 
       "end_point": [
        40.4441, 
        -79.950046
       ]
      }, 
-     "one_card": true, 
+     "one_card": false, 
      "set_size": 6
     }, 
     "U2": {
@@ -8575,7 +8578,7 @@
     }, 
     "R1": {
      "fastest": {
-      "time_s": 1614.1, 
+      "time_s": 1606.5, 
       "length_km": 27.032, 
       "legs": 1, 
       "maneuvers": 10, 
@@ -8598,7 +8601,7 @@
       ]
      }, 
      "simpler": {
-      "time_s": 1614.1, 
+      "time_s": 1606.5, 
       "length_km": 27.032, 
       "legs": 1, 
       "maneuvers": 10, 
@@ -8626,7 +8629,7 @@
     "R2": {
      "fastest": {
       "time_s": 5207.4, 
-      "length_km": 86.432, 
+      "length_km": 86.431, 
       "legs": 1, 
       "maneuvers": 12, 
       "maneuvers_total": 14, 
@@ -8649,7 +8652,7 @@
      }, 
      "simpler": {
       "time_s": 5207.4, 
-      "length_km": 86.432, 
+      "length_km": 86.431, 
       "legs": 1, 
       "maneuvers": 12, 
       "maneuvers_total": 14, 
@@ -8676,7 +8679,7 @@
     "I1": {
      "fastest": {
       "time_s": 24454.2, 
-      "length_km": 513.882, 
+      "length_km": 513.881, 
       "legs": 1, 
       "maneuvers": 27, 
       "maneuvers_total": 29, 
@@ -8699,7 +8702,7 @@
      }, 
      "simpler": {
       "time_s": 24454.2, 
-      "length_km": 513.882, 
+      "length_km": 513.881, 
       "legs": 1, 
       "maneuvers": 27, 
       "maneuvers_total": 29, 
@@ -8725,8 +8728,8 @@
     }, 
     "I2": {
      "fastest": {
-      "time_s": 26028.6, 
-      "length_km": 515.787, 
+      "time_s": 26030.9, 
+      "length_km": 515.796, 
       "legs": 1, 
       "maneuvers": 46, 
       "maneuvers_total": 48, 
@@ -8747,8 +8750,8 @@
       ]
      }, 
      "simpler": {
-      "time_s": 26307.7, 
-      "length_km": 522.794, 
+      "time_s": 26310.0, 
+      "length_km": 522.803, 
       "legs": 1, 
       "maneuvers": 43, 
       "maneuvers_total": 45, 
@@ -8773,7 +8776,7 @@
     }, 
     "I3": {
      "fastest": {
-      "time_s": 12288.0, 
+      "time_s": 12290.0, 
       "length_km": 232.335, 
       "legs": 1, 
       "maneuvers": 25, 
@@ -8796,8 +8799,8 @@
       ]
      }, 
      "simpler": {
-      "time_s": 12511.1, 
-      "length_km": 251.716, 
+      "time_s": 12513.1, 
+      "length_km": 251.715, 
       "legs": 1, 
       "maneuvers": 23, 
       "maneuvers_total": 25, 
@@ -8871,11 +8874,11 @@
     }, 
     "T1": {
      "fastest": {
-      "time_s": 25737.4, 
-      "length_km": 492.589, 
+      "time_s": 25748.5, 
+      "length_km": 492.618, 
       "legs": 1, 
-      "maneuvers": 43, 
-      "maneuvers_total": 45, 
+      "maneuvers": 45, 
+      "maneuvers_total": 47, 
       "highway_km": 0, 
       "toll_km": 0, 
       "endpoint_gap_m": [
@@ -8893,11 +8896,11 @@
       ]
      }, 
      "simpler": {
-      "time_s": 26307.7, 
-      "length_km": 491.619, 
+      "time_s": 26318.8, 
+      "length_km": 491.648, 
       "legs": 1, 
-      "maneuvers": 34, 
-      "maneuvers_total": 36, 
+      "maneuvers": 36, 
+      "maneuvers_total": 38, 
       "highway_km": 0, 
       "toll_km": 0, 
       "endpoint_gap_m": [
@@ -8919,7 +8922,7 @@
     }, 
     "T2": {
      "fastest": {
-      "time_s": 9979.9, 
+      "time_s": 9981.9, 
       "length_km": 179.347, 
       "legs": 1, 
       "maneuvers": 25, 
@@ -8942,7 +8945,7 @@
       ]
      }, 
      "simpler": {
-      "time_s": 10381.6, 
+      "time_s": 10381.7, 
       "length_km": 179.781, 
       "legs": 1, 
       "maneuvers": 23, 
@@ -9113,7 +9116,7 @@
     }, 
     "B1": {
      "fastest": {
-      "time_s": 9454.0, 
+      "time_s": 9456.7, 
       "length_km": 157.908, 
       "legs": 1, 
       "maneuvers": 8, 
@@ -9136,7 +9139,7 @@
       ]
      }, 
      "simpler": {
-      "time_s": 9454.0, 
+      "time_s": 9456.7, 
       "length_km": 157.908, 
       "legs": 1, 
       "maneuvers": 8, 
@@ -9185,7 +9188,7 @@
       ]
      }, 
      "simpler": {
-      "time_s": 5574.3, 
+      "time_s": 5574.4, 
       "length_km": 107.811, 
       "legs": 1, 
       "maneuvers": 17, 
@@ -9211,8 +9214,8 @@
     }, 
     "B3": {
      "fastest": {
-      "time_s": 10969.6, 
-      "length_km": 208.654, 
+      "time_s": 10969.7, 
+      "length_km": 208.655, 
       "legs": 1, 
       "maneuvers": 29, 
       "maneuvers_total": 31, 
@@ -9233,7 +9236,7 @@
       ]
      }, 
      "simpler": {
-      "time_s": 11247.2, 
+      "time_s": 11247.3, 
       "length_km": 208.443, 
       "legs": 1, 
       "maneuvers": 22, 
@@ -9602,7 +9605,7 @@
     }, 
     "R1": {
      "fastest": {
-      "time_s": 1214.8, 
+      "time_s": 1205.3, 
       "length_km": 23.135, 
       "legs": 1, 
       "maneuvers": 8, 
@@ -9625,7 +9628,7 @@
       ]
      }, 
      "simpler": {
-      "time_s": 1214.8, 
+      "time_s": 1205.3, 
       "length_km": 23.135, 
       "legs": 1, 
       "maneuvers": 8, 
@@ -10138,12 +10141,12 @@
     }, 
     "B1": {
      "fastest": {
-      "time_s": 5855.0, 
-      "length_km": 164.562, 
+      "time_s": 5852.2, 
+      "length_km": 165.435, 
       "legs": 1, 
-      "maneuvers": 12, 
-      "maneuvers_total": 14, 
-      "highway_km": 158.82, 
+      "maneuvers": 13, 
+      "maneuvers_total": 15, 
+      "highway_km": 162.73, 
       "toll_km": 0, 
       "endpoint_gap_m": [
        2, 
@@ -10382,11 +10385,11 @@
    "both": {
     "U1": {
      "fastest": {
-      "time_s": 418.1, 
-      "length_km": 5.173, 
+      "time_s": 505.1, 
+      "length_km": 5.491, 
       "legs": 1, 
-      "maneuvers": 4, 
-      "maneuvers_total": 6, 
+      "maneuvers": 6, 
+      "maneuvers_total": 8, 
       "highway_km": 0, 
       "toll_km": 0, 
       "endpoint_gap_m": [
@@ -10404,8 +10407,8 @@
       ]
      }, 
      "simpler": {
-      "time_s": 418.1, 
-      "length_km": 5.173, 
+      "time_s": 540.5, 
+      "length_km": 5.282, 
       "legs": 1, 
       "maneuvers": 4, 
       "maneuvers_total": 6, 
@@ -10419,13 +10422,14 @@
       "has_toll": false, 
       "has_highway": false, 
       "tie_check": "kept", 
+      "route_index": 1, 
       "end": "near", 
       "end_point": [
        40.4441, 
        -79.950046
       ]
      }, 
-     "one_card": true, 
+     "one_card": false, 
      "set_size": 6
     }, 
     "U2": {
@@ -10627,7 +10631,7 @@
     }, 
     "R1": {
      "fastest": {
-      "time_s": 1614.1, 
+      "time_s": 1606.5, 
       "length_km": 27.032, 
       "legs": 1, 
       "maneuvers": 10, 
@@ -10650,7 +10654,7 @@
       ]
      }, 
      "simpler": {
-      "time_s": 1614.1, 
+      "time_s": 1606.5, 
       "length_km": 27.032, 
       "legs": 1, 
       "maneuvers": 10, 
@@ -10678,7 +10682,7 @@
     "R2": {
      "fastest": {
       "time_s": 5207.4, 
-      "length_km": 86.432, 
+      "length_km": 86.431, 
       "legs": 1, 
       "maneuvers": 12, 
       "maneuvers_total": 14, 
@@ -10701,7 +10705,7 @@
      }, 
      "simpler": {
       "time_s": 5207.4, 
-      "length_km": 86.432, 
+      "length_km": 86.431, 
       "legs": 1, 
       "maneuvers": 12, 
       "maneuvers_total": 14, 
@@ -10728,7 +10732,7 @@
     "I1": {
      "fastest": {
       "time_s": 24454.2, 
-      "length_km": 513.882, 
+      "length_km": 513.881, 
       "legs": 1, 
       "maneuvers": 27, 
       "maneuvers_total": 29, 
@@ -10751,7 +10755,7 @@
      }, 
      "simpler": {
       "time_s": 24454.2, 
-      "length_km": 513.882, 
+      "length_km": 513.881, 
       "legs": 1, 
       "maneuvers": 27, 
       "maneuvers_total": 29, 
@@ -10777,8 +10781,8 @@
     }, 
     "I2": {
      "fastest": {
-      "time_s": 26028.6, 
-      "length_km": 515.787, 
+      "time_s": 26030.9, 
+      "length_km": 515.796, 
       "legs": 1, 
       "maneuvers": 46, 
       "maneuvers_total": 48, 
@@ -10799,8 +10803,8 @@
       ]
      }, 
      "simpler": {
-      "time_s": 26307.7, 
-      "length_km": 522.794, 
+      "time_s": 26310.0, 
+      "length_km": 522.803, 
       "legs": 1, 
       "maneuvers": 43, 
       "maneuvers_total": 45, 
@@ -10825,7 +10829,7 @@
     }, 
     "I3": {
      "fastest": {
-      "time_s": 12288.0, 
+      "time_s": 12290.0, 
       "length_km": 232.335, 
       "legs": 1, 
       "maneuvers": 25, 
@@ -10848,8 +10852,8 @@
       ]
      }, 
      "simpler": {
-      "time_s": 12511.1, 
-      "length_km": 251.716, 
+      "time_s": 12513.1, 
+      "length_km": 251.715, 
       "legs": 1, 
       "maneuvers": 23, 
       "maneuvers_total": 25, 
@@ -10923,11 +10927,11 @@
     }, 
     "T1": {
      "fastest": {
-      "time_s": 25737.4, 
-      "length_km": 492.589, 
+      "time_s": 25748.5, 
+      "length_km": 492.618, 
       "legs": 1, 
-      "maneuvers": 43, 
-      "maneuvers_total": 45, 
+      "maneuvers": 45, 
+      "maneuvers_total": 47, 
       "highway_km": 0, 
       "toll_km": 0, 
       "endpoint_gap_m": [
@@ -10945,11 +10949,11 @@
       ]
      }, 
      "simpler": {
-      "time_s": 26307.7, 
-      "length_km": 491.619, 
+      "time_s": 26318.8, 
+      "length_km": 491.648, 
       "legs": 1, 
-      "maneuvers": 34, 
-      "maneuvers_total": 36, 
+      "maneuvers": 36, 
+      "maneuvers_total": 38, 
       "highway_km": 0, 
       "toll_km": 0, 
       "endpoint_gap_m": [
@@ -10971,7 +10975,7 @@
     }, 
     "T2": {
      "fastest": {
-      "time_s": 9979.9, 
+      "time_s": 9981.9, 
       "length_km": 179.347, 
       "legs": 1, 
       "maneuvers": 25, 
@@ -10994,7 +10998,7 @@
       ]
      }, 
      "simpler": {
-      "time_s": 10381.6, 
+      "time_s": 10381.7, 
       "length_km": 179.781, 
       "legs": 1, 
       "maneuvers": 23, 
@@ -11165,7 +11169,7 @@
     }, 
     "B1": {
      "fastest": {
-      "time_s": 9454.0, 
+      "time_s": 9456.7, 
       "length_km": 157.908, 
       "legs": 1, 
       "maneuvers": 8, 
@@ -11188,7 +11192,7 @@
       ]
      }, 
      "simpler": {
-      "time_s": 9454.0, 
+      "time_s": 9456.7, 
       "length_km": 157.908, 
       "legs": 1, 
       "maneuvers": 8, 
@@ -11237,7 +11241,7 @@
       ]
      }, 
      "simpler": {
-      "time_s": 5574.3, 
+      "time_s": 5574.4, 
       "length_km": 107.811, 
       "legs": 1, 
       "maneuvers": 17, 
@@ -11263,8 +11267,8 @@
     }, 
     "B3": {
      "fastest": {
-      "time_s": 10969.6, 
-      "length_km": 208.654, 
+      "time_s": 10969.7, 
+      "length_km": 208.655, 
       "legs": 1, 
       "maneuvers": 29, 
       "maneuvers_total": 31, 
@@ -11285,7 +11289,7 @@
       ]
      }, 
      "simpler": {
-      "time_s": 11247.2, 
+      "time_s": 11247.3, 
       "length_km": 208.443, 
       "legs": 1, 
       "maneuvers": 22, 
@@ -11585,7 +11589,7 @@
      }, 
      "simpler": {
       "time_s": 719.5, 
-      "length_km": 9.436, 
+      "length_km": 9.435, 
       "legs": 1, 
       "maneuvers": 5, 
       "maneuvers_total": 7, 
@@ -11666,8 +11670,8 @@
    "lot_none_downtown": {
     "none": {
      "fastest": {
-      "time_s": 608.1, 
-      "length_km": 6.619, 
+      "time_s": 608.0, 
+      "length_km": 6.618, 
       "legs": 1, 
       "maneuvers": 10, 
       "maneuvers_total": 12, 
@@ -11867,21 +11871,21 @@
       ]
      }, 
      "one_card": true, 
-     "set_size": 6
+     "set_size": 5
     }
    }, 
    "door_walk": {
     "none": {
      "fastest": {
-      "time_s": 447.6, 
-      "length_km": 6.183, 
+      "time_s": 526.0, 
+      "length_km": 5.573, 
       "legs": 1, 
-      "maneuvers": 7, 
-      "maneuvers_total": 9, 
+      "maneuvers": 5, 
+      "maneuvers_total": 7, 
       "highway_km": 0, 
       "toll_km": 0, 
       "endpoint_gap_m": [
-       201, 
+       22, 
        0
       ], 
       "ok": true, 
@@ -11891,20 +11895,20 @@
       "end": "lot", 
       "entry_closed": false, 
       "end_point": [
-       42.159013, 
-       -79.968651
+       41.395832, 
+       -75.686736
       ]
      }, 
      "simpler": {
-      "time_s": 447.6, 
-      "length_km": 6.183, 
+      "time_s": 526.0, 
+      "length_km": 5.573, 
       "legs": 1, 
-      "maneuvers": 7, 
-      "maneuvers_total": 9, 
+      "maneuvers": 5, 
+      "maneuvers_total": 7, 
       "highway_km": 0, 
       "toll_km": 0, 
       "endpoint_gap_m": [
-       201, 
+       22, 
        0
       ], 
       "ok": true, 
@@ -11914,12 +11918,12 @@
       "end": "lot", 
       "entry_closed": false, 
       "end_point": [
-       42.159013, 
-       -79.968651
+       41.395832, 
+       -75.686736
       ]
      }, 
      "one_card": true, 
-     "set_size": 4
+     "set_size": 6
     }
    }, 
    "end_same_west": {
@@ -12001,7 +12005,7 @@
      }, 
      "simpler": {
       "time_s": 750.2, 
-      "length_km": 9.78, 
+      "length_km": 9.779, 
       "legs": 1, 
       "maneuvers": 7, 
       "maneuvers_total": 9, 
