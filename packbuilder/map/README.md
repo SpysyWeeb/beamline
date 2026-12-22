@@ -204,7 +204,7 @@ direction) or serve the styles with `"encoding": "mlt"`.
 | `versions.json` | pinned versions and licences of the profile, patch, Planetiler, styles, assets, tools |
 | `build_config.json` | default snapshot, clip source, threads, heap, lane zoom, POI kinds to drop, build variants, finish-step settings (the states come from `packbuilder/states/states.json`) |
 | `extent.py` | the state table read, the `.poly` box, the tile extent and the outline rule (standard library only; tests in `tests/`, `python3 -m unittest discover -s packbuilder/map/tests`) |
-| `fetch_sources.py` | auxiliary inputs (recorded in a manifest) and the SHA-256-pinned Census files |
+| `fetch_sources.py` | auxiliary inputs (recorded in a manifest) and the SHA-256-pinned Census files. A bad download never replaces the file already there: a pinned file must match its SHA-256 (one that does is not fetched again, also not with `--force`), any other must be a readable file of its kind with at least 80 % of the old file's size. Otherwise the old file stays and the program ends with the reason; if the source really shrank, delete the old file and fetch again |
 | `build_profile.py`, `profile/beamline-profile.patch` | compiles the patched Protomaps profile jar with the portable Maven |
 | `census_clip.py` | a state's TIGER/Line outline as GeoJSON for `--clip` (parts beyond the 180th meridian left out) |
 | `boundary_compare.py` | distance between the OSM state line in a pack and the TIGER/Line outline |

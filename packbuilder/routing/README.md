@@ -60,8 +60,8 @@ also sets:
   list of states is kept here. A single state uses its own extract unmerged.
 - `BEAMLINE_ROUTING_MAP_TIME`: the extracts' map time, the `osmosis_replication_timestamp` of their
   header (for example `2026-11-29T21:20:59Z`). When it is set, the `boundaries` step uses it and
-  reads no extract (in the weekly build the extracts are deleted after the `inputs` step); when it
-  is not set, the step reads it from the first state's extract.
+  reads no extract (the weekly build sets it); when it is not set, the step reads it from the first
+  state's extract.
 
 The graph's name is its states joined by `-` for up to three states, in the order they are given
 (`pa`, `pa-oh`, `pa-oh-ca`; `oh,pa` gives `oh-pa`), else `us` and their count (`us51`). It is part of the merged input's file name and of the graph
@@ -79,7 +79,7 @@ python packbuilder/routing/build.py all
 | `inputs` | waits until `data/osm/*-261114.osm.pbf` match their `.md5`; for several states joins them with `osmium merge` into a temporary file (an object that several extracts contain is kept once), then opens the entrance pieces tagged as driveways (`driveways.py`; 4,112 ways in Pennsylvania's 2026-11-14 extract) and deletes the temporary file. One state: its extract with the driveways opened. A state's extract is never deleted | `osm/pa-oh-261114.osm.pbf` |
 | `timezones` | downloads timezone-boundary-builder 2026d (SHA-256 pinned), builds the timezone DB with the wheel's own SQLite/SpatiaLite (`tzdb.py`) | `build/tz_world.sqlite` |
 | `config` | `valhalla_build_config` with our paths, 4 threads, driving-only graph | `build/valhalla.json` |
-| `boundaries` | complete boundary relations of the United States and every state of the table (52 relations) at the map time (`fetch_boundaries.py`); its stamp counts how many came from Overpass at the map time and how many from the OSM API's current data (`boundaries.sources`: `overpass-attic`, `osm-api-current`), and names each relation's source under `boundaries.per_relation` | `osm/boundaries-261114.osm.pbf` |
+| `boundaries` | complete boundary relations of the United States and every state of the table (52 relations) at the map time (`fetch_boundaries.py`); its stamp counts how many came from Overpass at the map time and how many from the OSM API's current data (`boundaries.sources`: `overpass-attic`, `osm-api-current`), and names each relation's source under `boundaries.per_relation`. A failed fetch is tried again after 30, 60, 120 and 240 s, from then on from the OSM API only; relations already fetched are kept, and each new one starts the count anew. When four more tries in a row bring no new relation, the step fails and the build stops. The weekly build runs `timezones`, `config`, this step and `admins` before `inputs` | `osm/boundaries-261114.osm.pbf` |
 | `admins` | `valhalla_build_admins` on those boundaries | `build/admins.sqlite` |
 | `tiles` | `valhalla_build_tiles` on the merged extract | `build/valhalla_tiles/` |
 | `packs` | `valhalla_build_extract -g` with each state polygon, plus a manifest (tile list, SHA-256, graph build id); each state's cut on its own; the build report | `packs/<state>/routing-<state>-261114.tar`, `manifest.json`; `packs/report.json` |
@@ -95,6 +95,9 @@ leaves no folder for that state under `packs/` (a half-written one is removed) a
 the report with its error; the other states are cut all the same. The `packs` step ends with exit
 code 0 when at least one pack was cut, and fails when none was, or when two cut packs carry
 different graph builds (both named). A failed `valhalla_build_tiles` still ends the build.
+
+The tools the steps run write their logs to `data/routing/logs/`; when one fails, the last 40 lines of
+its log are printed too (`valhalla_build_config` keeps no log, its errors are printed directly).
 
 The `packs` step writes `packs/report.json` every time it runs, also when cuts failed:
 

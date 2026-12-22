@@ -48,9 +48,14 @@ release goes out. This file is how work on it is done; read it before changing a
   push: `python android/scripts/check_private_logs.py scan` (0 breaches),
   `python android/scripts/check_network_rule.py scan` (0 findings) and
   `python android/scripts/check_network_rule.py privacy` (0 private addresses in tracked files; a sample
-  address in a test comes from a documentation range such as 192.0.2.x). These are the steps of the `scans`
-  job in `.github/workflows/checks.yml`; after a push, read that run. No new network classes or dependencies
-  without the owner.
+  address in a test comes from a documentation range such as 192.0.2.x). These are steps of the `scans` job
+  on GitHub (next point). No new network classes or dependencies without the owner.
+- Checks on GitHub (`.github/workflows/checks.yml`): every push to `main` or `dev` runs all three jobs:
+  `scans`, `tests` (the JVM unit tests) and `python-tests` (the Python tests). After a push, read that run.
+- Python tests: before a push that touches Python, run `python tools/ci/run_python_tests.py` (0 problems)
+  after `git add`: it looks for test files among the tracked ones. Files it names as not run for a missing
+  package run on GitHub only. A new test file (`test_*.py`, written with `unittest`) gets its line in the
+  list `TESTS` there, in the same commit, or the job on GitHub is red.
 - Nothing personal of the owner goes into tracked files, tests, commit messages or the public issues: no
   home position, real destinations or addresses the owner searched, no identity, accounts, device serials,
   health or service details. Tests use made-up or public places. The repo is PUBLIC.
@@ -88,7 +93,17 @@ phases; stop at 90 % of either window and resume after the reset; tell the owner
   ("0.1.NN: <summary>") after the work commit.
 - Publish only after the owner says yes: push `main`, then
   `python tools/release.py --publish --notes "<plain words for the app's update note>"` (builds two APKs
-  signed with the owner's key, checks them, creates the GitHub release; phones update from it).
+  signed with the owner's key, checks them, creates the GitHub release; phones update from it). Before the
+  build it runs the local scans and waits for GitHub's checks of exactly that commit (about 30 minutes at
+  most); it refuses while a job is red, missing or unfinished. Without `--publish` it is a dry run.
+- `--despite-checks "<reason>"` goes on although scans or checks are not green, without waiting. The results
+  and the reason are kept only on the owner's PC (`data/releases/v<name>/checks.json`).
+- `build.json` beside the APKs records the commit they were built from, what differed from it, and their
+  SHA-256. APKs that do not fit it, or were built while files differed, are not published, also not with
+  `--skip-build` (which takes the APKs of an earlier run).
+- Exit code 0: all is well. 1: this run published nothing. 3: something is, or may be, on GitHub: do what the
+  last lines say before running it again.
+- The tool does not start the finished app yet, and says so: nothing in it proves that the app opens.
 - Commits: identity `SpysyWeeb <SpysyWeeb@users.noreply.github.com>`, line endings LF, message in plain
   words, ending with `Co-Authored-By: Claude <model> <noreply@anthropic.com>`. No session links in commits.
   `starpilot/` at the repo root is a separate side project: never commit it.

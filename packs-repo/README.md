@@ -105,30 +105,55 @@ lines list them), with one entry point for the building (`build/weekly.py`):
    hosts in Amazon's cloud, and every machine that connected was one it hosts in Microsoft's. The
    first job and the fetch jobs therefore run on GitHub's free ARM machines (`ubuntu-24.04-arm`),
    which connected in those runs. That is an observation, not a promise, so a state that a machine
-   could not fetch (refused, the file not there yet, a failed download) is still tried again by the
-   next level on a fresh machine, up to four levels. Each fetched extract is handed on to the later jobs;
-   its header's replication date is the pack's OpenStreetMap date. A state that no level fetched
-   keeps last week's pack (below): the workflow never builds from an older copy of an extract. The
-   `inputs` job refreshes the shared inputs once for the run and builds Mapd's program once (when it
-   fails, each state's job uses the copies of the `inputs` release and builds Mapd itself); each
-   state's job restores its own house-number inputs and refreshes them by the same rule. The
-   slower-changing inputs come from the `inputs` release; each is fetched from its publisher again
+   could not fetch (refused, the file not there yet, a failed download, or one still running 65 minutes
+   after the job began to fetch) is still tried again by the next level on a fresh machine, up to four
+   levels. A state whose download failed or was too slow at one level is asked for after the machine's
+   other states at the next, so it does not use up their tries. Each fetched extract is handed on to
+   the later jobs; its header's replication date is the pack's OpenStreetMap date. A state that no
+   level fetched keeps last week's pack (below): the workflow never builds from an older copy of an
+   extract. The `inputs` job refreshes the shared inputs once for the run and builds Mapd's program
+   once (when it fails, each state's job uses the copies of the `inputs` release and builds Mapd
+   itself); each state's job restores its own house-number inputs and refreshes them by the same rule.
+   The slower-changing inputs come from the `inputs` release; each is fetched from its publisher again
    only when the publisher has a newer file and the kept copy is at least four weeks old (water and
    land polygons, Natural Earth, QRank), or never (the Census, TIGER/Line and NAD files and the time
    zones, which the builders pin by version or SHA-256; and the public school list of the address
    check below, which the `inputs` job fetches once, from the address and with the SHA-256 that
    `build/config.json` "address_check" names, and keeps only when the checksum matches). The
-   Scranton points are fetched again every four weeks. Only the inputs that a published build used are saved back to the release. A release
-   is used rather than the Actions cache because the cache drops an entry not used for 7 days (a
-   weekly run is right at that edge, and a failed week would lose it) and holds 10 GB, while a
-   release keeps its files until they are replaced.
+   Scranton points are fetched again every four weeks; the new ones are used only when they hold at
+   least 90 % of the kept copy's rows that have a number, a street and a position (`build/config.json`
+   "inputs", `min_rows_ratio`). Only the inputs that a published build used are saved back to the
+   release. A release is used rather than the Actions cache because the cache drops an entry not used
+   for 7 days (a weekly run is right at that edge, and a failed week would lose it) and holds 10 GB,
+   while a release keeps its files until they are replaced.
+
+   **A bad download never replaces a good input.** A new copy of a map source must be a readable file,
+   every checksum in it right, with at least 80 % of the old copy's size; a file pinned by SHA-256 must
+   match it. A refused refresh, like a publisher that cannot be reached, leaves the kept copy in use and
+   does not stop the build. The run says so in a warning with the reason; for the inputs all states
+   share, `shared-inputs.json` lists it too ("kept"). A source that really shrank is refused every week
+   until somebody steps in. For a map source, put the publisher's new file into the `inputs` release
+   under the same name: the next run reports that file as damaged and fetches the source itself, now
+   with no old copy to compare it with, and a published build saves what was fetched (deleting the old
+   file there is not enough). For the points, delete `addresses-<state>-extra.tar` there.
+
+   Each kept copy is compared with its record in the release's `inputs.json` before it is used (the list
+   of the map sources' downloads only has to be readable). One that differs is not used, which the log
+   says ("damaged" in `shared-inputs.json`), and is fetched from its publisher again; a published build
+   then saves the new one over it. The time zone file is the exception: the routing job fetches its own
+   copy every week and nothing saves it, until a good copy is put into the release under the same name
+   (`routing-timezones.zip`; deleting it does not help).
 4. **Routing** (one job, `weekly.py routing`): the roads of every fetched state are built as one
    routing graph (`packbuilder/routing`) and cut into one routing pack per state. One graph, because
    a phone can hold routing packs of one graph build only (the app refuses to mix two, and so does
    `packbuilder/routing/packs.py`), and a route crosses a state line only when both states' packs of
    one graph build are on the phone (one state's pack alone reaches about 19 km past its line).
    Every extract must carry the same map time; a state whose extract carries another is left out of
-   the graph, and so is a state whose cut fails; the others go on. When the routing job fails, no
+   the graph, and so is a state whose cut fails; the others go on. The downloads (time zones, state
+   outlines) run first, before the extracts are joined. The fetch of the state outlines is tried again,
+   after 30, 60, 120 and 240 s, until four more tries in a row bring no new outline; then the job fails.
+   The end of a failed step's log is in the job's log, and the artifact `logs-routing` keeps the logs of
+   the steps and of the tools they ran. When the routing job fails, no
    state's job runs and nothing is published that week: every phone keeps last week's packs, which
    still fit together. For the same reason a publishing run builds the whole configured list, never
    a part of it, which would get a graph build that matches no other published state. One graph for

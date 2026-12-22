@@ -93,6 +93,34 @@ A script `tools/release.py`, run only on the owner's word: builds both APKs sign
 key, checks them, writes `update.json`, creates the GitHub release with `gh` and uploads the files.
 GitHub's builders never see the key, so releases are made on the owner's PC, not in CI.
 
+The new version is committed and pushed to `main` first; then the script runs. Without `--publish` it is a dry
+run: it publishes nothing and leaves the files in `data/releases/v<name>/`. Its steps:
+
+1. **Version and code.** The version code must be above the latest release's. To publish, no release, draft or
+   tag of the version may exist, no tracked file and no new file under `android/` may differ from the commit,
+   and the commit must be `origin/main`.
+2. **Checks.** The local scans must pass (the ones of the `scans` job). To publish, GitHub's checks of exactly
+   this commit (`.github/workflows/checks.yml`) must be green too: `scans`, `tests` and `python-tests`, and any
+   other job that ran on it. A green result from any run of the commit counts; a `tests` job that skipped its
+   unit tests does not. The script waits while they run, for about 30 minutes at most, and refuses when a job
+   is red, never ran or is not finished by then. `--despite-checks "<reason>"` goes on all the same, without
+   waiting; the results and the reason are kept in `checks.json` beside the APKs, on the owner's PC only.
+3. **Build and record.** Both APKs are built, and `build.json` beside them records the commit, the files that
+   differed from it before or after the build, and the SHA-256 of both APKs. APKs without this record, or that
+   do not fit it, or that were built from another commit are refused, also with `--skip-build`, which takes the
+   APKs of an earlier run of the same commit. APKs built while files differed pass in a dry run only. What
+   git ignores is not covered: the overview map, the settings in `android/local.properties`, and a new source
+   file that an ignore rule hides.
+4. **The finished APKs.** Both must carry the owner's certificate, the right native code, the app's package
+   name and the version, and be release builds. `update.json` is written from what the APKs say.
+   *Not built yet:* the finished app is not started before it is published. The script says so in every run.
+5. **Publishing.** The release is made at that commit. The script then asks GitHub what is there (the release,
+   its tag, its files with their checksums) and waits, for about 10 minutes at most, until the address phones
+   read serves the new version.
+
+Exit code 0: all is well. 1: this run published nothing. 3: something is, or may be, on GitHub and needs a
+look; the last lines say what, and how to go on.
+
 ## 6. Not in this design
 
 Several update channels (openpilot's release / staging / nightly branches), rollback to an older
