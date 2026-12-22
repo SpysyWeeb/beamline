@@ -506,6 +506,90 @@ class SheetRule(unittest.TestCase):
             self.assertIs(one, s["one_card"], f"{km} km; the limit is 0.5 km, Fastest uses {own}")
             self.assertNotIn("used_fallback", s["fastest"], "the fallback pool has no less of that road")
 
+    @staticmethod
+    def sets(first, fallback):
+        """Answers with [first] while an option excludes its road, with [fallback] to the fallback requests; each a [pool]."""
+        return lambda req: (first if {"exclude_highways", "exclude_tolls"} & set(auto(req)) else fallback)(req)
+
+    def road(self, s, flag):
+        """((time, km of the road [flag], from the fallback requests?) of the Fastest card, the same of the Simpler card)."""
+        return tuple((c["trip"]["summary"]["time"], R.flagged_km(c, flag), c.get("used_fallback", False)) for c in (s["fastest"], s["simpler"]))
+
+    def test_from_a_start_on_an_avoided_road_fastest_uses_no_more_of_it_than_its_own_route(self):
+        own, quick = self.way(900, 4, (0.7, "highway")), self.way(600, 4, (8.0, "highway"))
+        s = self.sheet(self.sets(self.pool(own, quick), self.pool(own, quick)), ["avoid_highways"])
+        self.assertEqual(((900.0, 0.7, False),) * 2, self.road(s, "highway"), "the quicker one with 8 km is on no card")
+        self.assertEqual((True, 2), (s["one_card"], s["set_size"]), "the same route from both kinds of request counts once")
+        s = self.sheet(self.sets(self.pool(self.way(900, 4, (5.0, "highway")), quick),
+                                 self.pool(self.way(1000, 4, (0.7, "highway")), self.way(610, 4, (6.0, "highway")))), ["avoid_highways"])
+        self.assertEqual(((1000.0, 0.7, True),) * 2, self.road(s, "highway"), "its own route is the fallback's, with less motorway")
+        self.assertEqual(4, s["set_size"])
+        for km, time in ((0.7009, 800.0), (0.7011, 900.0)):
+            s = self.sheet(self.sets(self.pool(own, quick, self.way(800, 4, (km, "highway"))), self.pool(own)), ["avoid_highways"])
+            self.assertEqual(time, s["fastest"]["trip"]["summary"]["time"], f"0.7 km and a metre: {km} km")
+
+    def test_a_route_of_the_first_requests_can_be_fastest_beside_the_fallback(self):
+        first = self.pool(self.way(900, 4, (5.0, "highway")), self.way(600, 4, (8.0, "highway")), self.way(800, 4, (0.4, "highway")))
+        other = self.pool(self.way(1000, 4, (0.7, "highway")), self.way(850, 1, (0.3, "highway")))
+        s = self.sheet(self.sets(first, other), ["avoid_highways"])
+        self.assertEqual(((800.0, 0.4, False), (850.0, 0.3, True)), self.road(s, "highway"))
+        self.assertEqual((False, 5), (s["one_card"], s["set_size"]))
+        self.assertEqual("highway km 8.0 > 0.5", s["simpler"]["fallback_reason"])
+
+    def test_the_same_line_told_with_fewer_real_turns_is_not_lost(self):
+        over = self.pool(self.way(600, 5, (8.0, "highway")))
+        more, fewer = self.steps(850, 4, 1), self.steps(850, 3, 2)   # one time, length and line
+        quick, few = (800.0, 6, 6), (850.0, 3, 5)
+        s = self.sheet(self.sets(over, self.pool(self.steps(800, 6, 0), more, fewer)), ["avoid_highways"])
+        self.assertEqual((quick, few, False), self.turns(s), "Simpler: the copy with fewer real turns")
+        self.assertEqual(3, s["set_size"], "the line counts once")
+        s = self.sheet(self.sets(over, self.pool(more, fewer)), ["avoid_highways"])
+        self.assertEqual((few, few, True), self.turns(s), "Fastest, equal times: fewer real turns")
+
+    def test_the_same_line_told_with_less_of_the_avoided_road_is_not_lost(self):
+        one = (1.0, "highway")   # one time, length and line
+        s = self.sheet(self.sets(self.pool(self.way(900, 0, *[one] * 5)), self.pool(self.way(900, 4, one))), ["avoid_highways"])
+        self.assertEqual(((900.0, 1.0, True),) * 2, self.road(s, "highway"), "its own route is the copy with less motorway")
+        self.assertEqual(1, s["set_size"], "the line counts once")
+
+    def test_simpler_is_measured_from_that_fastest(self):
+        own, quick = self.way(1000, 5, (5.0, "highway")), self.way(600, 5, (8.0, "highway"))
+        fast = self.way(900, 5, (3.0, "highway"))
+        for time, km, one in ((980, 0.0, False), (995, 0.0, True), (950, 3.0009, False), (950, 3.0011, True), (950, 5.0, True)):
+            s = self.sheet(self.sets(self.pool(own, quick, fast, self.way(time, 1, (km, "highway"))), self.pool(own)), ["avoid_highways"])
+            self.assertEqual((900.0, one), (s["fastest"]["trip"]["summary"]["time"], s["one_card"]),
+                             f"{time} s, {km} km: at most 10 % over 900 s, not over 600 s, and no more motorway than 3 km")
+
+    def test_the_same_holds_for_a_toll_road_which_has_no_limit_of_its_own(self):
+        own, quick = self.way(900, 4, (2.0, "toll")), self.way(600, 4, (30.0, "toll"))
+        turns = self.pool(own, quick, self.way(950, 1, (2.0, "toll")), self.way(940, 0, (2.5, "toll")))
+        actor = FakeActor(turns)
+        s = R.run_sheet(actor, LOCS, ["avoid_tolls"])
+        self.assertEqual(((900.0, 2.0, False), (950.0, 2.0, False)), self.road(s, "toll"), "a start on it")
+        self.assertEqual([], [q for q in actor.requests if "use_tolls" in auto(q)], "a toll road asks no fallback")
+        for stops in (LOCS, [LOCS[0], dict(LOCS[1], _tie="none"), LOCS[0]]):   # an end on it, a stop on it
+            s = R.run_sheet(FakeActor(self.sets(lambda req: NO_PATH, turns)), stops, ["avoid_tolls"])
+            self.assertEqual(((900.0, 2.0, True), (950.0, 2.0, True)), self.road(s, "toll"))
+            for card in (s["fastest"], s["simpler"]):
+                self.assertEqual("No route to this place avoids toll roads. This route uses them.", card["fallback_warning"])
+
+    def test_with_two_options_each_road_has_its_own_bound(self):
+        own = self.way(900, 4, (0.7, "highway"))
+        first = self.pool(own, self.way(600, 4, (0.7, "highway"), (3.0, "toll")), self.way(700, 4, (8.0, "highway")),
+                          self.way(920, 1, (1.0, "toll")))
+        s = self.sheet(self.sets(first, self.pool(own)), ["avoid_highways", "avoid_tolls"])
+        self.assertEqual((900.0, 900.0), tuple(c["trip"]["summary"]["time"] for c in (s["fastest"], s["simpler"])))
+
+    def test_within_the_limit_or_without_the_option_the_quickest_stays(self):
+        within = self.pool(self.way(700, 4), self.way(600, 4, (0.4, "highway")), self.way(650, 1, (0.5, "highway")))
+        actor = FakeActor(within)
+        s = R.run_sheet(actor, LOCS, ["avoid_highways"])
+        self.assertEqual(((600.0, 0.4, False), (650.0, 0.5, False)), self.road(s, "highway"), "more than its own route's none, but within 0.5 km")
+        self.assertEqual([], [q for q in actor.requests if auto(q).get("use_highways") == 0.0], "nothing more is asked")
+        roads = self.pool(self.way(900, 4, (0.7, "highway")), self.way(600, 4, (8.0, "highway"), (3.0, "toll")), self.way(650, 1, (20.0, "highway")))
+        s = self.sheet(roads)
+        self.assertEqual(((600.0, 8.0, False), (650.0, 20.0, False)), self.road(s, "highway"), "no option: any road will do")
+
     def test_every_request_failing_is_the_no_route_fallback_with_its_warning(self):
         other = self.pool(self.way(600, 5, (2.0, "toll")), self.way(610, 1))
         s = self.sheet(lambda req: NO_PATH if auto(req).get("exclude_tolls") else other(req), ["avoid_tolls"])
@@ -529,8 +613,8 @@ class SheetRule(unittest.TestCase):
             for t in pf["route_types"]:
                 t.update(changes.get(t["id"], {}))
             return R.validate_preset_file(pf)
-        good = {"set_of": "simpler", "least_time": "fastest"}
-        self.assertEqual(good, self.pf.get("sheet"))
+        good = {"set_of": "simpler", "least_time": "fastest", "avoid_limits": {"toll_km_over": 0}}
+        self.assertEqual(good, {k: v for k, v in self.pf["sheet"].items() if k != "note"})
         self.assertEqual([], errors(good))
         self.assertEqual(["sheet: missing"], R.validate_preset_file({k: v for k, v in self.pf.items() if k != "sheet"}))
         for sheet, line in ((dict(good, set_of="quickest"), "sheet.set_of: quickest is not an offered route type"),
@@ -539,6 +623,13 @@ class SheetRule(unittest.TestCase):
                             (dict(good, least_time="simpler"), "sheet.least_time: simpler has a select rule")):
             self.assertEqual([line], errors(sheet))
         self.assertEqual(["sheet: the offered route type eco is neither set_of nor least_time"], errors(good, eco={"offered": True}))
+        # every road an option avoids has a limit: the option's fallback_when, else avoid_limits
+        for limits in (None, {}, {"highway_km_over": 1}):
+            sheet = {k: v for k, v in dict(good, avoid_limits=limits).items() if v is not None}
+            self.assertEqual(["sheet.avoid_limits: no toll_km_over for the option avoid_tolls"], errors(sheet), limits)
+        for limits, line in (({"toll_km_over": -1}, "toll_km_over must be a number of km >= 0"), ({"toll_km_over": "0"}, "toll_km_over must be a number of km >= 0"),
+                             ({"toll_km_over": 0, "ferry_km_over": 0}, "unknown condition ferry_km_over")):
+            self.assertEqual([f"sheet.avoid_limits: {line}"], errors(dict(good, avoid_limits=limits)))
 
 
 class RecordingOptions(unittest.TestCase):

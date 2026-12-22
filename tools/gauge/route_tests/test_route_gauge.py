@@ -74,7 +74,7 @@ class Cards(unittest.TestCase):
         sheet, got = R.run_sheet(a, LOCS, ("avoid_tolls",)), G.cards(a, LOCS, ("avoid_tolls",))
         self.assertEqual([(["Fastest"], *numbers(sheet["fastest"])), (["Simpler"], *numbers(sheet["simpler"]))],
                          [(c["names"], c["time_s"], c["instructions"]) for c in got])
-        self.assertEqual([(sheet["_ends"], True)] * 2, [(c["_ends"], c["_fallback"]) for c in got])
+        self.assertEqual([sheet["_ends"]] * 2, [c["_ends"] for c in got])
         self.assertEqual([], G.cards(P.FakeActor(lambda req: P.NO_PATH), LOCS, ()))
 
     def test_the_same_route_is_within_half_a_second_and_a_metre_with_as_many_points(self):
@@ -109,8 +109,8 @@ class Letters(unittest.TestCase):
     def two(self, fastest, simpler):
         """The counts of two cards the planner would not name so today: the gauge must still see each fault."""
         cards = [{"names": [n], **G.card(resp)} for n, resp in ((G.FASTEST, fastest), (G.SIMPLER, simpler))]
-        behind = G.behind_quickest_s(scripted(fastest, simpler), {**cards[0], "_ends": LOCS, "_fallback": False}, ())
-        row = {"cards": cards, "behind_s": behind, "plan_ms": 1.0}
+        behind, left_out = G.behind_quickest_s(scripted(fastest, simpler), {**cards[0], "_ends": LOCS}, ())
+        row = {"cards": cards, "behind_s": behind, "left_out_s": left_out, "plan_ms": 1.0}
         return row, G.summary([row])
 
     def test_fastest_slower_than_simpler_is_counted(self):
@@ -145,10 +145,35 @@ class Letters(unittest.TestCase):
             if P.auto(req).get("exclude_tolls"):
                 return P.NO_PATH
             return way(540, *[RIGHT] * 7) if P.auto(req).get("maneuver_penalty") == 300 else way(600, *[RIGHT] * 3)
-        fastest = {**G.card(way(600, *[RIGHT] * 3)), "_ends": LOCS, "_fallback": True}
-        self.assertEqual(60.0, G.behind_quickest_s(P.FakeActor(answer), fastest, ("avoid_tolls",)))
+        fastest = {**G.card(way(600, *[RIGHT] * 3)), "_ends": LOCS}
+        self.assertEqual((60.0, 0.0), G.behind_quickest_s(P.FakeActor(answer), fastest, ("avoid_tolls",)))
         _, s = self.read(P.FakeActor(answer), ("avoid_tolls",))
         self.assertEqual((0, 1), (s["B"]["count"], s["B"]["n"]), "the card is that set's quickest")
+
+    @staticmethod
+    def road(time, km, flag="highway"):
+        return P.trip((1, 0.1), (RIGHT, 1.0), (RIGHT, km, flag), (4, 0.0), time=float(time))
+
+    def test_a_quicker_route_with_more_of_the_avoided_road_is_left_out_and_no_fault(self):
+        for flag, option, own_km in (("highway", "avoid_highways", 0.7), ("toll", "avoid_tolls", 0.3)):
+            for quick, minute, five in ((600, 1, 1), (601, 1, 0), (840, 1, 0), (841, 0, 0)):
+                with self.subTest(flag, quick=quick):
+                    _, s = self.read(scripted(self.road(900, own_km, flag), self.road(quick, 8.0, flag)), (option,))
+                    self.assertEqual((0, 0.0), (s["B"]["count"], s["behind_quickest_s"]["largest"]), "it was not allowed")
+                    self.assertEqual((minute, five, 900.0 - quick), (s["left_out"]["minute"]["count"], s["left_out"]["five_minutes"]["count"],
+                                                                     s["left_out"]["largest_s"]))
+        _, s = self.read(scripted(self.road(900, 0.7), self.road(600, 8.0)))
+        self.assertEqual((0, 0), (s["B"]["count"], s["left_out"]["minute"]["count"]), "without the option it is the Fastest card")
+
+    def test_a_quicker_allowed_route_of_either_kind_of_request_is_counted(self):
+        def answer(req):
+            slow = P.auto(req).get("maneuver_penalty") != 300
+            if P.auto(req).get("exclude_highways"):
+                return self.road(700, 8.0) if slow else self.road(800, 0.4)
+            return self.road(900, 0.7) if slow else self.road(850, 0.6)
+        for time, behind in ((900, 100.0), (850, 50.0), (800, 0.0)):
+            fastest = {**G.card(self.road(time, 0.7 if time == 900 else 0.4)), "_ends": LOCS}
+            self.assertEqual((behind, time - 700.0), G.behind_quickest_s(P.FakeActor(answer), fastest, ("avoid_highways",)), time)
 
 
 NAMES = ("Exampleton City Hall", "Example Street Library", "Sampleville Court House")
@@ -162,7 +187,7 @@ TRIPS = {
 }
 SHARE = {"count", "n", "pct"}
 RESULT_KEYS = {"format", "written", "options", "roads", "classes", "all", "town", "middle", "long", "planned", "failed",
-               "one_card", "two_cards", "A", "B", "C", "D", "E_instruction", "E_turn", "behind_quickest_s", "plan_ms",
+               "one_card", "two_cards", "A", "B", "C", "D", "E_instruction", "E_turn", "behind_quickest_s", "plan_ms", "left_out", "minute", "five_minutes", "largest_s",
                "middle_where_b", "largest", "worst_tenth"} | SHARE
 
 

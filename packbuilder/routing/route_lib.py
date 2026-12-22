@@ -180,6 +180,10 @@ def validate_preset_file(pf: dict) -> list[str]:
     if errs:
         return errs
     oids = [o["id"] for o in options]
+    for oid in oids:
+        pool = compose(pf["sheet"]["set_of"], [oid], pf)
+        limits = {**pf["sheet"].get("avoid_limits", {}), **pool.get("fallback_when", {})}
+        errs += [f"sheet.avoid_limits: no {flag}_km_over for the option {oid}" for flag in pool["avoids"] if f"{flag}_km_over" not in limits]
     for t in types:
         for n in range(len(oids) + 1):
             for combo in itertools.combinations(oids, n):
@@ -190,11 +194,17 @@ def validate_preset_file(pf: dict) -> list[str]:
 def validate_sheet(sheet: dict | None, types: list[dict]) -> list[str]:
     """Problems with presets.json "sheet" ([run_sheet]): set_of names the offered route type whose pool is the
     route sheet's set of routes, least_time the offered type that is the quickest of them; no other type may
-    be offered, for it would have no card."""
+    be offered, for it would have no card. avoid_limits: the km of an avoided road that needs no reason, for a road
+    without a fallback_when limit ([sheet_limits])."""
     if not sheet:
         return ["sheet: missing"]
     offered = {t.get("id"): t for t in types if t.get("offered")}
     errs = []
+    for k, v in sheet.get("avoid_limits", {}).items():
+        if k not in ("highway_km_over", "toll_km_over"):
+            errs.append(f"sheet.avoid_limits: unknown condition {k}")
+        elif isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0:
+            errs.append(f"sheet.avoid_limits: {k} must be a number of km >= 0")
     for key, selects in (("set_of", True), ("least_time", False)):
         tid = sheet.get(key)
         if tid not in offered:
@@ -530,13 +540,17 @@ def run_sheet(a, locations: list[dict], option_ids=(), **extra) -> dict:
     The ends are decided once, as [run_preset] decides them, with the least_time type (Fastest). Then the pool of
     the set_of type (Simpler) is asked once, to those ends: the set. "fastest" is its quickest route, "simpler"
     the one with the lowest count ([pool_count]: with the type's "min_turns" its real turns) among those within
-    the pool's time limit, and only when it is lower than "fastest"'s; else both are the same route and "one_card"
-    is true. Ties: the lower count (Fastest) or the least time (Simpler), then the earlier in the pool.
+    the pool's time limit of "fastest", and only when it is lower than "fastest"'s; else both are the same route and
+    "one_card" is true. Ties: the lower count (Fastest) or the least time (Simpler), then the earlier in the set.
 
     Options: when no request of the pool finds a route, or its quickest route uses more of an avoided road than
-    fallback_when allows and the fallback pool's quickest uses less, the fallback pool is the set and both cards
-    say so ("used_fallback", "fallback_reason", "fallback_warning" as [run_preset]). Simpler never uses more of
-    such a road than the limit or than Fastest, whichever is more.
+    fallback_when allows, the fallback pool is asked too and the set is the routes of both ("set_size" does not
+    count a fallback route the set already holds, [_way]). A trip that starts, stops or ends on an avoided road can
+    only be given routes that use it. So of each avoided road "fastest" uses no more than the road's limit
+    ([sheet_limits]) or than the trip's own route, whichever is more, and "simpler" no more than the limit or than
+    "fastest" (each within 1 m). The own route is the one the least_time type alone gives: the main route of the
+    pool's first request, or of the fallback pool's when that is asked and uses less. A card whose route a fallback
+    request gave says so ("used_fallback", "fallback_reason", "fallback_warning" as [run_preset]).
 
     A card holds "trip", "_request" and "_index"; the main route of its request (index 0) carries the request
     without "alternates", as [_check_route] asks a main route. Besides: "set_size", "_ends" and the decision's
@@ -547,8 +561,8 @@ def run_sheet(a, locations: list[dict], option_ids=(), **extra) -> dict:
     ends, info = decide_ends(m, locations, plain, **extra)
     ends = decide_entrances(m, ends, plain, **extra)
 
-    def ask(candidates: str) -> list[dict]:
-        return pool_members(m, ends, pool, pool.get(candidates, []), **extra)
+    def ask(candidates: str, **marks) -> list[dict]:
+        return [{**r, **marks} for r in pool_members(m, ends, pool, pool.get(candidates, []), **extra)]
 
     def time(r):
         return r["trip"]["summary"]["time"]
@@ -556,36 +570,55 @@ def run_sheet(a, locations: list[dict], option_ids=(), **extra) -> dict:
     def quickest(routes):   # min() keeps the first of equals
         return min(routes, key=lambda r: (time(r), pool_count(r, pool)))
 
-    members, marks = ask("candidates"), {}
-    if not members:
-        members, marks = ask("fallback_candidates"), {"used_fallback": True, "fallback_reason": "no_route"}
-    if not members:
+    when = {cond.split("_km_over")[0]: km for cond, km in pool.get("fallback_when", {}).items()}
+    first, fallback, reason = ask("candidates"), [], "no_route"
+    if first:
+        used = {flag: flagged_km(quickest(first), flag) for flag in when}
+        reason = next((f"{flag} km {used[flag]:.1f} > {limit}" for flag, limit in when.items() if used[flag] > limit), None)
+    if reason:
+        fallback = ask("fallback_candidates", used_fallback=True, fallback_reason=reason)
+    if not first + fallback:
         return {"error": "no candidate route"}
-    fastest = quickest(members)
-    limits = {cond.split("_km_over")[0]: km for cond, km in pool.get("fallback_when", {}).items()}
-    for flag, limit in limits.items():
-        used = flagged_km(fastest, flag)
-        if used > limit:
-            other = ask("fallback_candidates")
-            if other and flagged_km(quickest(other), flag) < used:
-                members, fastest = other, quickest(other)
-                marks = {"used_fallback": True, "fallback_reason": f"{flag} km {used:.1f} > {limit}"}
-                break
-    limit_s = pool_limit_s(members, pool)
-    allowed = [r for r in members if time(r) <= limit_s
-               and all(flagged_km(r, flag) <= max(limit, flagged_km(fastest, flag)) + 0.001 for flag, limit in limits.items())]
-    pick = min(allowed, key=lambda r: (pool_count(r, pool), time(r)))
+    own = (first or fallback)[0]
+    if first and fallback and any(flagged_km(own, flag) > limit and flagged_km(fallback[0], flag) < flagged_km(own, flag)
+                                  for flag, limit in when.items()):
+        own = fallback[0]
+    members = first + fallback
+    # an answer may tell a line the set already holds in other words (fewer turns, less of a road): it stays to be picked
+    size = sum(i < len(first) or _way(r) not in map(_way, members[:i]) for i, r in enumerate(members))
+    limits = sheet_limits(pf, pool)
+
+    def like(route):
+        """The members that use no more of each avoided road than its limit or than [route]."""
+        return [r for r in members if all(flagged_km(r, flag) <= max(limit, flagged_km(route, flag)) + 0.001 for flag, limit in limits.items())]
+
+    fastest = quickest(like(own))
+    limit_s = pool_limit_s([fastest], pool)
+    pick = min((r for r in like(fastest) if time(r) <= limit_s), key=lambda r: (pool_count(r, pool), time(r)))
 
     def card(r):
-        out = {**r, **marks}
+        out = dict(r)
         if r["_index"] == 0:
             out["_request"] = {k: v for k, v in r["_request"].items() if k != "alternates"}
-        return _no_route_fallback(pool, out) if marks.get("fallback_reason") == "no_route" else out
+        return _no_route_fallback(pool, out) if r.get("fallback_reason") == "no_route" else out
 
     first = card(fastest)
     second = card(pick) if pool_count(pick, pool) < pool_count(fastest, pool) else first
-    return {"fastest": first, "simpler": second, "one_card": second is first, "set_size": len(members), "_ends": ends,
+    return {"fastest": first, "simpler": second, "one_card": second is first, "set_size": size, "_ends": ends,
             **{k: v for k, v in info.items() if v}}
+
+
+def sheet_limits(pf: dict, pool: dict) -> dict:
+    """The km of each road the options of [pool] avoid that a card of the route sheet may use whatever the trip's own
+    route uses: the road's fallback_when limit, else presets.json sheet.avoid_limits (Kotlin: PresetSet.sheetLimits)."""
+    when = {**pf["sheet"].get("avoid_limits", {}), **pool.get("fallback_when", {})}
+    return {flag: when[f"{flag}_km_over"] for flag in pool.get("avoids", [])}
+
+
+def _way(r: dict) -> tuple:
+    """What makes two routes of a set the same one: the time, the length and the line."""
+    trip = r["trip"]
+    return trip["summary"]["time"], trip["summary"]["length"], [leg["shape"] for leg in trip["legs"]]
 
 
 def decision_preset(preset: dict) -> dict:

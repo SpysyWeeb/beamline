@@ -190,12 +190,17 @@ class RoutePlanner(
      * The ends are decided once, as [plan] decides them, with the leastTime type (Fastest). Then the pool of the setOf
      * type (Simpler) is asked once, to those ends: the set. Fastest is its quickest route, Simpler the one with the
      * lowest count ([poolCount]: with the type's min_turns its real turns) among those within the pool's time limit
-     * ([poolLimitS]), and only when it is lower than Fastest's; else both are the same route
-     * ([SheetResult.Ok.oneCard]). Ties: the lower count (Fastest) or the least time (Simpler), then the earlier in the pool.
+     * of Fastest ([poolLimitS]), and only when it is lower than Fastest's; else both are the same route
+     * ([SheetResult.Ok.oneCard]). Ties: the lower count (Fastest) or the least time (Simpler), then the earlier in the set.
      *
      * Options: when no request of the pool finds a route, or its quickest route uses more of an avoided road than
-     * `fallback_when` allows and the fallback pool's quickest uses less, the fallback pool is the set and both cards say
-     * so. Simpler never uses more of such a road than the limit or than Fastest, whichever is more.
+     * `fallback_when` allows, the fallback pool is asked too and the set is the routes of both ([SheetResult.Ok.setSize]
+     * does not count a fallback route the set already holds, [isTwin]). A trip that starts, stops or ends on an avoided road can only be
+     * given routes that use it. So of each avoided road Fastest uses no more than the road's limit
+     * ([PresetSet.sheetLimits]) or than the trip's own route, whichever is more, and Simpler no more than the limit or
+     * than Fastest (each within 1 m). The own route is the one the leastTime type alone gives: the main route of the
+     * pool's first request, or of the fallback pool's when that is asked and uses less. A card whose route a fallback
+     * request gave says so ([PlanResult.Ok.usedFallback], [PlanResult.Ok.noRouteFallback]).
      *
      * A card that is the main route of its request carries the request without `alternates`, as [checkRoute] asks a main
      * route; an alternate keeps its request and its index.
@@ -209,37 +214,36 @@ class RoutePlanner(
         val stops = decideEntrances(calls, decided.stops, plain)
 
         val preset = presets.compose(sheet.setOf, optionIds)
-        var set = poolMembers(calls, stops, preset, preset.candidates)
-        val noRoute = set.members.isEmpty() && preset.fallbackCandidates.isNotEmpty()
-        var usedFallback = noRoute
-        if (noRoute) set = poolMembers(calls, stops, preset, preset.fallbackCandidates)
-        var fastest = set.quickest(preset)
-            ?: return SheetResult.Failed(PlanResult.Failed(RoutingProblem.from(set.error, request.stops.map { it.point }, coverage), calls.count))
-        for ((flag, limitM) in preset.fallbackWhen) {
-            if (fastest.route.flaggedM(flag) > limitM) {
-                val other = poolMembers(calls, stops, preset, preset.fallbackCandidates)
-                val quickest = other.quickest(preset)
-                if (quickest != null && quickest.route.flaggedM(flag) < fastest.route.flaggedM(flag)) {
-                    set = other
-                    fastest = quickest
-                    usedFallback = true
-                    break
-                }
-            }
-        }
+        val first = poolMembers(calls, stops, preset, preset.candidates)
+        val quick = first.members.quickest(preset)
+        val askFallback = quick == null || preset.fallbackWhen.any { (flag, limitM) -> quick.route.flaggedM(flag) > limitM }
+        val fallback = if (askFallback && preset.fallbackCandidates.isNotEmpty()) poolMembers(calls, stops, preset, preset.fallbackCandidates) else null
+        val others = fallback?.members.orEmpty()
+        val main = (first.members + others).firstOrNull()
+            ?: return SheetResult.Failed(PlanResult.Failed(RoutingProblem.from((fallback ?: first).error, request.stops.map { it.point }, coverage), calls.count))
+        val own = others.firstOrNull()?.takeIf { o ->
+            preset.fallbackWhen.any { (flag, limitM) -> main.route.flaggedM(flag) > limitM && o.route.flaggedM(flag) < main.route.flaggedM(flag) }
+        } ?: main
+        val set = first.members + others
+        // an answer may tell a line the set already holds in other words (fewer turns, less of a road): it stays to be picked
+        val size = set.withIndex().count { (i, o) -> i < first.members.size || set.take(i).none { isTwin(it, o) } }
+        val limits = presets.sheetLimits(preset)
+
+        /** The routes of the set that use no more of each avoided road than its limit or than [m]. */
+        fun like(m: Member) = set.filter { o -> limits.all { (flag, limitM) -> o.route.flaggedM(flag) <= maxOf(limitM, m.route.flaggedM(flag)) + 1.0 } }
+        val fastest = like(own).quickest(preset)!!
         val limitS = poolLimitS(fastest.route.timeS, preset)
-        val pick = set.members
-            .filter { m -> m.route.timeS <= limitS && preset.fallbackWhen.all { (flag, limitM) -> m.route.flaggedM(flag) <= maxOf(limitM, fastest.route.flaggedM(flag)) + 1.0 } }
-            .minWith(compareBy({ poolCount(it.route, preset) }, { it.route.timeS }))
+        val pick = like(fastest).filter { it.route.timeS <= limitS }.minWith(compareBy({ poolCount(it.route, preset) }, { it.route.timeS }))
 
         fun card(m: Member): PlanResult.Ok {
             val guidedBy = if (m.chosen.routeIndex == 0) JsonObject(m.chosen.request - "alternates") else m.chosen.request
-            val planned = Outcome.Picked(m.route, m.chosen.copy(request = guidedBy), usedFallback, set.members.size, noRoute)
+            val fell = others.any { it === m }
+            val planned = Outcome.Picked(m.route, m.chosen.copy(request = guidedBy), fell, size, noRouteFallback = fell && quick == null)
             return ok(calls, stops, decided, preset, planned, alternates = emptyList())
         }
-        val first = card(fastest)
-        val second = if (poolCount(pick.route, preset) < poolCount(fastest.route, preset)) card(pick) else first
-        return SheetResult.Ok(first, second, set.members.size)
+        val quickest = card(fastest)
+        val simplest = if (poolCount(pick.route, preset) < poolCount(fastest.route, preset)) card(pick) else quickest
+        return SheetResult.Ok(quickest, simplest, size)
     }
 
     private fun runType(calls: Calls, stops: List<Stop>, preset: Preset): Outcome =
@@ -599,10 +603,13 @@ class RoutePlanner(
     /** The routes of a pool in the order asked, and why there is none when [members] is empty (the last request's error). */
     private class Pool(val members: List<Member>, private val lastError: EngineException?) {
         val error get() = lastError ?: EngineException(442, "no candidate route")
-
-        /** The quickest route; equal times: the lowest count of the pool's [preset] ([poolCount]), then the first. Null for an empty pool. */
-        fun quickest(preset: Preset): Member? = members.minWithOrNull(compareBy({ it.route.timeS }, { poolCount(it.route, preset) }))
     }
+
+    /** The quickest of these routes; equal times: the lowest count of the pool's [preset] ([poolCount]), then the first. Null when there is none. */
+    private fun List<Member>.quickest(preset: Preset): Member? = minWithOrNull(compareBy({ it.route.timeS }, { poolCount(it.route, preset) }))
+
+    /** route_lib._way: the same route of a set: the time, the length and the line. */
+    private fun isTwin(a: Member, b: Member) = a.route.timeS == b.route.timeS && a.route.lengthM == b.route.lengthM && a.route.shape == b.route.shape
 
     /** route_lib.pool_members: for each of [candidates] its request's route, then that answer's alternates (only the first asks for them, and only between two stops). */
     private fun poolMembers(calls: Calls, stops: List<Stop>, preset: Preset, candidates: List<JsonObject>): Pool {

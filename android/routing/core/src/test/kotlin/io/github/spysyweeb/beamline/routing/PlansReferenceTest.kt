@@ -154,7 +154,7 @@ class PlansReferenceTest {
             compare(want.jsonObject, case(id, "fastest/$key").first, key, "$id $key")
             compared++
         }
-        assertEquals(21 * 4 + 16, compared, "the cases that run both types")
+        assertEquals(21 * 4 + 18, compared, "the cases that run both types")
     }
 
     /** The C1 routing fix (docs/experiments/23-batch-c.md): the owner's address case, its fallback, a dropped pin. */
@@ -216,8 +216,8 @@ class PlansReferenceTest {
             planCase(id, run)
             compared++
         }
-        assertEquals(48, compared, "8 cases of 2.11, 4 of the C1 routing fix, 4 of batch D's Simpler, 3 of its arrival side, 8 of batch E's lots, 7 of item 28's front doors, "
-            + "2 of item 35's other way into a lot, 12 of batch E2's one end point")
+        assertEquals(52, compared, "8 cases of 2.11, 4 of the C1 routing fix, 4 of batch D's Simpler, 3 of its arrival side, 8 of batch E's lots, 7 of item 28's front doors, "
+            + "2 of item 35's other way into a lot, 12 of batch E2's one end point, 4 of a start and an end on an avoided road")
     }
 
     /** Batch D (docs/next-round.md item 16): the arrival side without loops. */

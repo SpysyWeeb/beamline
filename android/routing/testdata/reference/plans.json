@@ -7597,6 +7597,140 @@
      -80.085541
     ]
    }
+  }, 
+  "i90_start_butler": {
+   "stops": [
+    {
+     "lat": 41.943116, 
+     "lon": -80.489605
+    }, 
+    {
+     "lat": 40.8612, 
+     "lon": -79.8953
+    }
+   ], 
+   "note": "a trip that starts on I-90 with Avoid highways: the sheet's Fastest uses no more motorway than the trip's own avoid route, and may come from the first requests while Simpler comes from the fallback", 
+   "fastest/highways": {
+    "time_s": 7408.2, 
+    "length_km": 154.314, 
+    "legs": 1, 
+    "maneuvers": 16, 
+    "maneuvers_total": 18, 
+    "highway_km": 1.85, 
+    "toll_km": 0, 
+    "endpoint_gap_m": [
+     0, 
+     3
+    ], 
+    "ok": true, 
+    "used_fallback": true, 
+    "real_turns": 11, 
+    "has_toll": false, 
+    "has_highway": true, 
+    "fallback_reason": "highway km 136.1 > 0.5", 
+    "tie_check": "kept", 
+    "end": "near", 
+    "end_point": [
+     40.8612, 
+     -79.895265
+    ]
+   }, 
+   "simpler/highways": {
+    "time_s": 7584.2, 
+    "length_km": 158.21, 
+    "legs": 1, 
+    "maneuvers": 11, 
+    "maneuvers_total": 13, 
+    "highway_km": 1.85, 
+    "toll_km": 0, 
+    "endpoint_gap_m": [
+     0, 
+     3
+    ], 
+    "ok": true, 
+    "used_fallback": true, 
+    "candidates_considered": 6, 
+    "real_turns": 7, 
+    "has_toll": false, 
+    "has_highway": true, 
+    "fallback_reason": "highway km 146.4 > 0.5", 
+    "tie_check": "kept", 
+    "end": "near", 
+    "end_point": [
+     40.8612, 
+     -79.895265
+    ]
+   }
+  }, 
+  "scranton_turnpike": {
+   "stops": [
+    {
+     "lat": 41.408687, 
+     "lon": -75.662129
+    }, 
+    {
+     "lat": 40.149533, 
+     "lon": -75.844894, 
+     "search_filter": {
+      "min_road_class": "service_other", 
+      "max_road_class": "motorway"
+     }
+    }
+   ], 
+   "note": "a destination on a toll road with Avoid tolls: a quicker route with 23 km of toll road is on no card of the sheet, for the trip's own avoid route needs 4 km", 
+   "fastest/tolls": {
+    "time_s": 8162.6, 
+    "length_km": 196.392, 
+    "legs": 1, 
+    "maneuvers": 15, 
+    "maneuvers_total": 17, 
+    "highway_km": 133.58, 
+    "toll_km": 4.17, 
+    "endpoint_gap_m": [
+     22, 
+     0
+    ], 
+    "ok": true, 
+    "used_fallback": true, 
+    "real_turns": 6, 
+    "has_toll": true, 
+    "has_highway": true, 
+    "fallback_reason": "no_route", 
+    "fallback_warning": "No route to this place avoids toll roads. This route uses them.", 
+    "tie_check": "kept", 
+    "end": "near", 
+    "end_point": [
+     40.149533, 
+     -75.844894
+    ]
+   }, 
+   "simpler/tolls": {
+    "time_s": 8089.4, 
+    "length_km": 198.685, 
+    "legs": 1, 
+    "maneuvers": 9, 
+    "maneuvers_total": 11, 
+    "highway_km": 139.82, 
+    "toll_km": 22.79, 
+    "endpoint_gap_m": [
+     22, 
+     0
+    ], 
+    "ok": true, 
+    "used_fallback": true, 
+    "candidates_considered": 6, 
+    "real_turns": 2, 
+    "has_toll": true, 
+    "has_highway": true, 
+    "fallback_reason": "no_route", 
+    "fallback_warning": "No route to this place avoids toll roads. This route uses them.", 
+    "tie_check": "kept", 
+    "end": "near", 
+    "end_point": [
+     40.149533, 
+     -75.844894
+    ]
+   }
   }
  }, 
  "meta": {
@@ -7609,8 +7743,8 @@
    "oh", 
    "pa"
   ], 
-  "requests": 2366, 
-  "new_distinct_requests": 628
+  "requests": 2428, 
+  "new_distinct_requests": 652
  }, 
  "sheet": {
   "plans": {
@@ -12755,6 +12889,119 @@
      }, 
      "one_card": true, 
      "set_size": 4
+    }
+   }, 
+   "i90_start_butler": {
+    "highways": {
+     "fastest": {
+      "time_s": 7119.7, 
+      "length_km": 152.098, 
+      "legs": 1, 
+      "maneuvers": 13, 
+      "maneuvers_total": 15, 
+      "highway_km": 1.85, 
+      "toll_km": 0, 
+      "endpoint_gap_m": [
+       0, 
+       3
+      ], 
+      "ok": true, 
+      "real_turns": 9, 
+      "has_toll": false, 
+      "has_highway": true, 
+      "tie_check": "kept", 
+      "route_index": 1, 
+      "end": "near", 
+      "end_point": [
+       40.8612, 
+       -79.895265
+      ]
+     }, 
+     "simpler": {
+      "time_s": 7584.2, 
+      "length_km": 158.21, 
+      "legs": 1, 
+      "maneuvers": 11, 
+      "maneuvers_total": 13, 
+      "highway_km": 1.85, 
+      "toll_km": 0, 
+      "endpoint_gap_m": [
+       0, 
+       3
+      ], 
+      "ok": true, 
+      "used_fallback": true, 
+      "real_turns": 7, 
+      "has_toll": false, 
+      "has_highway": true, 
+      "fallback_reason": "highway km 136.1 > 0.5", 
+      "tie_check": "kept", 
+      "end": "near", 
+      "end_point": [
+       40.8612, 
+       -79.895265
+      ]
+     }, 
+     "one_card": false, 
+     "set_size": 11
+    }
+   }, 
+   "scranton_turnpike": {
+    "tolls": {
+     "fastest": {
+      "time_s": 8162.6, 
+      "length_km": 196.392, 
+      "legs": 1, 
+      "maneuvers": 15, 
+      "maneuvers_total": 17, 
+      "highway_km": 133.58, 
+      "toll_km": 4.17, 
+      "endpoint_gap_m": [
+       22, 
+       0
+      ], 
+      "ok": true, 
+      "used_fallback": true, 
+      "real_turns": 6, 
+      "has_toll": true, 
+      "has_highway": true, 
+      "fallback_reason": "no_route", 
+      "fallback_warning": "No route to this place avoids toll roads. This route uses them.", 
+      "tie_check": "kept", 
+      "end": "near", 
+      "end_point": [
+       40.149533, 
+       -75.844894
+      ]
+     }, 
+     "simpler": {
+      "time_s": 8162.6, 
+      "length_km": 196.392, 
+      "legs": 1, 
+      "maneuvers": 15, 
+      "maneuvers_total": 17, 
+      "highway_km": 133.58, 
+      "toll_km": 4.17, 
+      "endpoint_gap_m": [
+       22, 
+       0
+      ], 
+      "ok": true, 
+      "used_fallback": true, 
+      "real_turns": 6, 
+      "has_toll": true, 
+      "has_highway": true, 
+      "fallback_reason": "no_route", 
+      "fallback_warning": "No route to this place avoids toll roads. This route uses them.", 
+      "tie_check": "kept", 
+      "end": "near", 
+      "end_point": [
+       40.149533, 
+       -75.844894
+      ]
+     }, 
+     "one_card": true, 
+     "set_size": 6
     }
    }
   }

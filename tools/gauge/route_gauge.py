@@ -75,24 +75,34 @@ def same_route(a: dict, b: dict) -> bool:
 
 def cards(actor, locations: list[dict], option_ids) -> list[dict]:
     """The cards the route sheet shows (route_lib.run_sheet; Kotlin: RoutePlanner.planSheet): Fastest and Simpler, or
-    one card with both names. "_ends": where the plan ends; "_fallback": the cards come from the fallback requests
-    (an option left no way, or too much of the avoided road)."""
+    one card with both names. "_ends": where the plan ends."""
     sheet = R.run_sheet(actor, locations, option_ids)
     if "error" in sheet:
         return []
     named_routes = [([FASTEST, SIMPLER], "fastest")] if sheet["one_card"] else [([FASTEST], "fastest"), ([SIMPLER], "simpler")]
-    return [{"names": names, **card(sheet[k]), "_ends": sheet["_ends"], "_fallback": bool(sheet[k].get("used_fallback"))}
-            for names, k in named_routes]
+    return [{"names": names, **card(sheet[k]), "_ends": sheet["_ends"]} for names, k in named_routes]
 
 
-def behind_quickest_s(actor, fastest: dict, option_ids) -> float:
-    """How much longer the Fastest card's route takes than the quickest of the set: the members of Simpler's pool
-    with the same options and ends (of its fallback pool when Fastest itself is the fallback). 0 when no member
-    is quicker."""
-    p = R.compose("simpler", option_ids, presets())
-    members = R.pool_members(actor, fastest["_ends"], p, p["fallback_candidates" if fastest["_fallback"] else "candidates"])
-    quickest = min((card(m) for m in members), key=lambda c: c["time_s"], default=fastest)
-    return 0.0 if same_route(quickest, fastest) else max(0.0, fastest["time_s"] - quickest["time_s"])
+def behind_quickest_s(actor, fastest: dict, option_ids) -> tuple[float, float]:
+    """How much longer the Fastest card's route takes than the quickest route of the set it was allowed to be, and
+    than the quickest one left out for an avoided road (each 0 when none is quicker). The set: the members of Simpler's
+    pool with the same options and ends and, where the planner asks them too (no route, or the quickest over a
+    fallback_when limit), those of its fallback pool. Allowed: of each avoided road no more than its limit or than the
+    route the plain Fastest request gives, whichever is more, within 1 m."""
+    pf, ends = presets(), fastest["_ends"]
+    pool = R.compose("simpler", option_ids, pf)
+    members = R.pool_members(actor, ends, pool, pool["candidates"])
+    quickest = min(members, key=lambda m: m["trip"]["summary"]["time"], default=None)
+    if quickest is None or any(R.flagged_km(quickest, k.split("_km_over")[0]) > km for k, km in pool.get("fallback_when", {}).items()):
+        members += R.pool_members(actor, ends, pool, pool.get("fallback_candidates", []))
+    plain = R.run_preset_plain(actor, ends, R.compose("fastest", option_ids, pf))
+    bounds = {flag: max(km, R.flagged_km(plain, flag)) + 0.001 for flag, km in R.sheet_limits(pf, pool).items()}
+
+    def behind(routes: list[dict]) -> float:
+        first = min((card(m) for m in routes), key=lambda c: c["time_s"], default=fastest)
+        return 0.0 if same_route(first, fastest) else max(0.0, fastest["time_s"] - first["time_s"])
+    allowed = [all(R.flagged_km(m, flag) <= km for flag, km in bounds.items()) for m in members]
+    return behind([m for m, ok in zip(members, allowed) if ok]), behind([m for m, ok in zip(members, allowed) if not ok])
 
 
 def named(row: dict, name: str) -> dict | None:
@@ -100,14 +110,14 @@ def named(row: dict, name: str) -> dict | None:
 
 
 def read_trip(actor, locations: list[dict], option_ids) -> dict:
-    """One trip's row: its cards, how far Fastest is behind the quickest of the set (None without a Fastest card)
-    and the time the planning of the cards took."""
+    """One trip's row: its cards, how far Fastest is behind the quickest route it was allowed to be and behind the
+    quickest one left out for an avoided road (None without a Fastest card), and the time the planning of the cards took."""
     presets()
     t0 = time.perf_counter()
     cs = cards(actor, locations, option_ids)
     row = {"plan_ms": (time.perf_counter() - t0) * 1000.0, "cards": cs}
     fastest = named(row, FASTEST)
-    row["behind_s"] = behind_quickest_s(actor, fastest, option_ids) if fastest else None
+    row["behind_s"], row["left_out_s"] = behind_quickest_s(actor, fastest, option_ids) if fastest else (None, None)
     row["cards"] = [{k: c[k] for k in CARD_KEYS} for c in cs]
     return row
 
@@ -145,6 +155,9 @@ def summary(rows: list[dict]) -> dict:
     ms = sorted(r["plan_ms"] for r in planned)
     out["behind_quickest_s"] = {"middle": pick(behind, 0.5), "middle_where_b": pick([b for b in behind if b > 0], 0.5),
                                 "largest": pick(behind, 1.0)}
+    left_out = sorted(r["left_out_s"] for r in planned if r["left_out_s"] is not None)
+    out["left_out"] = {"minute": share(sum(s >= 60 for s in left_out), len(left_out)),
+                       "five_minutes": share(sum(s >= 300 for s in left_out), len(left_out)), "largest_s": pick(left_out, 1.0)}
     out["plan_ms"] = {"middle": pick(ms, 0.5), "worst_tenth": pick(ms, 0.9)}
     return out
 
@@ -205,6 +218,9 @@ def print_result(result: dict) -> None:
             print(f"  {k:<14}{x['count']:>5} of {x['n']:<5}" + (f"{x['pct']:5.1f} %" if x["n"] else ""))
         b, p = s["behind_quickest_s"], s["plan_ms"]
         print(f"  Fastest behind the quickest: middle {b['middle']} s, middle where B {b['middle_where_b']} s, largest {b['largest']} s")
+        x = s["left_out"]
+        print(f"  a quicker route left out for an avoided road: by 1 min or more {x['minute']['count']} of {x['minute']['n']}, "
+              f"by 5 min or more {x['five_minutes']['count']}, largest {x['largest_s']} s")
         print(f"  planning a trip: middle {p['middle']} ms, worst tenth {p['worst_tenth']} ms")
 
 

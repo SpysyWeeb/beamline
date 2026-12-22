@@ -95,9 +95,10 @@ data class PresetDefault(val routeType: String, val options: Set<String>)
 /**
  * presets.json "sheet" ([io.github.spysyweeb.beamline.routing.planner.RoutePlanner.planSheet]): the route sheet's
  * cards come from one set of routes, the candidate pool of the route type [setOf] (Simpler, which picks from it by
- * its own rule); the card of the type [leastTime] (Fastest) is the quickest route of that set.
+ * its own rule); the card of the type [leastTime] (Fastest) is the quickest route of that set. [avoidLimits]: the
+ * metres of an avoided road that need no reason, for a road without a fallback_when limit ([PresetSet.sheetLimits]).
  */
-data class SheetRule(val setOf: String, val leastTime: String)
+data class SheetRule(val setOf: String, val leastTime: String, val avoidLimits: Map<RoadFlag, Double>)
 
 /** App-side result checks from presets.json "checks". */
 data class ResultChecks(val warnIfEndpointGapMOver: Double)
@@ -181,6 +182,14 @@ class PresetSet(
     }
 
     /**
+     * route_lib.sheet_limits: the metres of each road the options of [pool] avoid that a card of the route sheet may
+     * use whatever the trip's own route uses: the road's fallback_when limit, else the [sheet]'s [SheetRule.avoidLimits]
+     * ([parse] refuses a file in which a road has neither).
+     */
+    fun sheetLimits(pool: Preset): Map<RoadFlag, Double> =
+        (sheet!!.avoidLimits + pool.fallbackWhen).filterKeys { it in pool.avoids }
+
+    /**
      * A preset by name: a route type ("simpler"), a type with options joined by "+"
      * ("fastest+avoid_tolls"), or one of the two option ids of format 1 alone ("avoid_highways"),
      * which means the default type with that option. For callers that name a plan by one string
@@ -233,12 +242,15 @@ class PresetSet(
                 requiresConfig = root["requires_config"]?.jsonObject ?: emptyMap(),
                 valhallaVersion = root["valhalla_version"]!!.jsonPrimitive.content,
                 everyRequest = EveryRequest.parse(root["every_request"]?.jsonObject ?: error("presets.json: every_request missing")),
-                sheet = SheetRule(sheet!!.str("set_of")!!, sheet.str("least_time")!!),
+                sheet = SheetRule(sheet!!.str("set_of")!!, sheet.str("least_time")!!, fallbackWhenOf(sheet, "avoid_limits")),
             )
             // every composition is valid for Valhalla 3.9.1 (route_lib.validate_preset_file does the same)
             val ids2 = options.map { it.id }
             val subsets = (0 until (1 shl ids2.size)).map { m -> ids2.filterIndexed { i, _ -> m and (1 shl i) != 0 }.toSet() }
-            val problems = types.flatMap { t -> subsets.flatMap { s -> PresetValidator.validate(set.compose(t.id, s)) } }
+            val problems = options.flatMap { o ->
+                val pool = set.compose(set.sheet!!.setOf, setOf(o.id))
+                (pool.avoids - set.sheetLimits(pool).keys).map { "sheet.avoid_limits: no ${it.key}_km_over for the option ${o.id}" }
+            } + types.flatMap { t -> subsets.flatMap { s -> PresetValidator.validate(set.compose(t.id, s)) } }
             require(problems.isEmpty()) { "presets.json: " + problems.joinToString("; ") }
             return set
         }
@@ -268,12 +280,21 @@ class PresetSet(
 
         /**
          * route_lib.validate_sheet: set_of names the offered route type whose pool is the route sheet's set of routes,
-         * least_time the offered type that is the quickest of them; no other type may be offered, for it would have no card.
+         * least_time the offered type that is the quickest of them; no other type may be offered, for it would have no card;
+         * avoid_limits ([SheetRule.avoidLimits]) holds numbers of km.
          */
         private fun sheetProblems(sheet: JsonObject?, types: List<RouteType>): List<String> {
             if (sheet.isNullOrEmpty()) return listOf("sheet: missing")
             val offered = types.filter { it.offered }.associateBy { it.id }
-            val errs = listOf("set_of" to true, "least_time" to false).mapNotNull { (key, selects) ->
+            val limits = sheet["avoid_limits"]?.jsonObject.orEmpty().mapNotNull { (k, v) ->
+                val km = (v as? JsonPrimitive)?.takeIf { !it.isString }?.doubleOrNull
+                when {
+                    RoadFlag.entries.none { "${it.key}_km_over" == k } -> "sheet.avoid_limits: unknown condition $k"
+                    km == null || km < 0 -> "sheet.avoid_limits: $k must be a number of km >= 0"
+                    else -> null
+                }
+            }
+            val errs = limits + listOf("set_of" to true, "least_time" to false).mapNotNull { (key, selects) ->
                 val id = sheet.str(key)
                 val type = offered[id]
                 when {
@@ -289,10 +310,10 @@ class PresetSet(
 
         private fun JsonObject.str(k: String) = this[k]?.jsonPrimitive?.content
 
-        private fun fallbackWhenOf(p: JsonObject): Map<RoadFlag, Double> =
-            p["fallback_when"]?.jsonObject?.map { (k, v) ->
+        private fun fallbackWhenOf(p: JsonObject, key: String = "fallback_when"): Map<RoadFlag, Double> =
+            p[key]?.jsonObject?.map { (k, v) ->
                 val flag = RoadFlag.entries.firstOrNull { "${it.key}_km_over" == k }
-                    ?: throw IllegalArgumentException("${p.str("id")}: unknown fallback_when condition $k")
+                    ?: throw IllegalArgumentException("${p.str("id")}: unknown $key condition $k")
                 flag to v.jsonPrimitive.doubleOrNull!! * 1000.0 // km in the file, metres here
             }?.toMap() ?: emptyMap()
 
