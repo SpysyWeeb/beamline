@@ -11,7 +11,8 @@ was found in the middle of the screen: pixel counts of the live (route blue) and
 of the white ring there and in two control squares 300 px to the left and right, not the picture.
 puck_state is "live", "grey" or "none". --recount analyses saved runs again without the phone.
 
-Per run: the app is force-stopped and started at a public test view (Pittsburgh z12, so the
+Per run: the app is force-stopped and started with the made-up places (phone.py) and the position
+log (`--ez location_log true`) at a public test view (Pittsburgh z12, so the
 camera does not show the position), the app's own log (logcat --pid) is streamed for --seconds,
 then "Show my position" is tapped (only with the app in front), the camera centres on the puck and
 a screenshot is taken. It needs a test-extras build and grants ACCESS_FINE/COARSE_LOCATION to the
@@ -169,22 +170,22 @@ def analyse_log(lines: list[str]) -> dict:
 
 
 def one_run(ph: phone.Phone, n: int, seconds: float, out: Path) -> dict:
-    ph.sh(f"am force-stop {phone.APP}")
-    time.sleep(1.5)
     t_start = time.time()
-    ph.start(40.44, -80.0, 12, stop_first=False)
+    ph.start(40.44, -80.0, 12, location_log=True)
     pid = ph.pid()
     logf = out / f"location-run{n}.log"
     with open(logf, "w", encoding="utf-8") as f:
         p = subprocess.Popen([ph.adb, "-s", ph.serial, "logcat", "-v", "threadtime", f"--pid={pid}"], stdout=f,
                              stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace")
-        time.sleep(seconds)
-        tapped = ph.tap_label("Show my position", timeout=8)
-        time.sleep(6)
-        shot = out / f"location-run{n}-puck.png"
-        if ph.front() == phone.APP:
-            shot.write_bytes(ph.run("exec-out", "screencap", "-p", binary=True))
-        p.terminate()
+        try:
+            time.sleep(seconds)
+            tapped = ph.tap_label("Show my position", timeout=8)
+            time.sleep(6)
+            shot = out / f"location-run{n}-puck.png"
+            if ph.front() == phone.APP:
+                shot.write_bytes(ph.screenshot())
+        finally:
+            p.terminate()
     lines = logf.read_text(encoding="utf-8", errors="replace").splitlines()
     res = {"run": n, **analyse_log(lines), "tapped_show_my_position": tapped}
     if shot.exists():
