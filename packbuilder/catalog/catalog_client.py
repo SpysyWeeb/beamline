@@ -363,16 +363,17 @@ def get_pack(catalog_url: str, key: str, out: Path, skip_optional: bool, min_ver
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    accepted = ",".join(map(str, cf.MANIFEST_VERSIONS))
     sub = ap.add_subparsers(dest="cmd", required=True)
     ls = sub.add_parser("list")
     ls.add_argument("url")
-    ls.add_argument("--manifest-versions", default="3")
+    ls.add_argument("--manifest-versions", default=accepted)
     g = sub.add_parser("get")
     g.add_argument("url")
     g.add_argument("key", help="USPS code (PA) or pack id (us-pa)")
     g.add_argument("--out", required=True, type=Path)
     g.add_argument("--skip-optional", action="store_true")
-    g.add_argument("--manifest-versions", default="3")
+    g.add_argument("--manifest-versions", default=accepted)
     a = ap.parse_args(argv)
     versions = [int(v) for v in a.manifest_versions.split(",") if v.strip()]
     try:

@@ -6,6 +6,7 @@ import contextlib
 import hashlib
 import io
 import json
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -19,9 +20,11 @@ from unittest import mock
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "packbuilder" / "pack"))
+sys.path.insert(0, str(REPO / "packbuilder" / "catalog"))
 sys.path.insert(0, str(REPO / "android" / "scripts"))
 sys.path.insert(0, str(REPO / "tools"))
 import assemble  # noqa: E402
+import catalog_format  # noqa: E402
 import export_packs_repo  # noqa: E402
 import read_pack  # noqa: E402
 
@@ -206,6 +209,21 @@ class PackVersionTest(unittest.TestCase):
     def test_a_newer_map_of_the_same_schema_is_assembled(self):
         assemble.assemble("pa", Inputs(self.root, schema="4.16.0").src(), self.out, True, False, True, CREATED)
         self.assertTrue((self.out / "us-pa").is_dir())
+
+    def test_the_pack_versions_of_the_tools_and_the_app_fit_together(self):
+        """assemble.py and read_pack.py keep a number of their own, because each must work alone. The demo app
+        (android/demo/states) has its own too and is left out on purpose: it also opens packs of version 2.
+
+        The lowest accepted version may be below the others: it stays while the published list holds such a pack."""
+        app = (REPO / "android/core/packs/src/main/kotlin/io/github/spysyweeb/beamline/packs/PackManifest.kt").read_text(
+            encoding="utf-8")
+        lowest, highest = catalog_format.MANIFEST_VERSIONS
+        app_reads = int(re.search(r"const val SUPPORTED_VERSION = (\d+)", app).group(1))
+        made = assemble.MANIFEST_VERSION
+        self.assertEqual(app_reads, highest, "PackManifest.kt and the highest of catalog_format.py")
+        self.assertEqual(made, read_pack.SUPPORTED_MANIFEST, "assemble.py and read_pack.py")
+        self.assertIn(made, range(lowest, highest + 1), "assemble.py makes packs that catalog_format.py does not accept")
+        self.assertIn(lowest, assemble.PACK_VERSIONS, "the lowest of catalog_format.py is no version assemble.py knows")
 
     def sample_parts(self) -> dict:
         sample = REPO / "android/core/packs/src/test/resources/manifest-v3.json"

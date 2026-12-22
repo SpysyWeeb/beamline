@@ -198,7 +198,7 @@ def check_version(parts: dict, who_has: str) -> None:
                 differ.append(f"{name} {field} {want}, {who_has} {have}")
     if differ:
         raise Refused(f"pack version {MANIFEST_VERSION} stands for {'; '.join(differ)}: a new value needs a new pack "
-                      "version (MANIFEST_VERSION and PACK_VERSIONS in packbuilder/pack/assemble.py)")
+                      "version (see 'The pack version' in packbuilder/pack/README.md)")
 
 
 def check_sources() -> None:

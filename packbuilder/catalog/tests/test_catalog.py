@@ -11,16 +11,19 @@ import threading
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE.parents[2] / "android" / "scripts"))
+sys.path.insert(0, str(HERE.parents[1] / "comma" / "tests"))
 
 import build_catalog  # noqa: E402
 import catalog_client  # noqa: E402
 import catalog_format as cf  # noqa: E402
 import read_pack  # noqa: E402
 import serve_packs  # noqa: E402
+import test_weekly as tw  # noqa: E402  (its made-up GitHub; its own tests are not run from here)
 
 
 GRAPH_BUILD = "261114-pa-v3.9.1-b1"           # a made-up road build
@@ -261,6 +264,35 @@ class CatalogTests(unittest.TestCase):
         cat = json.loads((self.tmp / "s5/catalog/catalog.json").read_text(encoding="utf-8"))
         self.assertEqual(202611152241, cat["packs"][0]["pack_version"])  # from created_utc
 
+    def test_the_accepted_pack_versions_stand_in_one_place(self):
+        site, v4 = self.tmp / "s12", make_pack(self.tmp / "v4", manifest_version=4)
+        self.assertEqual(0, build("--out", site, "--pack", v4, "--manifest-versions", "4"), build.last_err)
+        data = (site / "catalog/catalog.json").read_bytes()
+        server = Server(site)
+        self.addCleanup(server.close)
+
+        def usable():
+            return [e["id"] for e in cf.parse(data, server.url())[1]]
+
+        def listed():
+            out = io.StringIO()
+            with redirect_stdout(out):
+                self.assertEqual(0, catalog_client.main(["list", server.url()]))
+            return out.getvalue()
+        self.assertEqual([], usable())
+        self.assertIn("NEEDS_NEWER_APP", listed())
+        self.assertEqual(1, build("--out", self.tmp / "s13", "--pack", v4))
+        with mock.patch.object(cf, "MANIFEST_VERSIONS", (3, 4)):
+            with self.subTest("the reader"):
+                self.assertEqual(["us-pa"], usable())
+            with self.subTest("the client's list"):
+                self.assertIn("PA  Pennsylvania: build 202611152241", listed())
+            with self.subTest("the client's get"), redirect_stdout(io.StringIO()):
+                self.assertEqual(0, catalog_client.main(["get", server.url(), "PA", "--out", str(self.tmp / "got")]))
+            for version, pack in ((3, self.pack), (4, v4)):
+                with self.subTest("the builder", version=version):
+                    self.assertEqual(0, build("--out", self.tmp / f"s14-{version}", "--pack", pack, "--check"), build.last_err)
+
     def test_an_archive_input_gives_the_same_entry(self):
         tar = archive_of(self.pack, self.tmp / "us-pa.tar")
         self.assertEqual(0, build("--out", self.tmp / "s6", "--archive", tar), build.last_err)
@@ -392,6 +424,21 @@ class ServerTests(unittest.TestCase):
     def test_fail_every(self):
         self.s.opts.fail_every = 2
         self.assertEqual([200, 503, 200, 503], [self.req()[0].status for _ in range(4)])
+
+
+class WeeklyPublishTests(tw.GitHubTest):
+    def test_the_publish_takes_every_pack_version_the_tools_accept(self):
+        """The first week of a new pack version: Pennsylvania has it, Ohio's build failed and keeps its old pack."""
+        self.published_before("pa", "oh")
+        self.hand_over("pa")
+        file = self.inn / "results" / "result-pa" / "result.json"
+        result = json.loads(file.read_text(encoding="utf-8"))
+        result["catalog_entry"]["manifest_version"] = 4
+        file.write_text(json.dumps(result), encoding="utf-8")
+        with mock.patch.object(tw.weekly.catalog_code().cf, "MANIFEST_VERSIONS", (3, 4)):
+            self.run_publish()
+        published = json.loads(self.gh.releases["catalog"]["assets"]["catalog.json"])
+        self.assertEqual({"PA": 4, "OH": 3}, {e["state"]: e["manifest_version"] for e in published["packs"]})
 
 
 if __name__ == "__main__":

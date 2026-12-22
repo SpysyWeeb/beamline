@@ -348,7 +348,9 @@ def main(argv=None) -> int:
     ap.add_argument("--out", required=True, type=Path)
     ap.add_argument("--pack", action="append", default=[], type=Path, help="a pack folder")
     ap.add_argument("--archive", action="append", default=[], type=Path, help="a pack archive (.tar)")
-    ap.add_argument("--manifest-versions", default="3", help="comma-separated manifest versions to accept (default 3)")
+    lowest, highest = cf.MANIFEST_VERSIONS
+    ap.add_argument("--manifest-versions", default=",".join(map(str, range(lowest, highest + 1))),
+                    help="comma-separated manifest versions to accept (default %(default)s)")
     ap.add_argument("--prune", action="store_true", help="delete release folders no catalog entry names")
     ap.add_argument("--check", action="store_true", help="re-read every file the catalog names")
     a = ap.parse_args(argv)

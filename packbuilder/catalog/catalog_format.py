@@ -15,6 +15,11 @@ import urllib.parse
 
 FORMAT = "beamline-catalog/1"
 FORMAT_PREFIX = "beamline-catalog/"
+# The lowest and the highest pack version (manifest_version) the Python tools accept. The highest is the one the app
+# reads. The lowest stays while the published list still holds a pack of that version (a state whose build failed keeps
+# its old pack): the weekly publish stops at an entry outside the two. So version 4 begins with (3, 4), not (4, 4).
+# assemble.py, read_pack.py and the app have numbers of their own; packbuilder/pack/tests/test_assemble.py compares them.
+MANIFEST_VERSIONS = (3, 3)
 ENCODINGS = ("identity", "gzip")
 CATALOG_MAX_BYTES = 2 * 1024 * 1024
 MAX_FILE_BYTES = 8 * 1024 ** 3 - 1
@@ -188,9 +193,13 @@ def _entry(e: dict, min_version: int, max_version: int, max_file_bytes: int) -> 
     return e
 
 
-def parse(data: bytes, catalog_url: str, min_version: int = 3, max_version: int = 3,
+def parse(data: bytes, catalog_url: str, min_version: int | None = None, max_version: int | None = None,
           max_catalog_bytes: int = CATALOG_MAX_BYTES, max_file_bytes: int = MAX_FILE_BYTES):
-    """(catalog dict, usable entries, [(id, state, name, reason, detail)]); raises CatalogRefused."""
+    """(catalog dict, usable entries, [(id, state, name, reason, detail)]); raises CatalogRefused.
+
+    Without min_version or max_version the ones of MANIFEST_VERSIONS count, as they are at the call."""
+    min_version = MANIFEST_VERSIONS[0] if min_version is None else min_version
+    max_version = MANIFEST_VERSIONS[1] if max_version is None else max_version
     if len(data) > max_catalog_bytes:
         raise CatalogRefused("TOO_LARGE", f"larger than {max_catalog_bytes} bytes")
     try:

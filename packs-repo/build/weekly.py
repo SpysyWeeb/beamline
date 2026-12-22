@@ -3482,7 +3482,7 @@ def cmd_publish(a) -> None:
         if why is None and any(old.get(cands[st]["id"]) != cands[st]["catalog_entry"] for st in ours):
             cat_path = cc.bc.write_catalog(merge, packs, before_cat)
             try:
-                _, _, unusable = cc.cf.parse(cat_path.read_bytes(), cc.bc.site_url(merge), 3, 3)
+                _, _, unusable = cc.cf.parse(cat_path.read_bytes(), cc.bc.site_url(merge))
                 why = f"the reader refuses {', '.join(str(u[0]) for u in unusable)}" if unusable else None
             except cc.cf.CatalogRefused as e:
                 why = f"the reader refuses it ({e})"
