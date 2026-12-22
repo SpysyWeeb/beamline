@@ -217,7 +217,7 @@ class PlanningAndResumeTest {
         val whileAsking = mutableListOf<Pair<Phase, List<List<String>>>>()
         h.engine.failWhen = { whileAsking += h.phase() to cards(); null }
         h.routingGate.gated = true
-        h.askTrip("U5")
+        h.askTrip("B2")
         assertTrue(h.state.replanning)
         assertEquals(Phase.PLANNING to emptyList<List<String>>(), h.phase() to cards())
         // one call on the routing thread, then the gate is closed again
@@ -391,10 +391,10 @@ class PlanningAndResumeTest {
     fun `P4 a type whose card could not be made - the other card is chosen and keeps the trip's type`() = runTest {
         val base = BannerRules.bundled()
         val h = Harness(this, bannerRules = base.copy(roadAbbreviations = object : Map<String, String> by base.roadAbbreviations {
-            override fun get(key: String): String? = if (key == "Drive") throw IllegalStateException("no card") else base.roadAbbreviations[key]
+            override fun get(key: String): String? = if (key == "Boulevard") throw IllegalStateException("no card") else base.roadAbbreviations[key]
         }))
         try {
-            h.askTrip("U5")
+            h.askTrip("B2")
             h.advance(1_000)
             assertEquals(listOf(IllegalStateException::class.java.name), h.session.core.failures.distinct())
             h.session.core.failures.clear()

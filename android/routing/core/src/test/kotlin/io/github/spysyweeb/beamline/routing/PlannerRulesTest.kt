@@ -3,6 +3,7 @@ package io.github.spysyweeb.beamline.routing
 import io.github.spysyweeb.beamline.routing.engine.EngineException
 import io.github.spysyweeb.beamline.routing.engine.RoutingEngine
 import io.github.spysyweeb.beamline.routing.model.LatLon
+import io.github.spysyweeb.beamline.routing.model.ManeuverType
 import io.github.spysyweeb.beamline.routing.model.RoadFlag
 import io.github.spysyweeb.beamline.routing.model.RouteRequest
 import io.github.spysyweeb.beamline.routing.model.Stop
@@ -17,6 +18,7 @@ import io.github.spysyweeb.beamline.routing.planner.ArrivalSideResult
 import io.github.spysyweeb.beamline.routing.planner.TieCheckResult
 import io.github.spysyweeb.beamline.routing.planner.TileCoverage
 import io.github.spysyweeb.beamline.routing.preset.PresetSet
+import io.github.spysyweeb.beamline.routing.preset.resourceText
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -158,7 +160,7 @@ class PlannerRulesTest {
     }
 
     @Test
-    fun `simpler picks the fewest maneuvers within 10 percent and 10 minutes, not beyond`() {
+    fun `simpler picks the fewest turns within 10 percent and 10 minutes, not beyond`() {
         fun turns(n: Int) = Array(n + 2) { i -> Triple(if (i == 0) 1 else if (i == n + 1) 4 else 10, 1.0, false) }
         fun plan(base: Double, alt: Double, mp60: Double, mp300: Double, major: Double): Pair<PlanResult.Ok, FakeEngine> {
             val engine = FakeEngine { req ->
@@ -195,6 +197,23 @@ class PlannerRulesTest {
         // against the place itself
         assertEquals(TieCheckResult.KEPT, r3.tieCheck)
         assertEquals(6480.0, r3.route.timeS)
+    }
+
+    @Test
+    fun `slight turns, ramps, exits, keeps, merges, continue and a new road name are not real turns`() {
+        val real = setOf(10, 11, 12, 13, 14, 15, 26) // right, sharp right, U-turn right and left, sharp left, left, entering a roundabout
+        for (type in ManeuverType.entries) {
+            assertEquals(type.code in real, type.isRealTurn, "$type")
+            val r = RoutePlanner(FakeEngine { trip(Triple(1, 0.1, false), Triple(type.code, 1.0, false), Triple(4, 0.0, false)) }, presets).plan(RouteRequest(stops))
+            assertEquals(if (type.code in real) 1 else 0, (r as PlanResult.Ok).route.realTurnCount, "$type")
+        }
+    }
+
+    @Test
+    fun `simpler's pick is the fewest real turns, then the least time`() {
+        val engine = SheetEngine { req -> when (value(auto(req), "maneuver_penalty")) { "60" -> steps(640, 2, 9); "300" -> steps(650, 2, 1); else -> steps(600, 4, 2) } }
+        val r = RoutePlanner(engine, presets).plan(RouteRequest(stops, "simpler")) as PlanResult.Ok
+        assertEquals(Triple(640.0, 2, 11), Triple(r.route.timeS, r.route.realTurnCount, r.route.turnCount))
     }
 
     @Test
@@ -393,7 +412,16 @@ class PlannerRulesTest {
         fun man(type: Int, km: Double, flag: String? = null) =
             """{"type":$type,"instruction":"x","length":$km,"time":10,"begin_shape_index":0,"end_shape_index":1${flag?.let { ",\"$it\":true" }.orEmpty()}}"""
         val mans = listOf(man(1, 0.1)) + List(n) { man(10, 1.0) } + flagged.map { (km, flag) -> man(10, km, flag) } + man(last, 0.0)
-        val km = 0.1 + n + flagged.sumOf { it.first }
+        return answer(time, 0.1 + n + flagged.sumOf { it.first }, mans, cost, shape)
+    }
+
+    /** A route of [time] seconds with [real] right turns and [other] instructions that are no real turn. */
+    private fun steps(time: Int, real: Int, other: Int): String {
+        val types = listOf(1) + List(real) { 10 } + List(other) { 8 } + 4
+        return answer(time, types.size.toDouble(), types.map { """{"type":$it,"instruction":"x","length":1.0,"time":10,"begin_shape_index":0,"end_shape_index":1}""" }, time, SHAPE)
+    }
+
+    private fun answer(time: Int, km: Double, mans: List<String>, cost: Int, shape: String): String {
         return """{"trip":{"locations":[{"lat":40.0,"lon":-77.0},{"lat":40.01,"lon":-77.0}],"units":"kilometers",
             "legs":[{"maneuvers":[${mans.joinToString(",")}],"summary":{"length":$km,"time":$time},"shape":${JsonPrimitive(shape)}}],
             "summary":{"length":$km,"time":$time,"cost":$cost}}}"""
@@ -433,6 +461,34 @@ class PlannerRulesTest {
         for ((other, simpler, one) in listOf(Triple(590 to 7, 540.0 to 7, true), Triple(580 to 4, 580.0 to 4, false), Triple(600 to 4, 540.0 to 7, true))) {
             assertEquals(Triple(540.0 to 7, simpler, one), read(sheet(answer = pool(way(540, 7), way(other.first, other.second)))), "$other")
         }
+    }
+
+    /** Time, real turns and instructions of the Fastest card, the same of the Simpler card, one card? */
+    private fun turns(s: SheetResult.Ok) = listOf(s.fastest, s.simpler).map { Triple(it.route.timeS, it.route.realTurnCount, it.route.turnCount) } to s.oneCard
+
+    @Test
+    fun `Simpler never has more real turns than Fastest`() {
+        val fast = Triple(600.0, 3, 9)
+        assertEquals(listOf(fast, fast) to true, turns(sheet(answer = pool(steps(600, 3, 6), steps(620, 4, 2)))), "6 instructions against 9, but 4 real turns against 3")
+        assertEquals(listOf(fast, Triple(620.0, 2, 11)) to false, turns(sheet(answer = pool(steps(600, 3, 6), steps(620, 2, 9)))), "one real turn fewer, whatever the instructions")
+    }
+
+    @Test
+    fun `equal real turns is one card`() {
+        val fast = Triple(600.0, 3, 9)
+        assertEquals(listOf(fast, fast) to true, turns(sheet(answer = pool(steps(600, 3, 6), steps(620, 3, 2)))))
+        assertEquals(listOf(fast, Triple(620.0, 2, 10)) to false, turns(sheet(answer = pool(steps(600, 3, 6), steps(630, 2, 1), steps(620, 2, 8)))), "equal real turns: the least time")
+        val even = Triple(600.0, 2, 8)
+        assertEquals(listOf(even, even) to true, turns(sheet(answer = pool(steps(600, 3, 1), steps(600, 2, 6)))), "Fastest, equal times: fewer real turns")
+    }
+
+    @Test
+    fun `with min_maneuvers the sheet still counts every instruction`() {
+        val older = PresetSet.parse(resourceText("presets.json").replace("\"select\": \"min_turns\"", "\"select\": \"min_maneuvers\""))
+        fun sheet(answer: (JsonObject) -> String) = RoutePlanner(SheetEngine(answer = answer), older).planSheet(RouteRequest(stops), emptySet()) as SheetResult.Ok
+        assertEquals(listOf(Triple(600.0, 3, 9), Triple(620.0, 4, 6)) to false, turns(sheet(pool(steps(600, 3, 6), steps(620, 4, 2)))))
+        val even = Triple(600.0, 4, 6)
+        assertEquals(listOf(even, even) to true, turns(sheet(pool(steps(600, 3, 6), steps(600, 4, 2)))), "Fastest, equal times: fewer instructions")
     }
 
     @Test
@@ -522,6 +578,16 @@ class PlannerRulesTest {
             assertFalse(s.fastest.usedFallback)
         }
         assertFalse(sheet(answer = pool(way(600, 5), way(610, 1, 3.0 to "highway"))).oneCard, "without the option any road will do")
+    }
+
+    @Test
+    fun `Simpler may use the avoided road up to the limit or Fastest's own length, and a metre`() {
+        val fives = arrayOf(5.0 to "highway")
+        for ((own, km, one) in listOf(Triple(emptyArray(), 0.5009, false), Triple(emptyArray(), 0.5011, true), Triple(fives, 5.0009, false), Triple(fives, 5.0011, true))) {
+            val s = sheet("avoid_highways", answer = pool(way(600, 5, *own), way(610, 1, km to "highway")))
+            assertEquals(one, s.oneCard, "$km km; the limit is 0.5 km, Fastest uses ${own.sumOf { it.first }} km")
+            assertFalse(s.fastest.usedFallback, "the fallback pool has no less of that road")
+        }
     }
 
     @Test

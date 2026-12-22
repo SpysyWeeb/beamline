@@ -252,6 +252,25 @@ class SimplerBatchD(unittest.TestCase):
         r = R.run_preset(FakeActor(answer), LOCS, self.p)
         self.assertEqual(6570.0, r["trip"]["summary"]["time"])
 
+    def test_real_turns_are_right_left_sharp_u_turns_and_roundabouts(self):
+        """Not one: a slight turn, a ramp, an exit, a keep, a merge, a continue, a new road name."""
+        for t in range(46):
+            self.assertEqual(1 if t in (10, 11, 12, 13, 14, 15, 26) else 0, R.real_turn_count(trip((1, 0.1), (t, 1.0), (4, 0.0))), t)
+
+    def test_the_pick_is_the_fewest_real_turns_then_the_least_time(self):
+        def answer(req):
+            mp = auto(req).get("maneuver_penalty")
+            real, other, time = {60: (2, 9, 640.0), 300: (2, 1, 650.0)}.get(mp, (4, 2, 600.0))
+            return trip((1, 0.1), *[(10, 1.0)] * real, *[(8, 1.0)] * other, (4, 0.0), time=time)
+        r = R.run_preset(FakeActor(answer), LOCS, self.p)
+        self.assertEqual((640.0, 2, 11), (r["trip"]["summary"]["time"], R.real_turn_count(r), R.instruction_count(r)))
+
+    def test_validate_accepts_min_turns(self):
+        self.assertEqual("min_turns", self.p["select"])
+        for rule in ("min_turns", "min_maneuvers", "min_distance"):
+            self.assertEqual([], R.validate_preset(dict(self.p, select=rule)), rule)
+        self.assertEqual(["simpler: unknown select rule min_steps"], R.validate_preset(dict(self.p, select="min_steps")))
+
     def test_pool_members_is_what_run_pool_picks_from(self):
         def turns(n, time):
             return trip((1, 0.1), *[(10, 1.0)] * n, (4, 0.0), time=time)
@@ -335,6 +354,11 @@ class SheetRule(unittest.TestCase):
         return trip((1, 0.1), *[(10, 1.0)] * n, *[(10, km, flag) for km, flag in flagged], (4, 0.0), time=float(time))
 
     @staticmethod
+    def steps(time, real, other):
+        """A route of [time] seconds with [real] right turns and [other] instructions that are no real turn."""
+        return trip((1, 0.1), *[(10, 1.0)] * real, *[(8, 1.0)] * other, (4, 0.0), time=float(time))
+
+    @staticmethod
     def pool(first, p60=NO_PATH, p300=NO_PATH, major=NO_PATH, alternates=()):
         """Answers the plain request and the pool's four requests; the first of them also with [alternates]."""
         def answer(req):
@@ -363,6 +387,36 @@ class SheetRule(unittest.TestCase):
         for (time, n), simpler, one in (((590, 7), (540.0, 7), True), ((580, 4), (580.0, 4), False), ((600, 4), (540.0, 7), True)):
             s = self.sheet(self.pool(self.way(540, 7), self.way(time, n)))
             self.assertEqual(((540.0, 7), simpler, one), self.read(s), (time, n))
+
+    def turns(self, s):
+        """((time, real turns, instructions) of the Fastest card, the same of the Simpler card, one card?)."""
+        return (*((c["trip"]["summary"]["time"], R.real_turn_count(c), R.instruction_count(c)) for c in (s["fastest"], s["simpler"])),
+                s["one_card"])
+
+    def test_simpler_never_has_more_real_turns_than_fastest(self):
+        fast = (600.0, 3, 9)
+        s = self.sheet(self.pool(self.steps(600, 3, 6), self.steps(620, 4, 2)))
+        self.assertEqual((fast, fast, True), self.turns(s), "6 instructions against 9, but 4 real turns against 3")
+        s = self.sheet(self.pool(self.steps(600, 3, 6), self.steps(620, 2, 9)))
+        self.assertEqual((fast, (620.0, 2, 11), False), self.turns(s), "one real turn fewer, whatever the instructions")
+
+    def test_equal_real_turns_is_one_card(self):
+        fast = (600.0, 3, 9)
+        s = self.sheet(self.pool(self.steps(600, 3, 6), self.steps(620, 3, 2)))
+        self.assertEqual((fast, fast, True), self.turns(s))
+        s = self.sheet(self.pool(self.steps(600, 3, 6), self.steps(630, 2, 1), self.steps(620, 2, 8)))
+        self.assertEqual((fast, (620.0, 2, 10), False), self.turns(s), "equal real turns: the least time")
+        s = self.sheet(self.pool(self.steps(600, 3, 1), self.steps(600, 2, 6)))
+        self.assertEqual(((600.0, 2, 8), (600.0, 2, 8), True), self.turns(s), "Fastest, equal times: fewer real turns")
+
+    def test_min_maneuvers_still_counts_every_instruction(self):
+        pf = copy.deepcopy(self.pf)
+        next(t for t in pf["route_types"] if t["id"] == "simpler")["select"] = "min_maneuvers"
+        with mock.patch.object(R, "_PF", pf):
+            s = self.sheet(self.pool(self.steps(600, 3, 6), self.steps(620, 4, 2)))
+            self.assertEqual(((600.0, 3, 9), (620.0, 4, 6), False), self.turns(s))
+            s = self.sheet(self.pool(self.steps(600, 3, 6), self.steps(600, 4, 2)))
+            self.assertEqual(((600.0, 4, 6), (600.0, 4, 6), True), self.turns(s), "Fastest, equal times: fewer instructions")
 
     def test_limit_is_ten_percent_of_fastest_and_never_more_than_600_s(self):
         for time, one in ((7650, True), (7590, False)):
@@ -446,6 +500,12 @@ class SheetRule(unittest.TestCase):
         self.assertIs(False, self.sheet(self.pool(self.way(600, 5), self.way(610, 1, (3.0, "highway"))))["one_card"],
                       "without the option any road will do")
 
+    def test_simpler_may_use_the_avoided_road_up_to_the_limit_or_fastests_own_length_and_a_metre(self):
+        for own, km, one in (((), 0.5009, False), ((), 0.5011, True), (((5.0, "highway"),), 5.0009, False), (((5.0, "highway"),), 5.0011, True)):
+            s = self.sheet(self.pool(self.way(600, 5, *own), self.way(610, 1, (km, "highway"))), ["avoid_highways"])
+            self.assertIs(one, s["one_card"], f"{km} km; the limit is 0.5 km, Fastest uses {own}")
+            self.assertNotIn("used_fallback", s["fastest"], "the fallback pool has no less of that road")
+
     def test_every_request_failing_is_the_no_route_fallback_with_its_warning(self):
         other = self.pool(self.way(600, 5, (2.0, "toll")), self.way(610, 1))
         s = self.sheet(lambda req: NO_PATH if auto(req).get("exclude_tolls") else other(req), ["avoid_tolls"])
@@ -490,20 +550,25 @@ class RecordingOptions(unittest.TestCase):
         import reference_routes as RR
 
         def run(*options):
-            """The exit code, and whether the replay began; an accepted run with an engine stops at its missing folder."""
+            """The exit code, and for each replay begun whether it rewrites Simpler's rows; an accepted run with an engine
+            stops at its missing folder."""
             argv = ["reference_routes.py", "--device", str(REPO / "no-such-folder"), *options]
             with mock.patch.object(sys, "argv", argv), mock.patch.object(RR, "replay_sheet", return_value=0) as replay, \
                     contextlib.redirect_stderr(io.StringIO()):
                 try:
-                    return RR.main(), replay.called
+                    code = RR.main()
                 except SystemExit as e:
-                    return e.code if isinstance(e.code, int) else str(e.code).split(" at ")[0], replay.called
+                    code = e.code if isinstance(e.code, int) else str(e.code).split(" at ")[0]
+                return code, [c.args[1] for c in replay.call_args_list]
         for refused in (["--only", "sheet"], ["--only", "trips", "sheet"], ["--only", "plans", "sheet"], ["--replay"],
-                        ["--replay", "--only", "plans", "sheet"]):
-            self.assertEqual((2, False), run(*refused), refused)
+                        ["--replay", "--only", "plans", "sheet"], ["--only", "simpler"], ["--only", "simpler", "sheet"],
+                        ["--replay", "--only", "simpler", "sheet"], ["--rewrite-simpler"], ["--rewrite-simpler", "--only", "simpler", "sheet"],
+                        ["--replay", "--rewrite-simpler"], ["--replay", "--rewrite-simpler", "--only", "sheet"]):
+            self.assertEqual((2, []), run(*refused), refused)
         for engine in ([], ["--only", "trips"], ["--only", "plans"]):
-            self.assertEqual(("no device folder", False), run(*engine), engine)
-        self.assertEqual((0, True), run("--replay", "--only", "sheet"))
+            self.assertEqual(("no device folder", []), run(*engine), engine)
+        self.assertEqual((0, [False]), run("--replay", "--only", "sheet"))
+        self.assertEqual((0, [True]), run("--replay", "--rewrite-simpler", "--only", "simpler", "sheet"))
 
 
 def R_encode_pts(pts):

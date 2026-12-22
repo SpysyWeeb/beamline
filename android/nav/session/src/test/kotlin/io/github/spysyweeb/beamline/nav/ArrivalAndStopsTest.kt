@@ -586,7 +586,7 @@ class ArrivalAndStopsTest {
     @Test
     fun `C7 SetRouteType selects the card holding the type, without a card the trip keeps its type`() = sessionTest { h ->
         // a public trip with a card for each type
-        h.askTrip("U5")
+        h.askTrip("B2")
         h.advance(1_000)
         assertEquals(listOf(listOf("fastest"), listOf("simpler")), h.state.choices.map { it.typeIds })
         assertEquals(h.state.choices[0].id, h.state.selectedChoiceId)

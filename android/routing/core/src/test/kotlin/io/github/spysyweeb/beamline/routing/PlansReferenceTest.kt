@@ -59,6 +59,7 @@ class PlansReferenceTest {
         assertClose(want["time_s"]!!.jsonPrimitive.double, r.timeS, 0.051, "$where time")
         assertClose(want["length_km"]!!.jsonPrimitive.double, r.lengthM / 1000, 0.0006, "$where length")
         assertEquals(want["maneuvers"]!!.jsonPrimitive.int, r.turnCount, "$where maneuvers")
+        assertEquals(want["real_turns"]?.jsonPrimitive?.int, r.realTurnCount, "$where real turns")
         assertEquals(want["maneuvers_total"]!!.jsonPrimitive.int, r.maneuvers.size, "$where maneuvers total")
         assertEquals(want["legs"]!!.jsonPrimitive.int, r.legs.size, "$where legs")
         assertClose(want["highway_km"]!!.jsonPrimitive.double, r.flaggedM(RoadFlag.HIGHWAY) / 1000, 0.006, "$where highway km")
@@ -287,6 +288,8 @@ class PlansReferenceTest {
             assertEquals(lastPoint(fast), lastPoint(simple), "$id: both route types end at the same point")
             assertEquals(null, fast.ends.last().door, "$id: a decided stop is sent as it is")
         }
+        // two ways into the second store's lot, from another start: this plan leaves the engine's own choice out
+        assertTrue(planCase("entrance_other", "fastest/none").ends.last().entry.isNotEmpty(), "entrance_other still shows the rule of the other way in")
         // the lot route to the third store is more than max_extra_s slower than its street end; the walk saved allows it
         val walk = planCase("door_walk", "fastest/none")
         val rule = presets.everyRequest.tieCheck!!

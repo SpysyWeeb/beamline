@@ -16,7 +16,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 /** How a candidate-pool preset picks its route (presets.json "select"). */
-enum class SelectRule(val id: String) { MIN_MANEUVERS("min_maneuvers"), MIN_DISTANCE("min_distance") }
+enum class SelectRule(val id: String) { MIN_TURNS("min_turns"), MIN_MANEUVERS("min_maneuvers"), MIN_DISTANCE("min_distance") }
 
 /**
  * What the planner runs: one route type with its options composed ([PresetSet.compose]), in the

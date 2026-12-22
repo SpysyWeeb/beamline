@@ -104,7 +104,7 @@ sealed interface PlanResult {
 sealed interface SheetResult {
     /** [setSize]: how many routes the set held that both cards were picked from. */
     data class Ok(val fastest: PlanResult.Ok, val simpler: PlanResult.Ok, val setSize: Int) : SheetResult {
-        /** No route of the set has fewer instructions within Simpler's time limit: one card with both names. */
+        /** No route of the set has fewer real turns within Simpler's time limit: one card with both names. */
         val oneCard get() = simpler === fastest
     }
 
@@ -124,7 +124,7 @@ sealed interface SheetResult {
  *    and the route with less of that road wins;
  *  - a pool preset (Simpler) asks once per candidate, the first with alternates, keeps routes
  *    within `max_time_increase` of the quickest and at most `max_time_extra_s` over it ([poolLimitS]),
- *    and picks the fewest maneuvers (or shortest); with
+ *    and picks the fewest real turns (or maneuvers, or the shortest: [SelectRule]); with
  *    options the whole pool runs again with the fallback options when every candidate failed or the
  *    picked route exceeds a `fallback_when` limit, and the picked route with less of the flagged
  *    road wins (ties: the first).
@@ -189,9 +189,9 @@ class RoutePlanner(
      *
      * The ends are decided once, as [plan] decides them, with the leastTime type (Fastest). Then the pool of the setOf
      * type (Simpler) is asked once, to those ends: the set. Fastest is its quickest route, Simpler the one with the
-     * fewest instructions among those within the pool's time limit ([poolLimitS]), and only when it has fewer than
-     * Fastest; else both are the same route ([SheetResult.Ok.oneCard]). Ties: the lower count (Fastest) or the least
-     * time (Simpler), then the earlier in the pool.
+     * lowest count ([poolCount]: with the type's min_turns its real turns) among those within the pool's time limit
+     * ([poolLimitS]), and only when it is lower than Fastest's; else both are the same route
+     * ([SheetResult.Ok.oneCard]). Ties: the lower count (Fastest) or the least time (Simpler), then the earlier in the pool.
      *
      * Options: when no request of the pool finds a route, or its quickest route uses more of an avoided road than
      * `fallback_when` allows and the fallback pool's quickest uses less, the fallback pool is the set and both cards say
@@ -213,12 +213,12 @@ class RoutePlanner(
         val noRoute = set.members.isEmpty() && preset.fallbackCandidates.isNotEmpty()
         var usedFallback = noRoute
         if (noRoute) set = poolMembers(calls, stops, preset, preset.fallbackCandidates)
-        var fastest = set.quickest()
+        var fastest = set.quickest(preset)
             ?: return SheetResult.Failed(PlanResult.Failed(RoutingProblem.from(set.error, request.stops.map { it.point }, coverage), calls.count))
         for ((flag, limitM) in preset.fallbackWhen) {
             if (fastest.route.flaggedM(flag) > limitM) {
                 val other = poolMembers(calls, stops, preset, preset.fallbackCandidates)
-                val quickest = other.quickest()
+                val quickest = other.quickest(preset)
                 if (quickest != null && quickest.route.flaggedM(flag) < fastest.route.flaggedM(flag)) {
                     set = other
                     fastest = quickest
@@ -230,7 +230,7 @@ class RoutePlanner(
         val limitS = poolLimitS(fastest.route.timeS, preset)
         val pick = set.members
             .filter { m -> m.route.timeS <= limitS && preset.fallbackWhen.all { (flag, limitM) -> m.route.flaggedM(flag) <= maxOf(limitM, fastest.route.flaggedM(flag)) + 1.0 } }
-            .minWith(compareBy({ it.route.turnCount }, { it.route.timeS }))
+            .minWith(compareBy({ poolCount(it.route, preset) }, { it.route.timeS }))
 
         fun card(m: Member): PlanResult.Ok {
             val guidedBy = if (m.chosen.routeIndex == 0) JsonObject(m.chosen.request - "alternates") else m.chosen.request
@@ -238,7 +238,7 @@ class RoutePlanner(
             return ok(calls, stops, decided, preset, planned, alternates = emptyList())
         }
         val first = card(fastest)
-        val second = if (pick.route.turnCount < fastest.route.turnCount) card(pick) else first
+        val second = if (poolCount(pick.route, preset) < poolCount(fastest.route, preset)) card(pick) else first
         return SheetResult.Ok(first, second, set.members.size)
     }
 
@@ -600,8 +600,8 @@ class RoutePlanner(
     private class Pool(val members: List<Member>, private val lastError: EngineException?) {
         val error get() = lastError ?: EngineException(442, "no candidate route")
 
-        /** The quickest route; equal times: the fewest instructions, then the first. Null for an empty pool. */
-        fun quickest(): Member? = members.minWithOrNull(compareBy({ it.route.timeS }, { it.route.turnCount }))
+        /** The quickest route; equal times: the lowest count of the pool's [preset] ([poolCount]), then the first. Null for an empty pool. */
+        fun quickest(preset: Preset): Member? = members.minWithOrNull(compareBy({ it.route.timeS }, { poolCount(it.route, preset) }))
     }
 
     /** route_lib.pool_members: for each of [candidates] its request's route, then that answer's alternates (only the first asks for them, and only between two stops). */
@@ -629,7 +629,7 @@ class RoutePlanner(
         val ok = pool.filter { it.route.timeS <= limit }
         // first minimum in pool order, as Python's min()
         val key: (Member) -> Pair<Double, Double> = when (preset.select!!) {
-            SelectRule.MIN_MANEUVERS -> { c -> c.route.turnCount.toDouble() to c.route.timeS }
+            SelectRule.MIN_TURNS, SelectRule.MIN_MANEUVERS -> { c -> poolCount(c.route, preset).toDouble() to c.route.timeS }
             SelectRule.MIN_DISTANCE -> { c -> c.route.lengthM to c.route.timeS }
         }
         var best = ok.first()
@@ -669,6 +669,10 @@ class RoutePlanner(
         a.shape.size == b.shape.size
 
     companion object {
+        /** route_lib.pool_count: what the pool of [preset] counts on [route]: the real turns with min_turns, else the guidance instructions. */
+        private fun poolCount(route: Route, preset: Preset): Int =
+            if (preset.select == SelectRule.MIN_TURNS) route.realTurnCount else route.turnCount
+
         /**
          * route_lib.SAME_WAY_SHARE: a check request's route is the same way as an alternate a pool
          * picked when its shape starts with at least this share of the picked route's length.

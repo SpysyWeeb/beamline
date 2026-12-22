@@ -128,7 +128,7 @@ class Letters(unittest.TestCase):
         self.assertEqual((0, 0.0), (s["B"]["count"], row["behind_s"]), "0.4 s quicker: the same route")
 
     def test_one_instruction_less_and_one_turn_less(self):
-        _, s = self.read(scripted(way(600, RIGHT, RIGHT, RAMP), way(610, RIGHT, SHARP_LEFT)))
+        _, s = self.two(way(600, RIGHT, RIGHT, RAMP), way(610, RIGHT, SHARP_LEFT))
         self.assertEqual([0, 0, 0, 0, 1, 0], [s[k]["count"] for k in G.LETTERS])
         _, s = self.read(scripted(way(600, RIGHT, RIGHT, RAMP, RAMP), way(610, RIGHT)))
         self.assertEqual([0, 0, 0, 0, 0, 1], [s[k]["count"] for k in G.LETTERS])

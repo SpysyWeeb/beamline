@@ -94,6 +94,10 @@ enum class ManeuverType(val code: Int) {
     val isStart get() = this == START || this == START_RIGHT || this == START_LEFT
     val isDestination get() = this == DESTINATION || this == DESTINATION_RIGHT || this == DESTINATION_LEFT
 
+    /** A real turn (route_lib.REAL_TURN_TYPES): a right or left, a sharp one, a U-turn, entering a roundabout. */
+    val isRealTurn get() = this == RIGHT || this == SHARP_RIGHT || this == UTURN_RIGHT || this == UTURN_LEFT ||
+        this == SHARP_LEFT || this == LEFT || this == ROUNDABOUT_ENTER
+
     companion object {
         private val byCode = entries.associateBy { it.code }
 
@@ -199,6 +203,9 @@ data class Route(
 
     /** Turns and the like: every maneuver except departures and arrivals (route_lib's count). */
     val turnCount: Int get() = maneuvers.count { !it.type.isStart && !it.type.isDestination }
+
+    /** The real turns alone ([ManeuverType.isRealTurn]; route_lib.real_turn_count): what Simpler counts. */
+    val realTurnCount: Int get() = maneuvers.count { it.type.isRealTurn }
 
     /** Metres of maneuvers the engine flags as motorway (highway) or toll. */
     fun flaggedM(flag: RoadFlag): Double = maneuvers.filter { if (flag == RoadFlag.HIGHWAY) it.highway else it.toll }

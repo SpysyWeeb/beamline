@@ -13,6 +13,7 @@ import io.github.spysyweeb.beamline.routing.planner.RouteWarning
 import io.github.spysyweeb.beamline.routing.planner.RoutingProblem
 import io.github.spysyweeb.beamline.routing.planner.StopOrderer
 import io.github.spysyweeb.beamline.routing.preset.PresetSet
+import io.github.spysyweeb.beamline.routing.preset.SelectRule
 import io.github.spysyweeb.beamline.routing.preset.SheetRule
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -125,6 +126,16 @@ class PresetsFormat2Test {
             PresetSet.parse(text.replace("\"offered\": false", "\"offered\": \"no\""))
         }
         assertTrue(badOffered.message!!.contains("offered must be true or false"), badOffered.message)
+    }
+
+    @Test
+    fun `min_turns is read and min_maneuvers still is`() {
+        assertEquals(SelectRule.MIN_TURNS, presets.compose("simpler", emptySet()).select)
+        assertEquals(SelectRule.MIN_MANEUVERS, format1.getValue("simpler").select)
+        fun with(rule: String) = PresetSet.parse(resourcePresets().replace("\"select\": \"min_turns\"", "\"select\": \"$rule\""))
+        assertEquals(SelectRule.MIN_MANEUVERS, with("min_maneuvers").compose("simpler", emptySet()).select)
+        val unknown = assertThrows(IllegalArgumentException::class.java) { with("min_steps") }
+        assertEquals("simpler: unknown select rule min_steps", unknown.message)
     }
 
     @Test

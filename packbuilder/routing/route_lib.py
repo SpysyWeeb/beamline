@@ -23,6 +23,8 @@ PRESETS_FORMAT_1 = "beamline-route-presets/1"
 START_TYPES = {1, 2, 3}
 END_TYPES = {4, 5, 6}
 UTURN_TYPES = {12, 13}
+# A real turn (Kotlin: ManeuverType.isRealTurn): right, sharp right, U-turn right, U-turn left, sharp left, left, entering a roundabout.
+REAL_TURN_TYPES = {10, 11, 12, 13, 14, 15, 26}
 
 # Road kinds an option can avoid (the maneuver flag, and the hard exclusion that names it).
 ROAD_FLAGS = ("highway", "toll")
@@ -378,7 +380,7 @@ def validate_preset(p: dict) -> list[str]:
     if "fallback_costing_options" in p:
         groups.append(("fallback_costing_options", p["fallback_costing_options"]))
     if "select" in p:
-        if p["select"] not in ("min_maneuvers", "min_distance"):
+        if p["select"] not in ("min_turns", "min_maneuvers", "min_distance"):
             errs.append(f"{p['id']}: unknown select rule {p['select']}")
         if not 0 <= p.get("max_time_increase", -1) <= 1:
             errs.append(f"{p['id']}: max_time_increase must be 0..1")
@@ -527,9 +529,9 @@ def run_sheet(a, locations: list[dict], option_ids=(), **extra) -> dict:
 
     The ends are decided once, as [run_preset] decides them, with the least_time type (Fastest). Then the pool of
     the set_of type (Simpler) is asked once, to those ends: the set. "fastest" is its quickest route, "simpler"
-    the one with the fewest instructions among those within the pool's time limit, and only when it has fewer
-    than "fastest"; else both are the same route and "one_card" is true. Ties: the lower count (Fastest) or the
-    least time (Simpler), then the earlier in the pool.
+    the one with the lowest count ([pool_count]: with the type's "min_turns" its real turns) among those within
+    the pool's time limit, and only when it is lower than "fastest"'s; else both are the same route and "one_card"
+    is true. Ties: the lower count (Fastest) or the least time (Simpler), then the earlier in the pool.
 
     Options: when no request of the pool finds a route, or its quickest route uses more of an avoided road than
     fallback_when allows and the fallback pool's quickest uses less, the fallback pool is the set and both cards
@@ -552,7 +554,7 @@ def run_sheet(a, locations: list[dict], option_ids=(), **extra) -> dict:
         return r["trip"]["summary"]["time"]
 
     def quickest(routes):   # min() keeps the first of equals
-        return min(routes, key=lambda r: (time(r), instruction_count(r)))
+        return min(routes, key=lambda r: (time(r), pool_count(r, pool)))
 
     members, marks = ask("candidates"), {}
     if not members:
@@ -572,7 +574,7 @@ def run_sheet(a, locations: list[dict], option_ids=(), **extra) -> dict:
     limit_s = pool_limit_s(members, pool)
     allowed = [r for r in members if time(r) <= limit_s
                and all(flagged_km(r, flag) <= max(limit, flagged_km(fastest, flag)) + 0.001 for flag, limit in limits.items())]
-    pick = min(allowed, key=lambda r: (instruction_count(r), time(r)))
+    pick = min(allowed, key=lambda r: (pool_count(r, pool), time(r)))
 
     def card(r):
         out = {**r, **marks}
@@ -581,7 +583,7 @@ def run_sheet(a, locations: list[dict], option_ids=(), **extra) -> dict:
         return _no_route_fallback(pool, out) if marks.get("fallback_reason") == "no_route" else out
 
     first = card(fastest)
-    second = card(pick) if instruction_count(pick) < instruction_count(fastest) else first
+    second = card(pick) if pool_count(pick, pool) < pool_count(fastest, pool) else first
     return {"fastest": first, "simpler": second, "one_card": second is first, "set_size": len(members), "_ends": ends,
             **{k: v for k, v in info.items() if v}}
 
@@ -1227,9 +1229,19 @@ def arrival_side(a: valhalla.Actor, resp: dict, only: set | None = None) -> dict
 
 
 def instruction_count(r: dict) -> int:
-    """Guidance instructions of a route: every maneuver but the start and the arrival (what Simpler's
-    min_maneuvers counts; Kotlin: Route.turnCount)."""
+    """Guidance instructions of a route: every maneuver but the start and the arrival (Kotlin: Route.turnCount)."""
     return sum(1 for leg in r["trip"]["legs"] for m in leg["maneuvers"] if m["type"] not in START_TYPES | END_TYPES)
+
+
+def real_turn_count(r: dict) -> int:
+    """The real turns of a route, [REAL_TURN_TYPES] (Kotlin: Route.realTurnCount)."""
+    return sum(1 for leg in r["trip"]["legs"] for m in leg["maneuvers"] if m["type"] in REAL_TURN_TYPES)
+
+
+def pool_count(r: dict, preset: dict) -> int:
+    """What the pool of [preset] counts on a route (Kotlin: RoutePlanner.poolCount): the real turns with "min_turns",
+    else the guidance instructions."""
+    return real_turn_count(r) if preset["select"] == "min_turns" else instruction_count(r)
 
 
 def run_preset_plain(a: valhalla.Actor, locations: list[dict], preset: dict, **extra) -> dict:
@@ -1239,8 +1251,9 @@ def run_preset_plain(a: valhalla.Actor, locations: list[dict], preset: dict, **e
     "select" rule: build a pool of candidate routes (one request per entry in
     "candidates", the first one also asking for "alternates"), keep those whose
     time is within "max_time_increase" of the fastest candidate, and pick the one
-    with the fewest maneuvers ("min_maneuvers") or the shortest distance
-    ("min_distance"). "fallback_costing_options" is tried when the main options
+    with the fewest real turns ("min_turns"), the fewest maneuvers
+    ("min_maneuvers") or the shortest distance ("min_distance"), equal ones: the
+    least time. "fallback_costing_options" is tried when the main options
     find no route (hard exclusions can make a route impossible), and when a
     "fallback_when" condition holds for the main route (for example
     {"highway_km_over": 0.5}: Valhalla's exclude_highways only forbids driving
@@ -1336,12 +1349,8 @@ def _run_pool(a: valhalla.Actor, locations: list[dict], preset: dict, candidates
     if not pool:
         return {"error": "no candidate route"}
     ok = [r for r in pool if r["trip"]["summary"]["time"] <= pool_limit_s(pool, preset)]
-
-    def n_man(r):
-        return sum(1 for leg in r["trip"]["legs"] for m in leg["maneuvers"] if m["type"] not in START_TYPES | END_TYPES)
-
-    if preset["select"] == "min_maneuvers":
-        best = min(ok, key=lambda r: (n_man(r), r["trip"]["summary"]["time"]))
+    if preset["select"] in ("min_turns", "min_maneuvers"):
+        best = min(ok, key=lambda r: (pool_count(r, preset), r["trip"]["summary"]["time"]))
     elif preset["select"] == "min_distance":
         best = min(ok, key=lambda r: (r["trip"]["summary"]["length"], r["trip"]["summary"]["time"]))
     else:

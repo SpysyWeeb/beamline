@@ -44,6 +44,10 @@ Without an engine or a device folder, from the recordings alone:
     .venv/routing/Scripts/python android/routing/scripts/reference_routes.py --replay --only sheet
 It plans every row of plans.json again from recordings.json.gz and recordings-plans.json.gz, stops when one
 differs or when a request is not recorded (nothing is written then), and writes the key "sheet" of plans.json.
+After a change of the rule Simpler picks with (its pool and its requests as they were):
+    .venv/routing/Scripts/python android/routing/scripts/reference_routes.py --replay --rewrite-simpler --only simpler sheet
+It stops when a row of another type differs or when a request is not recorded, writes the Simpler rows and the key
+"sheet" of plans.json anew and prints the Simpler rows that moved.
 """
 from __future__ import annotations
 
@@ -283,11 +287,12 @@ def summary(resp: dict) -> dict:
 
 
 def plan_summary(resp: dict) -> dict:
-    """summary() plus what format 2 adds: the route's toll and highway flags, why the fallback ran
+    """summary() plus its real turns and what format 2 adds: the route's toll and highway flags, why the fallback ran
     ("no_route" or the fallback_when reason) and the warning a no-route fallback carries."""
     out = summary(resp)
     if not out["ok"]:
         return out
+    out["real_turns"] = R.real_turn_count(resp)
     s = resp["trip"]["summary"]
     out["has_toll"] = s.get("has_toll", False)
     out["has_highway"] = s.get("has_highway", False)
@@ -464,16 +469,34 @@ def run_sheets(actor, log: list) -> dict:
                       for cid, (stops, runs, _) in PLAN_CASES.items() if {t for t, _ in runs} == {"fastest", "simpler"}}}
 
 
-def replay_sheet(ref: Path) -> int:
-    """--replay: the key "sheet" of plans.json from the recordings, once the plans in it come out of them unchanged."""
+def plan_rows(plans: dict) -> dict[str, dict]:
+    """Every row of plans.json's "plans" and "cases" by its name: "simpler/none/T1", "door_walk/fastest/none"."""
+    return {**{f"{tid}/{key}/{t}": row for tid, sets in plans["plans"].items() for key, rows in sets.items() for t, row in rows.items()},
+            **{f"{cid}/{k}": row for cid, case in plans["cases"].items() for k, row in case.items()}}
+
+
+def replay_sheet(ref: Path, rewrite_simpler: bool) -> int:
+    """--replay: the key "sheet" of plans.json from the recordings, once the plans in it come out of them unchanged.
+    With [rewrite_simpler] the rows of the Simpler type may differ and are written too; in every other row only
+    "real_turns" may be new."""
     actor = Replay(ref / "recordings.json.gz", ref / "recordings-plans.json.gz")
     stored = json.loads((ref / "plans.json").read_text(encoding="utf-8"))
     again = run_plans(actor, [], {})
-    different = [f"{part}/{k}" for part in ("plans", "cases") for k in again[part] if again[part][k] != stored[part].get(k)]
-    if different:
-        sys.exit(f"plans.json is not what the recordings give, nothing written: {', '.join(different)}")
-    print(f"plans.json: every row of {', '.join(again['plans'])} and the {len(again['cases'])} cases come out of the recordings unchanged")
-    stored["sheet"] = run_sheets(actor, [])
+    old, new = plan_rows(stored), plan_rows(again)
+
+    def but_turns(row):
+        return {k: v for k, v in row.items() if k != "real_turns"} if rewrite_simpler and isinstance(row, dict) else row
+    different = [k for k in new if but_turns(new[k]) != but_turns(old.get(k))]
+    moved = [k for k in different if rewrite_simpler and "simpler" in k.split("/")]
+    if len(different) > len(moved) or old.keys() != new.keys():
+        sys.exit(f"plans.json is not what the recordings give, nothing written: {', '.join(k for k in different if k not in moved)}")
+    sheet = run_sheets(actor, [])
+    print(f"plans.json: {len(new) - len(moved)} of {len(new)} values of its plans and cases come out of the recordings unchanged")
+    for k in moved:
+        print(f"moved: {k}: " + ", ".join(f"{x} {old[k].get(x)} -> {new[k].get(x)}" for x in ("time_s", "maneuvers", "real_turns")))
+    if rewrite_simpler:
+        stored.update(plans=again["plans"], cases=again["cases"])
+    stored["sheet"] = sheet
     write_json(ref / "plans.json", stored)
     return 0
 
@@ -583,10 +606,12 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--device", type=Path, default=REPO / "data" / "routing" / "device",
                     help="device folder written by packbuilder/routing/packs.py (PA+OH)")
-    ap.add_argument("--only", choices=["trips", "plans", "sheet", "banner", "osrm", "matrix", "reorder", "errors"], nargs="*",
-                    help="only these; with an engine the sheet is always recorded with the plans")
+    ap.add_argument("--only", choices=["trips", "plans", "simpler", "sheet", "banner", "osrm", "matrix", "reorder", "errors"], nargs="*",
+                    help="only these; with an engine Simpler and the sheet are always recorded with the plans")
     ap.add_argument("--replay", action="store_true",
                     help="no engine and no device folder: answer every request from the recordings (with --only sheet)")
+    ap.add_argument("--rewrite-simpler", action="store_true",
+                    help="with --replay --only simpler sheet: Simpler picks by another rule, write its rows anew too")
     ap.add_argument("--timings", type=Path, default=None,
                     help="where the Python timings go (not committed: they change on every run). No default: a run "
                          "writes no timings unless it names the file, so it never overwrites another run's output "
@@ -594,10 +619,14 @@ def main() -> int:
     a = ap.parse_args()
     if valhalla.__version__ != "3.9.1":
         sys.exit(f"pyvalhalla {valhalla.__version__}; the device engine is 3.9.1")
-    if (a.only != ["sheet"]) if a.replay else ("sheet" in (a.only or [])):
-        ap.error("--replay and --only sheet go together (with an engine the sheet is recorded with the plans)")
+    if a.rewrite_simpler and not a.replay:
+        ap.error("--rewrite-simpler goes with --replay")
+    if a.replay and set(a.only or []) != ({"simpler", "sheet"} if a.rewrite_simpler else {"sheet"}):
+        ap.error("--replay goes with --only sheet, --replay --rewrite-simpler with --only simpler sheet")
+    if not a.replay and {"simpler", "sheet"} & set(a.only or []):
+        ap.error("--only simpler and sheet go with --replay (with an engine both are recorded with the plans)")
     if a.replay:
-        return replay_sheet(OUT / "reference")
+        return replay_sheet(OUT / "reference", a.rewrite_simpler)
     if not (a.device / "valhalla.json").is_file():
         sys.exit(f"no device folder at {a.device}: pass --device <checkout with the built packs>/data/routing/device "
                  "(written by packbuilder/routing/packs.py, docs/experiments/01-routing.md)")
