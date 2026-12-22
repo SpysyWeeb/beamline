@@ -31,6 +31,7 @@ TESTS = {
     "packbuilder/addresses/tests/test_point_fetch.py": "",
     "packbuilder/addresses/tests/test_states.py": "",
     "packbuilder/addresses/tests/test_towns.py": "numpy osmium shapely shapefile",
+    "packbuilder/addresses/tests/test_word_lists.py": "",
     "packbuilder/catalog/tests/test_catalog.py": "",
     "packbuilder/catalog/tests/test_state_shapes.py": "",
     "packbuilder/comma/tests/test_catalog.py": "",

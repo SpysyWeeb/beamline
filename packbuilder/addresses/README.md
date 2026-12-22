@@ -128,8 +128,10 @@ page for one address for hours); a `.zip` or `.xlsx` left in the download folder
 that fails this test is deleted and fetched again. The NAD range download checks only
 its total size.
 
-Normalisation edits change street keys: after editing `addrlib/us_street_norm.json`
-re-run `tiger` and `build` (`run.py --force tiger build`).
+Normalisation edits change street keys, and the maps already on phones were made with the
+released word lists: in the app repository, `packbuilder/addresses/tests/test_word_lists.py`
+reports every change of a list and says what to do. After an edit of
+`addrlib/us_street_norm.json` re-run `tiger` and `build` (`run.py --force tiger build`).
 
 ## Files
 
