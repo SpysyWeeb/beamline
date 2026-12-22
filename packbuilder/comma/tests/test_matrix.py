@@ -842,7 +842,8 @@ class Workflow(unittest.TestCase):
         routing = [s["with"] for _, s in self.steps("routing") if s.get("uses", "").startswith(UPLOAD)]
         self.assertEqual([(w["name"], w["path"]) for w in routing],
                          [(f"routing-{k}", f"data/routing/out/{k}/") for k in range(8)]
-                         + [("routing-report", "data/out/routing-report.json"), ("logs-routing", "data/out/logs")])
+                         + [("routing-report", "data/out/routing-report.json"),
+                            ("logs-routing", "data/out/logs\ndata/routing/logs\n")])  # the steps' and their tools' logs
         self.assertEqual((fetch.SLOTS, matrix.ROUTING_UPLOADS), (8, 8))
 
     def test_the_comparisons_tell_and_never_fail_the_job(self):

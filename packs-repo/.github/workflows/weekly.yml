@@ -852,12 +852,14 @@ jobs:
           retention-days: 14
           overwrite: true
 
-      - name: Keep the routing build's logs
+      - name: Keep the routing build's logs (its steps' and those of the tools they ran)
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: logs-routing
-          path: data/out/logs
+          path: |
+            data/out/logs
+            data/routing/logs
           retention-days: 14
           overwrite: true
 

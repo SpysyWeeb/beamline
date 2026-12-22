@@ -437,18 +437,25 @@ def step(run: dict, name: str, cmd: list, env: dict | None = None, check: bool =
           f"data/ {rec['data_mb_after']} MiB, exit {rc}"
           + (f" (KILLED: past its time limit of {time_limit_s:g} s)" if timed_out else ""), flush=True)
     if rc != 0 and check:
-        tail = log.read_text(encoding="utf-8", errors="replace").splitlines()[-40:]
-        print("\n".join("   | " + t for t in tail))
+        show_log(name)
         raise SystemExit(f"step {name} failed (exit {rc}); log {rel(log)}")
     return rc
 
 
-def log_end(name: str, lines: int = 1) -> str:
-    """The last lines of a step's log (its command, "$ ...", is not one): a builder that fails ends with its
-    reason."""
+def show_log(name: str) -> None:
+    """Print the end of a step's log."""
     log = LOGS / f"{name}.log"
     said = log.read_text(encoding="utf-8", errors="replace").splitlines() if log.exists() else []
-    said = [t.strip() for t in said if t.strip() and not t.startswith("$ ")]
+    print("\n".join("   | " + t for t in said[-40:]), flush=True)
+
+
+def log_end(name: str, lines: int = 1) -> str:
+    """The last lines of a step's log (its command, "$ ...", is not one): a builder that fails ends with its
+    reason. The bars before the lines of a tool's own log (show_log, here and in the routing builder) are left out."""
+    log = LOGS / f"{name}.log"
+    said = log.read_text(encoding="utf-8", errors="replace").splitlines() if log.exists() else []
+    said = [t.strip().lstrip("| ") for t in said if not t.startswith("$ ")]
+    said = [t for t in said if t]
     return " | ".join(said[-lines:]) or "its log gives no reason"
 
 
@@ -2049,7 +2056,8 @@ def cmd_run(a) -> None:
 
 
 # ------------------------------------------------------------------ the workflow's routing job and inputs job
-ROUTING_STEPS = ("inputs", "timezones", "config", "boundaries", "admins", "tiles", "packs", "pairs")
+# The downloads (timezones, boundaries) before the long preparation: a network that stays down ends the job early.
+ROUTING_STEPS = ("timezones", "config", "boundaries", "admins", "inputs", "tiles", "packs", "pairs")
 ROUTING_DEADLINE_S = 300 * 60   # the routing command's own limit; the routing job's is 345 minutes
 ROUTING_REPORT_FORMAT = "beamline-routing-report/1"
 # What a step in a memory group gets of this environment (sudo starts from a clean one), its own variables
@@ -2229,6 +2237,8 @@ def cmd_routing(a) -> None:
             if name == "pairs" and rc != 0:   # the pair check is a report that gates nothing: the cut packs stand
                 print(f"== routing: the pair check failed (exit {rc}); log data/out/logs/routing-pairs.log", flush=True)
                 continue
+            if rc != 0:
+                show_log(f"routing-{name}")
             if rec.get("timed_out"):
                 rep["stopped"] = "deadline"
                 raise SystemExit(f"the routing build's deadline of {ROUTING_DEADLINE_S // 60} minutes passed in its "
@@ -2243,7 +2253,8 @@ def cmd_routing(a) -> None:
                         "of memory is the likely reason" if rep["memory_group"] == "without OOMPolicy" else "")
                 raise SystemExit(f"the routing build's step {name} failed (exit {rc}"
                                  + (", stopped for memory" if rec.get("oom_kill") else "")
-                                 + f"){group}; log data/out/logs/routing-{name}.log")
+                                 + f"){group}; log data/out/logs/routing-{name}.log ends with: "
+                                 + log_end(f"routing-{name}", 2))
             if name == "inputs" and len(built) > 1:
                 # the builder has merged them into the graph's input; no later step reads them
                 for st in built:
