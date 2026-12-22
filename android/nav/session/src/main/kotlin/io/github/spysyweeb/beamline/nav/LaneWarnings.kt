@@ -272,18 +272,15 @@ class LaneWarnings internal constructor(val spots: List<Spot>) {
          * road leaves it within [angleDeg] of the way the route arrives, is a plain road (the engine's use
          * "road": not a ramp, a turn lane's own road, a driveway or an alley), may be driven into, and is as
          * important as the road the route goes on by or more. Null: no fork, or the answer cannot be read.
-         * The junction is found by its place (the edge whose end is within 3 m of it): the answer's shape
-         * indexes are those of its own shape, not always the request's.
+         * The junction is found by its place (the edge whose end is within 3 m of it, [RouteLights.endPoints]).
          */
         fun forkOf(traceJson: String, junction: LatLon, angleDeg: Double): Fork? = try {
             val root = json.parseToJsonElement(traceJson).jsonObject
             val edges = root["edges"]!!.jsonArray.map { it.jsonObject }
-            val pts = Geo.decodePolyline6(root["shape"]!!.jsonPrimitive.content)
             var k = -1
             var best = 3.0
-            edges.forEachIndexed { i, e ->
-                val p = e["end_shape_index"]?.jsonPrimitive?.intOrNull?.let(pts::getOrNull) ?: return@forEachIndexed
-                val d = Geo.distanceM(p, junction)
+            RouteLights.endPoints(root).forEachIndexed { i, p ->
+                val d = Geo.distanceM(p ?: return@forEachIndexed, junction)
                 if (d < best) { best = d; k = i }
             }
             val into = edges.getOrNull(k)

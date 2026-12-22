@@ -27,6 +27,8 @@ import kotlinx.serialization.json.put
  * matches nothing), asked for each edge's last shape index and whether a light stands at its end
  * (`edge.traffic_signal`: a light on the way just before the junction; `node.traffic_signal`: a
  * light on the junction itself). On the PC: 2 ms for 6 km in town (12 lights), 132 ms for 664 km (49).
+ * Where a long leg is cut the next stretch often begins inside a road, and the engine then numbers its
+ * points otherwise than it was asked: such a stretch is read by the places of the answer's own shape ([endIndex]).
  * A stretch whose call fails has no lights (the icons and the words are an extra, never a promise).
  *
  * And from the installed packs (item 36, [build]): the map's lights that stand at a junction of the
@@ -87,8 +89,12 @@ class RouteLights(alongM: List<Double>, points: List<LatLon>) {
 
         private val json = Json { ignoreUnknownKeys = true }
 
-        /** One stretch of the route to ask about: its first and last flattened shape index (both asked). */
-        class Stretch(val from: Int, val to: Int)
+        /**
+         * One stretch of the route to ask about: its first and last flattened shape index, and whether a leg begins
+         * and ends there; elsewhere a long leg is cut. [askedTo] is the last index asked: past a cut at least
+         * [PAST_CUT_M] farther (or the leg's end), for the engine tells of no light at the end of a walk's last edge.
+         */
+        class Stretch(val from: Int, val to: Int, val askedTo: Int, val beginsLeg: Boolean, val endsLeg: Boolean)
 
         /**
          * The stretches of [geo]: each leg alone (the engine's walk does not cross a stop), a long leg
@@ -102,7 +108,9 @@ class RouteLights(alongM: List<Double>, points: List<LatLon>) {
                 while (a < end) {
                     var b = a + 1
                     while (b < end && b - a < STRETCH_POINTS && geo.along[b + 1] - geo.along[a] <= STRETCH_M) b++
-                    out += Stretch(a, b)
+                    var askedTo = b
+                    while (askedTo < end && geo.along[askedTo] - geo.along[b] < PAST_CUT_M) askedTo++
+                    out += Stretch(a, b, askedTo, beginsLeg = a == start, endsLeg = b == end)
                     a = b
                 }
                 start = end + 1
@@ -113,11 +121,12 @@ class RouteLights(alongM: List<Double>, points: List<LatLon>) {
         /**
          * The trace_attributes request of one stretch ([match]: edge_walk, else map_snap). [junctions]: also
          * what the pack's lights are joined by ([build]): whether another road can be driven at each edge's
-         * end, and whether the edge is a bridge, a tunnel or a motorway.
+         * end, and whether the edge is a bridge, a tunnel or a motorway. After a cut also the answer's own shape
+         * ([endIndex]).
          */
         fun request(geo: RouteGeometry, s: Stretch, match: String = "edge_walk", junctions: Boolean = false): JsonObject = buildJsonObject {
             put("shape", buildJsonArray {
-                for (i in s.from..s.to) add(buildJsonObject { put("lat", geo.shape[i].lat); put("lon", geo.shape[i].lon) })
+                for (i in s.from..s.askedTo) add(buildJsonObject { put("lat", geo.shape[i].lat); put("lon", geo.shape[i].lon) })
             })
             put("costing", "auto")
             put("shape_match", match)
@@ -128,20 +137,33 @@ class RouteLights(alongM: List<Double>, points: List<LatLon>) {
                         add(JsonPrimitive("edge.bridge")); add(JsonPrimitive("edge.tunnel")); add(JsonPrimitive("edge.road_class"))
                         add(JsonPrimitive("node.intersecting_edge.driveability"))
                     }
+                    if (!s.beginsLeg) add(JsonPrimitive("shape"))
                 })
                 put("action", "include")
             })
         }
 
         /**
-         * One edge of an answer: the shape index (within the request's shape) where it ends, whether the
-         * engine has a [light] there, whether its end is a [junction] (another road can be driven into or
-         * out of there) and whether it is [plain] road (no bridge, no tunnel, no motorway).
+         * The place where each edge of a trace_attributes answer ends: the point of the answer's own shape at the
+         * edge's end_shape_index, for an answer's numbers are those of its own shape, not always the request's.
+         * Null for an edge without the number, and for all of them when the answer has no shape.
          */
-        class EdgeEnd(val index: Int, val light: Boolean, val junction: Boolean, val plain: Boolean)
+        internal fun endPoints(answer: JsonObject): List<LatLon?> {
+            val shape = Geo.decodePolyline6((answer["shape"] as? JsonPrimitive)?.content ?: "")
+            return answer["edges"]!!.jsonArray.map { e -> e.jsonObject["end_shape_index"]?.jsonPrimitive?.intOrNull?.let(shape::getOrNull) }
+        }
+
+        /**
+         * One edge of an answer: the shape index (as the answer numbers it) where it ends, whether the
+         * engine has a [light] there, whether its end is a [junction] (another road can be driven into or
+         * out of there), whether it is [plain] road (no bridge, no tunnel, no motorway) and the [point] where
+         * it ends ([endPoints]).
+         */
+        class EdgeEnd(val index: Int, val light: Boolean, val junction: Boolean, val plain: Boolean, val point: LatLon?)
 
         fun edgeEnds(traceJson: String): List<EdgeEnd> = try {
-            json.parseToJsonElement(traceJson).jsonObject["edges"]!!.jsonArray.mapNotNull { e ->
+            val answer = json.parseToJsonElement(traceJson).jsonObject
+            answer["edges"]!!.jsonArray.zip(endPoints(answer)).mapNotNull { (e, point) ->
                 val o = e.jsonObject
                 val index = o["end_shape_index"]?.jsonPrimitive?.intOrNull ?: return@mapNotNull null
                 val node = o["end_node"] as? JsonObject
@@ -152,14 +174,32 @@ class RouteLights(alongM: List<Double>, points: List<LatLon>) {
                 } == true
                 val plain = o["bridge"]?.jsonPrimitive?.booleanOrNull != true && o["tunnel"]?.jsonPrimitive?.booleanOrNull != true &&
                     (o["road_class"] as? JsonPrimitive)?.content != "motorway"
-                EdgeEnd(index, onEdge || onNode, junction, plain)
+                EdgeEnd(index, onEdge || onNode, junction, plain, point)
             }
         } catch (e: Exception) {
             emptyList()
         }
 
-        /** The shape indexes (within the request's shape) where an answer says a light stands. */
+        /** The shape indexes (as the answer numbers them) where an answer says a light stands. */
         fun lightIndexes(traceJson: String): List<Int> = edgeEnds(traceJson).filter { it.light }.map { it.index }
+
+        /**
+         * The route's point (its flattened shape index) where the edge [e] of the answer about [s] ends; null when
+         * there is none. The answer about a leg's beginning numbers the points as asked. After a cut it can have
+         * points of its own in front (the first one again, or more), so there the end is the point of the stretch at
+         * the same place, of several (a road driven twice) the one nearest to where the number points.
+         */
+        private fun endIndex(geo: RouteGeometry, s: Stretch, e: EdgeEnd): Int? {
+            val number = s.from + e.index
+            if (s.beginsLeg) return number.takeIf { e.index >= 0 }
+            val point = e.point ?: return null
+            for (off in 0..maxOf(e.index, s.askedTo - number)) {
+                for (k in intArrayOf(number - off, number + off)) {
+                    if (k in s.from..s.askedTo && Geo.distanceM(geo.shape[k], point) <= SAME_POINT_M) return k
+                }
+            }
+            return null
+        }
 
         /** The pack's cell of a point (packbuilder/search/signals.py): a square of 0.01 degree. */
         fun cell(lat: Double, lon: Double): Long =
@@ -198,14 +238,16 @@ class RouteLights(alongM: List<Double>, points: List<LatLon>) {
                 var begin = s.from
                 val ends = edgeEnds(answer)
                 for ((n, e) in ends.withIndex()) {
-                    val k = s.from + e.index
-                    if (e.index < 0 || k > s.to) continue
-                    if (e.light && k < geo.shape.lastIndex) at += k
+                    val end = endIndex(geo, s, e) ?: continue
+                    if (end > s.to && s.endsLeg) continue
+                    // an end past a cut is the next stretch's to tell; the road up to the cut is this one's
+                    val k = minOf(end, s.to)
+                    if (e.light && end == k && k < geo.shape.lastIndex) at += k
                     if (signals != null) {
                         if (e.plain) for (j in begin until k) plain[j] = true
-                        // the walk's last edge ends at a stop or where a long leg is cut: the engine lists the
-                        // road onward as another road there, so that end is no junction
-                        if (e.junction && e.plain && n < ends.lastIndex && k > 0 && k < geo.shape.lastIndex) junctions += k
+                        // the walk's last edge ends at a stop: the engine lists the road onward as another road
+                        // there, so that end is no junction
+                        if (e.junction && e.plain && n < ends.lastIndex && end == k && k > 0 && k < geo.shape.lastIndex) junctions += k
                         if (k > begin) begin = k
                     }
                 }
@@ -294,6 +336,10 @@ class RouteLights(alongM: List<Double>, points: List<LatLon>) {
         const val NEAR_JUNCTION_M = 20.0
         /** or stands on the route's own line: at most this far from it. */
         const val ON_LINE_M = 3.0
+        /** A stretch is asked this much past a cut: more than the 5 m within which the engine ends a walk at a road's end. */
+        private const val PAST_CUT_M = 10.0
+        /** An answer's point and the route's are the same place: both are rounded to 6 digits, up to 0.14 m apart. */
+        private const val SAME_POINT_M = 0.2
         /**
          * A long piece of the route is listed in the cells along it at steps of this many metres: less than the
          * margin below, so no cell the piece only clips is left out.

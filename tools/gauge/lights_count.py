@@ -44,6 +44,8 @@ NEAR_JUNCTION_M = 20.0
 ON_LINE_M = 3.0
 CELL_STEP_M = 30.0
 CELL_MARGIN = (-0.0004, 0.0004)
+PAST_CUT_M = 10.0
+SAME_POINT_M = 0.2
 DRIVEABLE = ("forward", "backward", "both")
 
 # The kinds of a counted light, by what says it, and of a light of the map. A light of several marks has the first of its kinds.
@@ -133,13 +135,14 @@ class Line:
 class EdgeEnd(NamedTuple):
     """One edge of a walk (Kotlin: RouteLights.EdgeEnd): the index in the request's shape where it ends, the engine's
     marks there on the junction ([node]) and on the road before it ([road]), whether another road can be driven there,
-    whether it is plain road; and its way in the map."""
+    whether it is plain road; its way in the map; and the point where it ends, when the answer has its shape."""
     index: int
     node: bool
     road: bool
     junction: bool
     plain: bool
     way: int | None
+    point: tuple[float, float] | None = None
 
 
 class Walked(NamedTuple):
@@ -150,7 +153,7 @@ class Walked(NamedTuple):
 
 
 def stretches(line: Line) -> list[tuple[int, int]]:
-    """RouteLights.stretches: each leg alone, a long leg in pieces; neighbours share a point."""
+    """RouteLights.stretches: each leg alone, a long leg cut into pieces; neighbours share a point."""
     out, start = [], 0
     for end in line.leg_ends:
         a = start
@@ -164,24 +167,43 @@ def stretches(line: Line) -> list[tuple[int, int]]:
     return out
 
 
+def begins_leg(line: Line, first: int) -> bool:
+    return first == 0 or first - 1 in line.leg_ends
+
+
+def asked_to(line: Line, last: int) -> int:
+    """RouteLights.Stretch.askedTo: the last point asked, past a cut at least PAST_CUT_M farther (or the leg's end), for the
+    engine tells of no light at the end of a walk's last edge."""
+    to = last
+    while to not in line.leg_ends and line.along[to] - line.along[last] < PAST_CUT_M:
+        to += 1
+    return to
+
+
 def request(line: Line, first: int, last: int) -> dict:
     """RouteLights.request with its junctions, and each edge's way."""
     attributes = ["edge.end_shape_index", "edge.traffic_signal", "node.traffic_signal", "edge.bridge", "edge.tunnel",
                   "edge.road_class", "node.intersecting_edge.driveability", "edge.way_id"]
-    return {"shape": [{"lat": lat, "lon": lon} for lat, lon in line.shape[first:last + 1]], "costing": "auto",
+    if not begins_leg(line, first):
+        attributes.append("shape")
+    points = line.shape[first:asked_to(line, last) + 1]
+    return {"shape": [{"lat": lat, "lon": lon} for lat, lon in points], "costing": "auto",
             "shape_match": "edge_walk", "filters": {"attributes": attributes, "action": "include"}}
 
 
 def edge_ends(answer: dict) -> list[EdgeEnd]:
     """RouteLights.edgeEnds."""
     out = []
+    shape = R.decode_polyline6(answer.get("shape") or "")
     for e in answer.get("edges") or ():
-        if e.get("end_shape_index") is None:
+        index = e.get("end_shape_index")
+        if index is None:
             continue
         node = e.get("end_node") or {}
-        out.append(EdgeEnd(e["end_shape_index"], node.get("traffic_signal") is True, e.get("traffic_signal") is True,
+        out.append(EdgeEnd(index, node.get("traffic_signal") is True, e.get("traffic_signal") is True,
                            any(x.get("driveability") in DRIVEABLE for x in node.get("intersecting_edges") or ()),
-                           not e.get("bridge") and not e.get("tunnel") and e.get("road_class") != "motorway", e.get("way_id")))
+                           not e.get("bridge") and not e.get("tunnel") and e.get("road_class") != "motorway", e.get("way_id"),
+                           shape[index] if 0 <= index < len(shape) else None))
     return out
 
 
@@ -200,6 +222,23 @@ def walk(actor, line: Line) -> list | None:
     return out
 
 
+def end_index(line: Line, first: int, last: int, e: EdgeEnd) -> int | None:
+    """RouteLights.endIndex: the route's point where an edge of the walk from [first] to [last] ends; None when there is
+    none. After a cut the answer can have points of its own in front, so there the end is the point at the same place, of
+    several the one nearest to where the number points."""
+    number = first + e.index
+    if begins_leg(line, first):
+        return number if e.index >= 0 else None
+    if e.point is None:
+        return None
+    to = asked_to(line, last)
+    for off in range(max(number - first, to - number) + 1):
+        for k in (number - off, number + off):
+            if first <= k <= to and R.haversine_m(line.shape[k], e.point) <= SAME_POINT_M:
+                return k
+    return None
+
+
 def read_walk(line: Line, walked: list) -> Walked:
     """The first half of RouteLights.build; the route's last point is never a light."""
     final = len(line.shape) - 1
@@ -207,16 +246,18 @@ def read_walk(line: Line, walked: list) -> Walked:
     for first, last, ends in walked:
         begin = first
         for n, e in enumerate(ends):
-            k = first + e.index
-            if e.index < 0 or k > last:
+            end = end_index(line, first, last, e)
+            if end is None or end > last and last in line.leg_ends:
                 continue
-            if (e.node or e.road) and k < final:
+            # an end past a cut is the next piece's to tell; the road up to the cut is this one's
+            k = min(end, last)
+            if (e.node or e.road) and end == k < final:
                 got.marks[k] = "junction_mark" if e.node or got.marks.get(k) == "junction_mark" else "road_mark"
             for i in range(begin, k):
                 got.plain[i] = e.plain
                 got.pieces.setdefault(e.way, []).append(i)
-            # the walk's last edge ends at a stop or where a long leg is cut: no junction
-            if e.junction and e.plain and n < len(ends) - 1 and 0 < k < final:
+            # the walk's last edge ends at a stop: no junction
+            if e.junction and e.plain and n < len(ends) - 1 and 0 < end == k < final:
                 got.junctions.append(k)
             begin = max(begin, k)
     return got

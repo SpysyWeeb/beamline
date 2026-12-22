@@ -124,6 +124,93 @@ class Marks(unittest.TestCase):
         self.assertEqual(0, lights(counted([0, 100], [edge(1)]), "engine"))
 
 
+class LongRoad:
+    """An engine for a leg that is walked in pieces: a straight road through [easts], roads ending at the points [ends]
+    (an index into the route), a light at those of [lit]. It answers as the real one: a piece that begins inside a road
+    has [ahead] points of its own in front of the asked ones (the first point again, then points beside the road), so all
+    its numbers are that many ahead; its last edge ends where the piece ends (at a road's end 5 m or less before it, if
+    there is one), with the point there written twice, and has no light, but for [false_light]: the mark of the end of
+    the road the piece ends inside of. Another road leaves from every road's end."""
+
+    def __init__(self, easts, ends, lit=(), ahead=1, false_light=False):
+        self.line = L.Line([[at(e) for e in easts]])
+        self.ends, self.lit, self.ahead, self.false_light, self.walks = ends, lit, ahead, false_light, []
+
+    def trace_attributes(self, s):
+        q = json.loads(s)
+        self.walks.append(q)
+        points = [(p["lat"], p["lon"]) for p in q["shape"]]
+        first = self.line.shape.index(points[0])
+        last = first + len(points) - 1
+        last = next((k for k in self.ends if first < k < last and self.line.along[last] - self.line.along[k] <= 5), last)
+        ahead = self.ahead if first and first not in self.ends else 0
+        front = [points[0], *((points[0][0] + n * 30 * DY, points[0][1]) for n in range(1, ahead))][:ahead]
+        edges = [edge(k - first + ahead, node=k in self.lit, junction="both") for k in self.ends if first < k < last]
+        edges.append(edge(last - first + ahead + 1, node=self.false_light and last not in self.ends, junction="both"))
+        shape = {"shape": P.R_encode([*front, *points, points[-1]])} if "shape" in q["filters"]["attributes"] else {}
+        return json.dumps({"edges": edges, **shape})
+
+    def marks(self, pack=()):
+        """What the app shows: [(the route's point it is nearest to, its kind)]."""
+        got = L.app_marks(self.line, L.read_walk(self.line, L.walk(self, self.line)), lambda cells: [p for p in pack if L.cell(*p) in cells])
+        return [(min(range(len(self.line.along)), key=lambda k: abs(self.line.along[k] - m)), kind) for m, kind in got]
+
+
+class LongLegs(unittest.TestCase):
+    """A leg of more than 150 km. The cases of RouteLightsTest."""
+    EASTS = [0, 100_000, 149_000, 151_000, 151_400, 151_800, 152_200, 152_600, 160_000, 180_000, 200_000]
+    CUT = 2         # the last point within 150 km
+    MARK = "junction_mark"
+
+    def test_a_piece_that_writes_its_first_point_twice_has_its_lights_at_their_own_points(self):
+        road = LongRoad(self.EASTS, ends=[1, 3, 4, 6, 8], lit=[1, 3, 6])
+        self.assertEqual([(1, self.MARK), (3, self.MARK), (6, self.MARK)], road.marks())
+        self.assertEqual([(1, self.MARK), (3, self.MARK), (6, self.MARK)], road.marks(pack=[at(151_000), at(152_200)]),
+                         "the packs' lights at the same junctions are the same lights")
+
+    def test_a_piece_five_points_ahead_has_its_lights_at_their_own_points(self):
+        self.assertEqual([(3, self.MARK), (4, self.MARK), (8, self.MARK)], LongRoad(self.EASTS, [1, 3, 4, 6, 8], lit=[3, 4, 8], ahead=5).marks())
+
+    def test_a_light_at_the_cut_is_there_once(self):
+        road = LongRoad(self.EASTS, ends=[1, self.CUT, 4], lit=[self.CUT])
+        self.assertEqual([(self.CUT, self.MARK)], road.marks())
+        self.assertEqual([(self.CUT, self.MARK)], road.marks(pack=[at(149_000)]))
+        near = [0, 100_000, 149_998, 150_002, 150_006, *self.EASTS[3:]]
+        self.assertEqual([(self.CUT, self.MARK), (5, self.MARK)], LongRoad(near, ends=[1, self.CUT, 5], lit=[self.CUT, 5]).marks(),
+                         "with the next points only some metres on")
+        unlit = LongRoad(self.EASTS, ends=[1, self.CUT, 4])
+        self.assertEqual([(self.CUT, "pack")], unlit.marks(pack=[at(149_000, 15)]), "a junction at the cut is one for the packs' lights too")
+
+    def test_a_cut_inside_a_road_has_no_light(self):
+        self.assertEqual([(4, self.MARK)], LongRoad(self.EASTS, ends=[1, 4, 6], lit=[4], false_light=True).marks())
+
+    def test_a_packs_light_on_the_road_the_cut_is_in_is_found(self):
+        road = LongRoad(self.EASTS, ends=[1, 3, 4])
+        for east, point in ((148_900, self.CUT), (149_100, self.CUT)):
+            with self.subTest(east):
+                self.assertEqual([(point, "pack")], road.marks(pack=[at(east, 1)]))
+
+    def test_a_junction_driven_twice_has_a_light_each_time(self):
+        there_and_back = [0, 100_000, 149_000, 151_000, 151_400, 151_800, 151_400, 151_000, 140_000]
+        road = LongRoad(there_and_back, ends=[1, 3, 4, 6, 7], lit=[4, 6])
+        got = L.read_walk(road.line, L.walk(road, road.line))
+        self.assertEqual([4, 6], sorted(got.marks))
+
+    def test_two_points_close_together_are_two(self):
+        road = LongRoad([0, 100_000, 149_000, 151_000, 151_000.4, 160_000], ends=[1, 3], lit=[3])
+        self.assertEqual([3], sorted(L.read_walk(road.line, L.walk(road, road.line)).marks))
+
+    def test_only_a_piece_after_a_cut_is_asked_for_its_shape(self):
+        road = LongRoad(self.EASTS, ends=[1, 3])
+        L.walk(road, road.line)
+        self.assertEqual([False, True], ["shape" in q["filters"]["attributes"] for q in road.walks])
+        short = LongRoad([0, 100_000, 149_000], ends=[1], lit=[1])
+        self.assertEqual([(1, self.MARK)], short.marks())
+        self.assertEqual([(3, False)], [(len(q["shape"]), "shape" in q["filters"]["attributes"]) for q in short.walks])
+        self.assertEqual([(1, "pack")], LongRoad([0, 100_000, 149_000], ends=[1]).marks(pack=[at(100_000), at(120_000)]),
+                         "a road numbered past the leg's end is left out")
+
+
 class AppsJoin(unittest.TestCase):
     """The mirror of RouteLights.build: the cases of RouteLightsTest on a made-up road."""
 

@@ -9,8 +9,15 @@ import io.github.spysyweeb.beamline.api.nav.Origin
 import io.github.spysyweeb.beamline.api.nav.Phase
 import io.github.spysyweeb.beamline.api.nav.Simulation
 import io.github.spysyweeb.beamline.routing.banner.BannerRules
+import io.github.spysyweeb.beamline.routing.model.Geo
 import io.github.spysyweeb.beamline.routing.model.LatLon
+import io.github.spysyweeb.beamline.routing.model.Leg
+import io.github.spysyweeb.beamline.routing.model.Maneuver
+import io.github.spysyweeb.beamline.routing.model.ManeuverType
+import io.github.spysyweeb.beamline.routing.model.Route
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.double
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -65,6 +72,137 @@ class RouteLightsTest {
         assertEquals(geo.shape[40], lights.points[1])
         assertEquals(0, RouteLights.build(geo) { throw IllegalStateException("engine") }.size)
         assertEquals(0, RouteLights.build(geo) { null }.size)
+    }
+
+    // ---- a leg of more than 150 km, walked in pieces ----
+
+    /** A straight road east through points [eastM] metres from its start, one list per leg; a left turn at each point of [turnsAt] (first leg). */
+    private fun road(vararg legs: List<Double>, turnsAt: List<Int> = emptyList()): RouteGeometry {
+        val metre = 1 / (111_195.0 * Math.cos(Math.toRadians(42.0)))
+        fun maneuver(type: ManeuverType, at: Int) =
+            Maneuver(type, 0, "", null, 0.0, 0.0, emptyList(), emptyList(), at, at, false, false, null, null, null, false)
+        return RouteGeometry(Route(0.0, 0.0, legs.mapIndexed { n, eastM ->
+            val turns = if (n == 0) turnsAt.map { maneuver(ManeuverType.LEFT, it) } else emptyList()
+            Leg(0.0, 0.0, eastM.map { LatLon(42.0, -80.0 + it * metre) },
+                listOf(maneuver(ManeuverType.START, 0)) + turns + maneuver(ManeuverType.DESTINATION, eastM.lastIndex))
+        }, emptyList(), false, false))
+    }
+
+    private fun attributes(request: String) = Json.parseToJsonElement(request).jsonObject["filters"]!!.jsonObject["attributes"]!!.jsonArray
+        .map { it.jsonPrimitive.content }
+
+    /**
+     * An engine for [geo], a road whose pieces end at the points [ends], with a light at those of [lit]. It answers as the
+     * real one: a walk that begins inside a road has [ahead] points of its own in front of the asked ones (the first point
+     * again, then points beside the road), so all its numbers are that many ahead; its last edge ends where the walk ends
+     * (at a road's end 5 m or less before it, if there is one), with the point there written twice, and has no light, but
+     * for [falseLight]: the mark of the end of the road the walk ends inside of. Another road leaves from every road's end.
+     */
+    private fun walks(
+        geo: RouteGeometry, ends: List<Int>, lit: List<Int>, ahead: Int = 1, falseLight: Boolean = false,
+    ): (String) -> String = { request ->
+        val points = Json.parseToJsonElement(request).jsonObject["shape"]!!.jsonArray
+            .map { LatLon(it.jsonObject["lat"]!!.jsonPrimitive.double, it.jsonObject["lon"]!!.jsonPrimitive.double) }
+        val first = geo.shape.indexOf(points.first())
+        val asked = first + points.lastIndex
+        val last = ends.firstOrNull { it > first && it < asked && geo.along[asked] - geo.along[it] <= 5.0 } ?: asked
+        val more = if (first == 0 || first in ends) 0 else ahead
+        val front = List(more) { n -> RouteGeometry.move(points.first(), 0.0, 30.0 * n) }
+        fun edge(number: Int, light: Boolean) =
+            """{"end_shape_index":$number,"end_node":{"traffic_signal":$light,"intersecting_edges":[{"driveability":"both"}]}}"""
+        val edges = ends.filter { it > first && it < last }.map { edge(it - first + more, it in lit) } +
+            edge(last - first + more + 1, falseLight && last !in ends)
+        val shape = if ("shape" in attributes(request)) ""","shape":${JsonPrimitive(Geo.encodePolyline6(front + points + points.last()))}""" else ""
+        """{"edges":[${edges.joinToString(",")}]$shape}"""
+    }
+
+    private val longLeg = listOf(0.0, 100_000.0, 149_000.0, 151_000.0, 151_400.0, 151_800.0, 152_200.0, 152_600.0, 160_000.0, 180_000.0, 200_000.0)
+    /** The last point of [longLeg] within 150 km. */
+    private val cut = 2
+
+    private fun assertLightsAt(geo: RouteGeometry, points: List<Int>, lights: RouteLights, why: String = "") =
+        assertEquals(points.map { geo.along[it] }, lights.alongM.toList(), why)
+
+    @Test
+    fun `a piece that writes its first point twice has its lights at their own junctions`() {
+        val geo = road(longLeg)
+        val engine = walks(geo, ends = listOf(1, 3, 4, 6, 8), lit = listOf(1, 3, 6))
+        assertLightsAt(geo, listOf(1, 3, 6), RouteLights.build(geo, trace = engine))
+        assertLightsAt(geo, listOf(1, 3, 6), RouteLights.build(geo, { listOf(geo.shape[3], geo.shape[6]) }, engine),
+            "the packs' lights at the same junctions are the same lights")
+    }
+
+    @Test
+    fun `a piece five points ahead has its lights at their own junctions`() {
+        val geo = road(longLeg)
+        assertLightsAt(geo, listOf(3, 4, 8), RouteLights.build(geo, trace = walks(geo, listOf(1, 3, 4, 6, 8), listOf(3, 4, 8), ahead = 5)))
+    }
+
+    @Test
+    fun `a light where the leg is cut is shown once`() {
+        val geo = road(longLeg)
+        val lit = walks(geo, ends = listOf(1, cut, 4), lit = listOf(cut))
+        assertLightsAt(geo, listOf(cut), RouteLights.build(geo, trace = lit))
+        assertLightsAt(geo, listOf(cut), RouteLights.build(geo, { listOf(geo.shape[cut]) }, lit), "with the pack's light there")
+        val near = road(listOf(0.0, 100_000.0, 149_998.0, 150_002.0, 150_006.0) + longLeg.drop(3))
+        assertLightsAt(near, listOf(cut, 5), RouteLights.build(near, trace = walks(near, listOf(1, cut, 5), listOf(cut, 5))),
+            "with the next points only some metres on")
+        val beside = RouteGeometry.move(geo.shape[cut], 0.0, 15.0)
+        assertLightsAt(geo, listOf(cut), RouteLights.build(geo, { listOf(beside) }, walks(geo, listOf(1, cut, 4), emptyList())),
+            "a junction there is one for the packs' lights too")
+    }
+
+    @Test
+    fun `a cut inside a road has no light of its own, the packs' lights on that road count`() {
+        val geo = road(longLeg)
+        assertLightsAt(geo, listOf(4), RouteLights.build(geo, trace = walks(geo, listOf(1, 4, 6), listOf(4), falseLight = true)))
+        for (m in listOf(148_900.0, 149_100.0)) {
+            val lights = RouteLights.build(geo, { listOf(geo.pointAt(m)) }, walks(geo, listOf(1, 3, 4), emptyList()))
+            assertEquals(1, lights.size, "$m")
+            assertEquals(m, lights.alongM[0], 1.0)
+        }
+    }
+
+    @Test
+    fun `a junction driven twice after the cut has a light each time, two points close together are two`() {
+        val back = road(listOf(0.0, 100_000.0, 149_000.0, 151_000.0, 151_400.0, 151_800.0, 151_400.0, 151_000.0, 140_000.0))
+        assertLightsAt(back, listOf(4, 6), RouteLights.build(back, trace = walks(back, listOf(1, 3, 4, 6, 7), listOf(4, 6))))
+        val close = road(listOf(0.0, 100_000.0, 149_000.0, 151_000.0, 151_000.4, 160_000.0))
+        assertLightsAt(close, listOf(3), RouteLights.build(close, trace = walks(close, listOf(1, 3), listOf(3))))
+    }
+
+    @Test
+    fun `a turn after the cut says At the light exactly when a light stands there`() {
+        val geo = road(longLeg, turnsAt = listOf(4, 5, 8))
+        val lights = RouteLights.build(geo, trace = walks(geo, ends = listOf(1, 3, 4, 5, 8), lit = listOf(4, 8)))
+        val said = Views.atLights(Views.banners(geo.route, rules), geo, lights).filter { it.kind == ManeuverKind.LEFT }.map { it.primary }
+        assertEquals(listOf("At the light, turn left", "Turn left", "At the light, turn left"), said)
+    }
+
+    @Test
+    fun `legs under 150 km are each asked once and whole, with nothing of a cut, and their lights are where the engine numbers them`() {
+        val leg = listOf(0.0, 100_000.0, 149_000.0)
+        val geo = road(leg, leg.map { 149_000.0 + it })
+        val asked = ArrayList<String>()
+        val lights = RouteLights.build(geo) { request ->
+            asked += request
+            """{"edges":[{"end_shape_index":1,"traffic_signal":true},{"end_shape_index":3,"traffic_signal":true}]}"""
+        }
+        assertEquals(listOf(3, 3), asked.map { Json.parseToJsonElement(it).jsonObject["shape"]!!.jsonArray.size })
+        for (request in asked) assertEquals(listOf("edge.end_shape_index", "edge.traffic_signal", "node.traffic_signal"), attributes(request))
+        assertLightsAt(geo, listOf(1, 4), lights)
+        val packs = listOf(geo.pointAt(50_000.0), geo.pointAt(120_000.0))
+        val withPacks = RouteLights.build(geo, { packs }) { """{"edges":[{"end_shape_index":1},{"end_shape_index":3}]}""" }
+        assertEquals(listOf(50_000.0), withPacks.alongM.map { Math.round(it / 100) * 100.0 }, "a road numbered past the leg's end is left out")
+    }
+
+    @Test
+    fun `only a piece after a cut is asked for its shape`() {
+        val geo = road(longLeg)
+        val asked = ArrayList<String>()
+        val engine = walks(geo, listOf(1, 3), emptyList())
+        RouteLights.build(geo) { asked += it; engine(it) }
+        assertEquals(listOf(false, true), asked.map { "shape" in attributes(it) })
     }
 
     // ---- item 36: the packs' lights ----
