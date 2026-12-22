@@ -41,6 +41,7 @@ import io.github.spysyweeb.beamline.routing.model.Stop
 import io.github.spysyweeb.beamline.routing.model.StopEnd
 import io.github.spysyweeb.beamline.routing.planner.PlanResult
 import io.github.spysyweeb.beamline.routing.planner.RoutingProblem
+import io.github.spysyweeb.beamline.routing.planner.SheetResult
 import io.github.spysyweeb.beamline.routing.preset.Preset
 import io.github.spysyweeb.beamline.routing.preset.PresetSet
 import io.github.spysyweeb.beamline.settings.SettingsStore
@@ -503,8 +504,8 @@ internal class SessionCore(
         val set = inst.routing ?: return
         if (!set.covers(at) || !set.covers(GeoPoint(fix.lat, fix.lon))) return
         val s = settings.settings.value
-        // audit F26: the type a trip would plan first (the settings' type when offered), so the time on
-        // Directions is the time on the trip's card
+        // audit F26: the type a trip would start with (the settings' type when offered), planned alone; the route
+        // sheet picks its cards from more routes (P2), so its Fastest card can be quicker than this time
         val type = s.routeType.takeIf { id -> presets.offered().any { it.id == id } } ?: presets.default.routeType
         val preset = presets.compose(type, optionIds(RouteOptions(s.avoidHighways, s.avoidTolls)))
         val stops = listOf(stopFromFix(fix), placeStop(TripStop(place)))
@@ -633,14 +634,14 @@ internal class SessionCore(
             Phase.PLANNING, Phase.CHOOSING -> {
                 // item 51: the selected route (the line the detours are measured on) and the trip's type change
                 dropStopWork()
-                // every offered type is planned already (P2): select the card holding it (P4, C7)
+                // the cards of the last plan (P2): select the one holding it (P4, C7)
                 writeSettings { it.copy(routeType = typeId) }
                 val holding = st.choices.firstOrNull { typeId in it.typeIds }
                 st = when {
                     holding != null -> st.copy(routeType = typeId, selectedChoiceId = holding.id)
-                    // its answer may still come; the last answer settles the type (publishChoices, C7)
+                    // the plan's cards are still to come and settle the type (publishChoices, C7)
                     st.phase == Phase.PLANNING -> st.copy(routeType = typeId)
-                    // that type found no route: the trip's type stays the selected card's (P4, C7)
+                    // no card holds it: the trip's type stays the selected card's (P4, C7)
                     else -> st
                 }
             }
@@ -1146,7 +1147,7 @@ internal class SessionCore(
     /** Audit F89 part 4: no Retry; a state added plans again by itself (C5). */
     private fun noRoutingProblem() = TripProblem(ProblemKind.OUTSIDE_INSTALLED_MAPS, NO_ROUTING_TEXT, false)
 
-    /** P2-P4: every offered type with the current options, one after the other; the state after each answer. */
+    /** P2-P4: one plan for the route sheet with the current options ([EngineRouteService.planSheet]); the state once, when every card is known. */
     private suspend fun runPlanning(rev: Long) {
         val now = originNow()
         val fix = if (now == null) waitForOriginFix() else null
@@ -1165,80 +1166,62 @@ internal class SessionCore(
             decidedEnds = emptyMap()
             unreached to (listOf(origin) + unreached.map { placeStop(st.stops[it]) })
         }
-        var planStops = stops
         val opts = optionIds(st.options)
-        val answers = ArrayList<Pair<String, PlanResult>>()
-        var firstPublish = true
-        val types = presets.offered()
-        for ((i, type) in types.withIndex()) {
-            val preset = presets.compose(type.id, opts)
-            val r = withContext(routingDispatcher) { service.plan(inst.generation, set!!, planStops, preset) }
-            // P2: the state after each answer, one change per answer (the last one also ends PLANNING)
-            batch {
-                if (rev != st.revision) return
-                // batch E2: the first plan decides where each stop ends; the other types route to the same ends
-                if (r is PlanResult.Ok && planStops === stops) {
-                    keepEnds(unreached.map { st.stops[it].place }, r)
-                    planStops = listOf(stops[0]) + r.ends.drop(1)
+        val r = withContext(routingDispatcher) { service.planSheet(inst.generation, set!!, stops, opts) }
+        batch {
+            if (rev != st.revision) return
+            val answers = when (r) {
+                is SheetResult.Ok -> {
+                    // batch E2: the plan decided where each stop ends, the same for both cards
+                    keepEnds(unreached.map { st.stops[it].place }, r.fastest)
+                    presets.offered().map { it.id to if (it.id == presets.sheet?.leastTime) r.fastest else r.simpler }
                 }
-                answers += type.id to r
-                val final = i == types.lastIndex
-                publishChoices(answers, unreached, replaceOld = firstPublish, final = final)
-                firstPublish = false
-                if (final) {
-                    // no card (every type failed, or audit F37: no route's card could be made): the first type's problem
-                    val first = answers.first().second
-                    st = st.copy(phase = Phase.CHOOSING, replanning = false, problem = when {
-                        planned.isNotEmpty() -> null
-                        // audit F89 part 4: Retry only where asking again can give another answer (a state added re-plans by itself, C5)
-                        first is PlanResult.Failed -> problemOf(first.problem, labels(stops, startName(), unreached.map { st.stops[it].place }), RetryWhen.ENGINE_ONLY)
-                        else -> engineProblem()
-                    })
-                    askLights()
-                }
+                is SheetResult.Failed -> emptyList()
             }
+            publishChoices(answers, unreached)
+            val failed = (r as? SheetResult.Failed)?.result
+            st = st.copy(phase = Phase.CHOOSING, replanning = false, problem = when {
+                planned.isNotEmpty() -> null
+                // audit F89 part 4: Retry only where asking again can give another answer (a state added re-plans by itself, C5)
+                failed is PlanResult.Failed -> problemOf(failed.problem, labels(stops, startName(), unreached.map { st.stops[it].place }), RetryWhen.ENGINE_ONLY)
+                // audit F37: no route's card could be made
+                else -> engineProblem()
+            })
+            askLights()
         }
     }
 
     /**
-     * P3 (same route = one choice with every type id) and P4 (the selection holds the trip's type).
-     * Until the [final] answer the trip's type is kept even when no choice holds it yet (its answer
-     * may come later); then a type no choice holds gives way to the selected card's first (C7).
+     * The cards of a plan's [answers] (route type, its route): P3 (same route = one choice with every
+     * type id) and P4 (the selection holds the trip's type; a type no choice holds gives way to the
+     * selected card's first, C7).
      * Audit F37: a route whose card cannot be made (an unexpected failure, recorded in [failures]) counts
      * as a type that found no route; the others publish.
      */
-    private fun publishChoices(answers: List<Pair<String, PlanResult>>, legStops: List<Int>, replaceOld: Boolean, final: Boolean) {
+    private fun publishChoices(answers: List<Pair<String, PlanResult.Ok>>, legStops: List<Int>) {
         val groups = ArrayList<Pair<MutableList<String>, PlanResult.Ok>>()
         for ((type, r) in answers) {
-            if (r !is PlanResult.Ok) continue
             val same = groups.firstOrNull { sameRoute(it.second.route, r.route) }
             if (same != null) same.first += type else groups += mutableListOf(type) to r
         }
-        val old = if (replaceOld) emptyList() else planned
-        val next = groups.mapNotNull { (types, r) ->
-            val existing = old.firstOrNull { it.plan === r }
-            if (existing != null && existing.choice.typeIds == types) existing
-            else try {
-                val id = existing?.choice?.id ?: ++choiceSeq
+        planned = groups.mapNotNull { (types, r) ->
+            try {
                 // audit F40, P34: the steps preview names the stops and the lot turns at once (no engine needed)
-                Planned(Views.choice(id, types.toList(), r.route, r.warnings, bannerRules,
+                Planned(Views.choice(++choiceSeq, types.toList(), r.route, r.warnings, bannerRules,
                     legPlaces = legStops.map { st.stops[it].place }, lotLegs = lotLegsOf(r)), r.route, r, legStops)
             } catch (e: Exception) {
                 failures += e.javaClass.name
                 null
             }
         }
-        planned = next
-        val choices = next.map { it.choice }
+        val choices = planned.map { it.choice }
         var type = st.routeType
         val selected = choices.firstOrNull { type in it.typeIds } ?: choices.firstOrNull()
-        if (final && selected != null && type !in selected.typeIds) {
+        if (selected != null && type !in selected.typeIds) {
             type = selected.typeIds.first()
             if (type != settings.settings.value.routeType) writeSettings { it.copy(routeType = type) }
         }
-        // audit F40: the packs-changed notice stays while planning goes on (until the last answer)
-        val keep = st.problem?.takeIf { !final && it.kind == ProblemKind.PACKS_CHANGED }
-        st = st.copy(choices = choices, selectedChoiceId = selected?.id, routeType = type, problem = keep)
+        st = st.copy(choices = choices, selectedChoiceId = selected?.id, routeType = type)
     }
 
     private fun sameRoute(a: Route, b: Route) = abs(a.lengthM - b.lengthM) < 1.0 && abs(a.timeS - b.timeS) < 0.5 && a.shape.size == b.shape.size

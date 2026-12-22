@@ -584,29 +584,38 @@ class ArrivalAndStopsTest {
     }
 
     @Test
-    fun `C7 SetRouteType selects the card holding the type, a type no card holds leaves the selected card's type`() = sessionTest { h ->
-        h.planExit24()
-        val simpler = h.state.choices.first { "simpler" in it.typeIds }
+    fun `C7 SetRouteType selects the card holding the type, without a card the trip keeps its type`() = sessionTest { h ->
+        // a public trip with a card for each type
+        h.askTrip("U5")
+        h.advance(1_000)
+        assertEquals(listOf(listOf("fastest"), listOf("simpler")), h.state.choices.map { it.typeIds })
+        assertEquals(h.state.choices[0].id, h.state.selectedChoiceId)
+        val simpler = h.state.choices[1]
         h.send(NavIntent.SetRouteType("simpler"))
         assertEquals(simpler.id, h.state.selectedChoiceId)
         assertEquals("simpler", h.state.routeType)
+        // a type that is not offered (Shortest left in batch D; Eco never was) changes nothing
+        h.send(NavIntent.SetRouteType("shortest"))
+        assertEquals(simpler.id, h.state.selectedChoiceId)
+        assertEquals("simpler", h.state.routeType)
+        assertEquals("simpler", h.settings.settings.value.routeType)
         h.send(NavIntent.End)
-        // this time Simpler finds no route (every candidate of its pool fails): no card holds it
+        // this time every request of the sheet's set fails (Simpler's pool): no card, for either type
         h.settings.update { it.copy(routeType = "fastest") }
         h.engine.failWhen = { req ->
             if (req.isSimpler() || "alternates" in req) EngineException(442, "No path could be found for input") else null
         }
         h.planExit24()
         assertEquals(Phase.CHOOSING, h.phase())
-        assertTrue(h.state.choices.none { "simpler" in it.typeIds })
-        val selected = h.state.selectedChoiceId
+        assertTrue(h.state.choices.isEmpty())
+        assertEquals(ProblemKind.NO_ROUTE, h.state.problem!!.kind)
         h.send(NavIntent.SetRouteType("simpler"))
-        assertEquals(selected, h.state.selectedChoiceId)
-        assertTrue(h.state.routeType in h.state.choices.first { it.id == selected }.typeIds, "P4, C7: the trip's type is the selected card's")
+        assertNull(h.state.selectedChoiceId)
+        assertEquals("fastest", h.state.routeType, "P4, C7: no card holds it, the trip's type stays")
         assertEquals("simpler", h.settings.settings.value.routeType, "the choice is written to settings (C4)")
-        // a type that is not offered (Shortest left in batch D; Eco never was) changes nothing
         h.send(NavIntent.SetRouteType("shortest"))
+        assertNull(h.state.selectedChoiceId)
+        assertEquals("fastest", h.state.routeType)
         assertEquals("simpler", h.settings.settings.value.routeType)
-        assertEquals(selected, h.state.selectedChoiceId)
     }
 }

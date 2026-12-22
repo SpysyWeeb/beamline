@@ -12,6 +12,7 @@ import io.github.spysyweeb.beamline.routing.planner.ChosenRoute
 import io.github.spysyweeb.beamline.routing.planner.PlanResult
 import io.github.spysyweeb.beamline.routing.planner.RoutePlanner
 import io.github.spysyweeb.beamline.routing.planner.RoutingProblem
+import io.github.spysyweeb.beamline.routing.planner.SheetResult
 import io.github.spysyweeb.beamline.routing.planner.StopOrder
 import io.github.spysyweeb.beamline.routing.planner.StopOrderer
 import io.github.spysyweeb.beamline.routing.planner.TileCoverage
@@ -78,20 +79,29 @@ class EngineRouteService(
      * failed plan itself, is a failed plan (ENGINE), never an exception: the session must not be
      * left half way (a hold taken, PLANNING for ever).
      */
-    fun plan(generation: Long, set: RoutingSet, stops: List<Stop>, preset: Preset): PlanResult {
+    fun plan(generation: Long, set: RoutingSet, stops: List<Stop>, preset: Preset): PlanResult =
+        planned(generation, set, { it }) { it.plan(RouteRequest(stops), preset) }
+
+    /** The route sheet's cards, one plan for both ([RoutePlanner.planSheet]) with the options [optionIds]; failures as in [plan]. */
+    fun planSheet(generation: Long, set: RoutingSet, stops: List<Stop>, optionIds: Set<String>): SheetResult =
+        planned(generation, set, { SheetResult.Failed(it) }) { it.planSheet(RouteRequest(stops), optionIds) }
+
+    /** [ask] of the planner on [generation]'s engine; whatever it throws, or an engine that cannot be opened, as a failed plan ([failed]). */
+    private fun <R> planned(generation: Long, set: RoutingSet, failed: (PlanResult.Failed) -> R, ask: (RoutePlanner) -> R): R {
+        fun failure(why: String) = failed(PlanResult.Failed(RoutingProblem.EngineFailure(why, null), 0))
         val e = try {
             engineFor(generation, set)
         } catch (x: Exception) {
-            return PlanResult.Failed(RoutingProblem.EngineFailure("engine could not be opened: ${x.javaClass.simpleName}", null), 0)
+            return failure("engine could not be opened: ${x.javaClass.simpleName}")
         }
         return try {
             if (tiesGeneration != generation) {
                 ties = AddressTies()
                 tiesGeneration = generation
             }
-            RoutePlanner(e, presets, TileCoverage(set.level2Tiles), ties).plan(RouteRequest(stops), preset)
+            ask(RoutePlanner(e, presets, TileCoverage(set.level2Tiles), ties))
         } catch (x: Exception) {
-            PlanResult.Failed(RoutingProblem.EngineFailure("planner: ${x.javaClass.simpleName}", null), 0)
+            failure("planner: ${x.javaClass.simpleName}")
         }
     }
 

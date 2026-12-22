@@ -37,6 +37,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.double
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -249,9 +250,17 @@ class Harness(
     )
     val events = mutableListOf<TripEvent>()
     val rows = mutableListOf<Pair<Fix, TripState>>()
+    /** The published cards in which another card is quicker than the one named Fastest (none, whatever a test plans: [assertAllRecorded]). */
+    val slowFastest = mutableListOf<String>()
 
     init {
         test.backgroundScope.launch(UnconfinedTestDispatcher(scheduler)) { session.events.collect { events += it } }
+        test.backgroundScope.launch(UnconfinedTestDispatcher(scheduler)) {
+            session.state.collect { s ->
+                val f = s.choices.firstOrNull { "fastest" in it.typeIds } ?: return@collect
+                if (s.choices.any { it.timeS < f.timeS }) slowFastest += s.choices.joinToString { "${it.typeIds} ${it.timeS} s" }
+            }
+        }
         // the browsing puck: keeps the shared source collecting, so `latest` is current (as in the app)
         if (puck) test.backgroundScope.launch(UnconfinedTestDispatcher(scheduler)) { positions.fixes().collect { } }
         session.core.afterFix = { f, s -> rows += f to s }
@@ -288,6 +297,19 @@ class Harness(
         advance(1_000)
     }
 
+    /** Asks for a public trip of the routing reference (trips.json) between two searched places without an address, and waits until its plan is about to be asked. */
+    fun askTrip(id: String) {
+        val file = Data.json("trips.json")
+        val trip = file["trips"]!!.jsonArray.map { it.jsonObject }.first { it["id"]!!.jsonPrimitive.content == id }
+        fun place(end: String): Place {
+            val p = file["places"]!!.jsonObject[trip[end]!!.jsonPrimitive.content]!!.jsonObject
+            return Place(p["name"]!!.jsonPrimitive.content, GeoPoint(p["lat"]!!.jsonPrimitive.double, p["lon"]!!.jsonPrimitive.double), PlaceSource.SEARCH)
+        }
+        send(NavIntent.PlanTo(place("to")))
+        send(NavIntent.SetOrigin(Origin.FromPlace(place("from"))))
+        advance(400)
+    }
+
     fun eventsOf(type: Class<out TripEvent>) = events.filter { type.isInstance(it) }
 
     fun phase(): Phase = state.phase
@@ -296,8 +318,8 @@ class Harness(
 
     /**
      * Fails the test when a request was not recorded (see android/routing/scripts/record_session.py),
-     * or when the session caught an unexpected exception (SessionCore.failures: it survives them on
-     * the phone, a test must not have any).
+     * when the session caught an unexpected exception (SessionCore.failures: it survives them on
+     * the phone, a test must not have any), or when a card was quicker than the one named Fastest.
      */
     fun assertAllRecorded() {
         check(MissingRequests.count() == missingAtStart) {
@@ -305,6 +327,7 @@ class Harness(
                 ".venv/routing/Scripts/python android/routing/scripts/record_session.py (see its docstring)"
         }
         check(session.core.failures.isEmpty()) { "the session caught ${session.core.failures}" }
+        check(slowFastest.isEmpty()) { "a card is quicker than Fastest: $slowFastest" }
     }
 
     fun close() {

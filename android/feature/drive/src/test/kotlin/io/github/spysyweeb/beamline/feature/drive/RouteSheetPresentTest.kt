@@ -70,6 +70,27 @@ class RouteSheetPresentTest {
         assertEquals(null to null, slower(370.0, 380.0))
     }
 
+    /** The cards come together when all routes are found: until then the sheet has none and says "Finding routes...". */
+    @Test
+    fun `with no card yet the sheet says Finding routes`() {
+        fun findingRoutes(s: RouteSheetUi) = s.busy && s.cards.isEmpty() && s.problem == null   // RouteSheet's NoticePart
+        val planning = sheet(choosing(phase = Phase.PLANNING, choices = emptyList(), selected = null))
+        assertTrue(findingRoutes(planning))
+        assertFalse(planning.canStart)
+        val found = sheet(choosing(choices = listOf(fastestOnly, simpler), selected = 1))
+        assertFalse(findingRoutes(found))
+        assertFalse(found.busy)
+        assertTrue(found.canStart)
+    }
+
+    @Test
+    fun `plus N min stands only on the slower card`() {
+        val s = sheet(choosing(choices = listOf(fastestOnly, simpler), selected = 1))
+        assertEquals(listOf("Fastest" to null, "Simpler" to "+1 min"), s.cards.map { it.labels to it.slowerText })
+        // chosen or not, the slower card keeps it
+        assertEquals(listOf(null, "+1 min"), sheet(choosing(choices = listOf(fastestOnly, simpler), selected = 2)).cards.map { it.slowerText })
+    }
+
     /** Play tests P19, P20: below full height the sheet says where the preview starts and how many stops come before the destination. */
     @Test
     fun `a trip from a chosen start says so below full height`() {

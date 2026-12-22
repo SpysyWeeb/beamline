@@ -255,6 +255,24 @@ class CameraDirectorTest {
         assertEquals(Bounds.around(Fx.ALT), target!!.fit)
     }
 
+    /** The cards are published together: one fit over both routes, and none for what comes later on the same cards (their steps). */
+    @Test
+    fun `K2 both routes arriving together are fitted once`() {
+        val planning = Fx.choosing(phase = Phase.PLANNING).copy(choices = emptyList(), selectedChoiceId = null)
+        cam.onTrip(planning)
+        val ends = target!!
+        assertEquals(Bounds.around(listOf(Fx.ORIGIN, Fx.DEST)), ends.fit)
+        cam.onTrip(planning.copy(replanning = true))
+        assertTrue(ends === target, "the search itself moves nothing")
+        val found = Fx.choosing()
+        cam.onTrip(found)
+        assertEquals(Bounds.around(Fx.ROUTE + Fx.ALT), target!!.fit)
+        // the user pans; the same routes with new steps (the traffic lights' answer) leave the map alone
+        cam.onGesture(MapGesture.CameraMovedByUser)
+        cam.onTrip(found.copy(choices = found.choices.map { it.copy(turnCount = it.turnCount + 1) }))
+        assertNull(target, "not fitted again")
+    }
+
     @Test
     fun `a fit of one point is a centre instead`() {
         cam.onTrip(TripState(phase = Phase.PLANNING, origin = Origin.CurrentPosition, stops = listOf(TripStop(Fx.downs))))

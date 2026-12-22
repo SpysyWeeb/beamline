@@ -17,9 +17,18 @@ import io.github.spysyweeb.beamline.api.nav.TripEvent
 import io.github.spysyweeb.beamline.api.nav.TripStop
 import io.github.spysyweeb.beamline.routing.banner.BannerRules
 import io.github.spysyweeb.beamline.routing.engine.EngineException
+import io.github.spysyweeb.beamline.routing.model.Geo
 import io.github.spysyweeb.beamline.routing.model.RoadFlag
 import io.github.spysyweeb.beamline.routing.planner.RouteWarning
+import io.github.spysyweeb.beamline.routing.preset.PresetSet
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.double
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -32,8 +41,10 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.io.File
 import java.nio.file.Files
+import kotlin.math.abs
 
 /** Rules P1-P5 (planning and Start) and R1-R3 (resume), docs/architecture.md 3.5 and 3.10, and trip.json. */
+@OptIn(ExperimentalCoroutinesApi::class)
 class PlanningAndResumeTest {
 
     /** A fix at the exit 24 origin, moving 10 m/s on bearing 57 (the trip the recordings hold). */
@@ -188,28 +199,151 @@ class PlanningAndResumeTest {
         assertTrue(h.state.choices.isNotEmpty())
     }
 
+    /** The planning requests asked since [from] (no OSRM form, no walk along a route). */
+    private fun Harness.planRequests(from: Int = 0) = engine.routeRequests.drop(from).filter { "format" !in it }
+
+    /** What a request's costing options have besides those every request has (presets.json every_request): nothing for Fastest. */
+    private fun JsonObject.ownCosting() =
+        this["costing_options"]!!.jsonObject["auto"]!!.jsonObject.keys - PresetSet.bundled().everyRequest.costingOptions.keys
+
+    /** One plain Fastest request: no costing option of its own, no alternates. */
+    private fun JsonObject.isPlainFastest() = ownCosting().isEmpty() && "alternates" !in this
+
     @Test
-    fun `P2 every offered type in presets order, the state published after each answer`() = sessionTest { h ->
+    fun `P2 one plan for the sheet - nothing is published until the set is complete, then both cards at once`() = sessionTest { h ->
+        fun cards() = h.state.choices.map { it.typeIds }
+        val published = mutableListOf<List<List<String>>>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { h.session.state.collect { published += cards() } }
+        val whileAsking = mutableListOf<Pair<Phase, List<List<String>>>>()
+        h.engine.failWhen = { whileAsking += h.phase() to cards(); null }
         h.routingGate.gated = true
-        h.send(NavIntent.PlanTo(Data.DOWNS_DRIVE))
-        h.send(NavIntent.SetOrigin(io.github.spysyweeb.beamline.api.nav.Origin.FromPlace(Data.EXIT24_ORIGIN, 57.0)))
-        h.advance(400)
+        h.askTrip("U5")
         assertTrue(h.state.replanning)
+        assertEquals(Phase.PLANNING to emptyList<List<String>>(), h.phase() to cards())
+        // one call on the routing thread, then the gate is closed again
         h.routingGate.release()
         h.routingGate.gated = true
         h.run()
-        assertEquals(Phase.PLANNING, h.phase(), "one type answered")
-        assertEquals(listOf(listOf("fastest")), h.state.choices.map { it.typeIds })
+        assertEquals(setOf(Phase.PLANNING to emptyList<List<String>>()), whileAsking.toSet(), "no card while the engine is asked")
+        assertEquals(Phase.CHOOSING, h.phase(), "one call plans the whole sheet")
+        val both = listOf(listOf("fastest"), listOf("simpler"))
+        assertEquals(both, cards(), "in the order of the offered types")
+        assertFalse(h.state.replanning)
         h.routingGate.release()
         h.advance(1_000)
-        assertEquals(Phase.CHOOSING, h.phase())
-        // every_request costing options (presets.json, batch C1) go on every request; the types differ in the rest
-        val every = io.github.spysyweeb.beamline.routing.preset.PresetSet.bundled().everyRequest.costingOptions.keys
-        val costings = h.engine.routeRequests.filter { "format" !in it }.map { it["costing_options"]!!.jsonObject["auto"]!!.jsonObject.keys - every }
-        assertEquals(setOf<String>(), costings.first(), "Fastest first")
-        assertTrue(costings.drop(1).any { it == setOf("maneuver_penalty") }, "then Simpler's pool")
+        assertEquals(listOf(emptyList(), both), published.distinct(), "both cards at once")
+        val requests = h.planRequests()
+        assertTrue(requests.first().isPlainFastest(), "the ends are decided with Fastest first")
+        assertTrue(requests.drop(1).any { it.ownCosting() == setOf("maneuver_penalty") }, "then the set: Simpler's pool")
+        assertEquals(requests.distinct(), requests, "nothing asked twice")
         assertFalse(h.state.offeredTypes.any { it.id == "eco" }, "Eco is never offered")
         assertEquals(listOf("fastest", "simpler"), h.state.offeredTypes.map { it.id }, "Shortest left in batch D")
+    }
+
+    /** The public trips of the routing reference with every set of options; the harness looks at the cards of every other test's trips too ([Harness.slowFastest]). */
+    @Test
+    fun `the card named Fastest is never slower than another card`() = sessionTest { h ->
+        val ids = Data.json("trips.json")["trips"]!!.jsonArray.map { it.jsonObject["id"]!!.jsonPrimitive.content }
+        for (highways in listOf(false, true)) for (tolls in listOf(false, true)) for (id in ids) {
+            h.settings.update { it.copy(avoidHighways = highways, avoidTolls = tolls) }
+            // the gate stays closed but for the plan: the traffic lights of these long routes are not asked
+            h.routingGate.gated = true
+            h.askTrip(id)
+            while (h.phase() == Phase.PLANNING && h.routingGate.waiting > 0) {
+                h.routingGate.release()
+                h.routingGate.gated = true
+                h.run()
+            }
+            assertEquals(Phase.CHOOSING, h.phase(), "$id: ${h.state.problem}")
+            h.send(NavIntent.End)
+            h.routingGate.release()
+            h.run()
+        }
+        assertEquals(emptyList<String>(), h.slowFastest)
+    }
+
+    /**
+     * The Fastest card can be an alternate of its request: guidance then asks that request again, alternates and
+     * all, and must read the card's route of the answer, not the request's main route.
+     */
+    @Test
+    fun `a Fastest card that is an alternate of its request guides as itself - its line, lights, lanes and speed limits`() {
+        var followed: FollowerRoute? = null
+        sessionTest(followers = { r, rules -> followed = r; GeometricFollower(r.route, rules) }) { h ->
+            h.askTrip("U4")
+            h.advance(1_000)
+            val card = h.state.choices.single { "fastest" in it.typeIds }
+            assertEquals(card.id, h.state.selectedChoiceId)
+            h.send(NavIntent.Start())
+            assertEquals(Phase.GUIDING, h.phase(), "${h.state.problem}")
+            // the route guided is the card's
+            val guided = h.state.guidance!!.route
+            assertEquals(listOf(card.timeS, card.lengthM, card.geometry), listOf(guided.timeS, guided.lengthM, guided.geometry))
+            // asked with the card's request, its alternates kept; the card's route is the answer's second
+            val request = h.engine.routeRequests.last()
+            assertEquals("osrm", request["format"]!!.jsonPrimitive.content)
+            assertEquals(2, request["alternates"]!!.jsonPrimitive.int)
+            val routes = Json.parseToJsonElement(followed!!.osrmJson).jsonObject["routes"]!!.jsonArray.map { it.jsonObject }
+            assertEquals(1, routes.indexOfFirst { abs(it["distance"]!!.jsonPrimitive.double - card.lengthM) < 1.0 })
+            assertEquals(1, followed!!.osrmRouteIndex)
+            val geo = RouteGeometry(followed!!.route)
+            // the lane counts were asked along the card's line, up to junctions the main route does not pass
+            fun points(line: JsonArray) = line.map { GeoPoint(it.jsonObject["lat"]!!.jsonPrimitive.double, it.jsonObject["lon"]!!.jsonPrimitive.double) }
+            val main = Geo.decodePolyline6(routes[0]["geometry"]!!.jsonPrimitive.content).map { GeoPoint(it.lat, it.lon) }.toSet()
+            val walks = h.engine.asked.filter { "edge.lane_count" in it["filters"].toString() }.map { points(it["shape"]!!.jsonArray) }
+            assertTrue(walks.isNotEmpty())
+            assertTrue(walks.all { card.geometry.containsAll(it) && it.last() !in main })
+            // the traffic lights stand on the card's line, most of them where the main route does not pass
+            h.at(10.0, speed = 15f, geo = geo)
+            val lights = h.state.guidance!!.lightsAhead
+            assertTrue(lights.isNotEmpty() && card.geometry.containsAll(lights))
+            assertTrue(lights.count { it !in main } > lights.size / 2)
+            // the speed limit of every fix is the one the answer has for that piece of the card's route
+            val posted = routes[1]["legs"]!!.jsonArray.single().jsonObject["annotation"]!!.jsonObject["maxspeed"]!!.jsonArray
+            assertEquals(geo.shape.size - 1, posted.size, "one entry per piece of the card's line")
+            val shown = mutableListOf<Double?>()
+            var along = 25.0
+            while (along < geo.lengthM - 100.0) {
+                h.at(along, speed = 15f, geo = geo)
+                shown += h.state.guidance!!.speedLimitKmh
+                assertEquals(posted[geo.indexAt(along)].jsonObject["speed"]?.jsonPrimitive?.double, shown.last(), "at $along m")
+                assertNull(h.state.guidance!!.laneWarning, "no lane of this route ends in a turn")
+                along += 25.0
+            }
+            assertTrue(shown.filterNotNull().distinct().size > 1, "limits were seen")
+            assertEquals(emptyList<TripEvent>(), h.events.filterIsInstance<TripEvent.RouteReplaced>())
+        }
+    }
+
+    @Test
+    fun `a new route during the drive still asks the trip's own type`() = sessionTest { h ->
+        h.guideExit24()
+        assertEquals("fastest", h.state.routeType)
+        h.drive(500.0, 600.0)
+        val before = h.engine.routeRequests.size
+        for (i in 0 until 5) h.at(625.0 + 25.0 * i, sideM = 80.0)
+        assertEquals(ReplaceReason.REROUTE, h.events.filterIsInstance<TripEvent.RouteReplaced>().single().reason)
+        val asked = h.planRequests(before)
+        assertEquals(1, asked.size, "one request, not the set of the route sheet")
+        assertTrue(asked.single().isPlainFastest())
+    }
+
+    @Test
+    fun `the Directions estimate is one plan of the settings' type`() = sessionTest { h ->
+        h.fixAtOrigin()
+        h.send(NavIntent.Estimate(Data.DOWNS_DRIVE))
+        h.advance(1_000)
+        assertNotNull(h.state.estimate)
+        assertTrue(h.planRequests().single().isPlainFastest(), "Fastest: one request, not the set of the route sheet")
+        // the answer has grown old: asked again, now with Simpler in the settings
+        h.advance(61_000)
+        h.settings.update { it.copy(routeType = "simpler") }
+        val before = h.engine.routeRequests.size
+        h.fixAtOrigin()
+        h.send(NavIntent.Estimate(Data.DOWNS_DRIVE))
+        h.advance(1_000)
+        assertTrue(h.planRequests(before).any { it.ownCosting() == setOf("maneuver_penalty") }, "Simpler: its pool")
+        assertEquals(Phase.IDLE, h.phase())
     }
 
     @Test
@@ -249,6 +383,37 @@ class PlanningAndResumeTest {
         assertFalse(h.state.problem!!.canRetry, "audit F89: the same stops give the same answer")
     }
 
+    /**
+     * An offered type can still be without a card beside another card: when the card of its route cannot be made
+     * (a stand-in: a road-name table that fails for a word only Fastest's route has).
+     */
+    @Test
+    fun `P4 a type whose card could not be made - the other card is chosen and keeps the trip's type`() = runTest {
+        val base = BannerRules.bundled()
+        val h = Harness(this, bannerRules = base.copy(roadAbbreviations = object : Map<String, String> by base.roadAbbreviations {
+            override fun get(key: String): String? = if (key == "Drive") throw IllegalStateException("no card") else base.roadAbbreviations[key]
+        }))
+        try {
+            h.askTrip("U5")
+            h.advance(1_000)
+            assertEquals(listOf(IllegalStateException::class.java.name), h.session.core.failures.distinct())
+            h.session.core.failures.clear()
+            assertEquals(Phase.CHOOSING, h.phase())
+            assertNull(h.state.problem)
+            val card = h.state.choices.single()
+            assertEquals(listOf("simpler"), card.typeIds)
+            fun chosen() = listOf(h.state.selectedChoiceId, h.state.routeType)
+            assertEquals(listOf(card.id, "simpler"), chosen(), "the trip was asked as Fastest: it takes the card there is")
+            assertEquals("simpler", h.settings.settings.value.routeType)
+            h.send(NavIntent.SetRouteType("fastest"))
+            assertEquals(listOf(card.id, "simpler"), chosen(), "no card holds it: the trip's type stays the selected card's")
+            assertEquals("fastest", h.settings.settings.value.routeType, "the choice is written to settings (C4)")
+            h.assertAllRecorded()
+        } finally {
+            h.close()
+        }
+    }
+
     /** Audit F89 part 4: before guidance Retry shows for an engine failure only; a state added re-plans by itself (C5). */
     @Test
     fun aPlanningFailureOffersRetryOnlyWhenAskingAgainCanHelp() = sessionTest { h ->
@@ -279,7 +444,10 @@ class PlanningAndResumeTest {
         h.send(NavIntent.Start())
         assertEquals(Phase.GUIDING, h.phase())
         assertEquals(1, h.holds)
-        assertEquals("osrm", h.engine.routeRequests.last()["format"]!!.jsonPrimitive.content)
+        val osrm = h.engine.routeRequests.last()
+        assertEquals("osrm", osrm["format"]!!.jsonPrimitive.content)
+        assertTrue(h.planRequests().any { "alternates" in it }, "the sheet's set was asked with alternates")
+        assertFalse("alternates" in osrm, "the card is the main route of its request: guided with the request without them")
         assertNotNull(h.store.load())
         val started = h.events.filterIsInstance<TripEvent.GuidanceStarted>().single()
         assertEquals(h.state.guidance!!.route.id, started.routeId)
