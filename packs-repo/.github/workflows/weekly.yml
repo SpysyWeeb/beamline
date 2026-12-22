@@ -90,7 +90,7 @@ jobs:
     # Level 1: each shard of at most 8 states on a machine of its own, at most 4 machines at once.
     needs: plan
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 75
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       max-parallel: 4
@@ -213,7 +213,7 @@ jobs:
     needs: [plan, fetch1]
     if: ${{ !cancelled() && needs.plan.result == 'success' }}
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 75
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       max-parallel: 4
@@ -343,7 +343,7 @@ jobs:
     needs: [plan, fetch2]
     if: ${{ !cancelled() && needs.plan.result == 'success' }}
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 75
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       max-parallel: 4
@@ -473,7 +473,7 @@ jobs:
     needs: [plan, fetch3]
     if: ${{ !cancelled() && needs.plan.result == 'success' }}
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 75
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       max-parallel: 4

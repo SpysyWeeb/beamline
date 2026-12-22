@@ -705,6 +705,11 @@ class Workflow(unittest.TestCase):
         self.assertEqual(self.jobs["state"]["strategy"]["max-parallel"], 8)
         self.assertEqual(self.jobs["state"]["strategy"]["matrix"], {"include": "${{ fromJSON(needs.ready.outputs.include) }}"})
 
+    def test_a_fetch_job_has_time_left_for_its_uploads(self):
+        longest = weekly.CONFIG["fetch"]["budget_s"] + fetch.GIVE_UP_AFTER_BUDGET_S      # its last download given up
+        for i in (1, 2, 3, 4):
+            self.assertGreaterEqual(self.jobs[f"fetch{i}"]["timeout-minutes"] * 60, longest + 25 * 60)
+
     def test_only_publish_can_write(self):
         self.assertEqual(self.wf["permissions"], {"contents": "read", "actions": "read"})
         for name, j in self.jobs.items():
