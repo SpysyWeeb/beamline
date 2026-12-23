@@ -3120,7 +3120,8 @@ main route of the pool's first request, the one the Fastest type alone gives; or
 fallback pool, when the pool finds no route, or when the fallback pool is asked, the first one's own
 is over a `fallback_when` limit and the fallback pool's uses less of that road. (In rare cases the
 engine answers the pool's first request, which asks for alternates too, by another main route than
-the Fastest type's own request.) A quicker route over the bound is on no card.
+the Fastest type's own request.) A quicker route over Fastest's bound is on no card, not even when
+Simpler's own bound, up to 250 m wider, would allow it: Simpler is never quicker than Fastest.
 
 *Who asks this plan.* The sheet; the time on the Directions button; and, before guidance, the look at
 a stop (C8). The last two read the card of one type from it (`SessionCore.cardOf`, which the sheet's

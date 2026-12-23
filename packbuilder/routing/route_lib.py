@@ -554,9 +554,10 @@ def run_sheet(a, locations: list[dict], option_ids=(), **extra) -> dict:
     count a fallback route the set already holds, [_way]). A trip that starts, stops or ends on an avoided road can
     only be given routes that use it. So of each avoided road "fastest" keeps to the road's limit ([sheet_limits]) or,
     when the trip's own route is over it, to avoid_over_km more than that route uses, and "simpler" the same beside
-    "fastest" ([sheet_bound]). The own route is the one the least_time type alone gives: the main route of the
-    pool's first request, or of the fallback pool's when that is asked and uses less. A card whose route a fallback
-    request gave says so ("used_fallback", "fallback_reason", "fallback_warning" as [run_preset]).
+    "fastest" ([sheet_bound]); so a route quicker than "fastest" can be within the bound of "simpler" alone: it is on
+    no card. The own route is the one the least_time type alone gives: the main route of the pool's first request, or
+    of the fallback pool's when that is asked and uses less. A card whose route a fallback request gave says so
+    ("used_fallback", "fallback_reason", "fallback_warning" as [run_preset]).
 
     A card holds "trip", "_request" and "_index"; the main route of its request (index 0) carries the request
     without "alternates", as [_check_route] asks a main route. Besides: "set_size", "_ends" and the decision's
@@ -600,7 +601,7 @@ def run_sheet(a, locations: list[dict], option_ids=(), **extra) -> dict:
 
     fastest = quickest(like(own))
     limit_s = pool_limit_s([fastest], pool)
-    pick = min((r for r in like(fastest) if time(r) <= limit_s), key=lambda r: (pool_count(r, pool), time(r)))
+    pick = min((r for r in like(fastest) if time(fastest) <= time(r) <= limit_s), key=lambda r: (pool_count(r, pool), time(r)))
 
     def card(r):
         out = dict(r)

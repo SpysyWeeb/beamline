@@ -672,6 +672,16 @@ class PlannerRulesTest {
     }
 
     @Test
+    fun `a route quicker than Fastest is not Simpler either`() {
+        val own = way(1000, 5, 5.0 to "highway")
+        for ((time, one) in listOf(800 to true, 899 to true, 900 to false, 950 to false)) {
+            val s = sheet("avoid_highways", answer = sets(pool(own, way(900, 5, 5.25 to "highway"), way(time, 1, 5.5 to "highway")), pool(own)))
+            assertEquals(Triple(900.0, if (one) 900.0 else time.toDouble(), one), Triple(s.fastest.route.timeS, s.simpler.route.timeS, s.oneCard),
+                "$time s with 5.5 km: 250 m more than Fastest, but 500 m more than its own route")
+        }
+    }
+
+    @Test
     fun `the same holds for a toll road, which has no limit of its own`() {
         val turns = pool(way(900, 4, 2.0 to "toll"), way(600, 4, 30.0 to "toll"), way(950, 1, 2.0 to "toll"), way(940, 0, 2.5 to "toll"))
         val engine = SheetEngine(answer = turns)
@@ -689,10 +699,12 @@ class PlannerRulesTest {
 
     @Test
     fun `with two options each road has its own bound`() {
-        val own = way(900, 4, 0.7 to "highway")
-        val first = pool(own, way(600, 4, 0.7 to "highway", 3.0 to "toll"), way(700, 4, 8.0 to "highway"), way(920, 1, 1.0 to "toll"))
-        val s = sheet("avoid_highways", "avoid_tolls", answer = sets(first, pool(own)))
-        assertEquals(listOf(900.0, 900.0), listOf(s.fastest, s.simpler).map { it.route.timeS })
+        for ((road, over) in listOf((0.7 to "highway") to (0.2 to "toll"), (2.0 to "toll") to (0.6 to "highway"))) {
+            val own = way(900, 4, road)
+            val first = pool(own, way(600, 4, road, over), way(700, 4, 8.0 to road.second), way(920, 1, over))
+            val s = sheet("avoid_highways", "avoid_tolls", answer = sets(first, pool(own)))
+            assertEquals(listOf(900.0, 900.0), listOf(s.fastest, s.simpler).map { it.route.timeS }, "its own route uses $road alone: $over is over that road's limit")
+        }
     }
 
     @Test

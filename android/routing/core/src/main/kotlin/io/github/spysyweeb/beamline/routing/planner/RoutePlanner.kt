@@ -199,9 +199,10 @@ class RoutePlanner(
      * does not count a fallback route the set already holds, [isTwin]). A trip that starts, stops or ends on an avoided road can only be
      * given routes that use it. So of each avoided road Fastest keeps to the road's limit ([PresetSet.sheetLimits]) or,
      * when the trip's own route is over it, to avoid_over_km more than that route uses, and Simpler the same beside Fastest
-     * ([PresetSet.sheetBound]). The own route is the one the leastTime type alone gives: the main route of the
-     * pool's first request, or of the fallback pool's when that is asked and uses less. A card whose route a fallback
-     * request gave says so ([PlanResult.Ok.usedFallback], [PlanResult.Ok.noRouteFallback]).
+     * ([PresetSet.sheetBound]); so a route quicker than Fastest can be within the bound of Simpler alone: it is on no
+     * card. The own route is the one the leastTime type alone gives: the main route of the pool's first request, or of
+     * the fallback pool's when that is asked and uses less. A card whose route a fallback request gave says so
+     * ([PlanResult.Ok.usedFallback], [PlanResult.Ok.noRouteFallback]).
      *
      * A card that is the main route of its request carries the request without `alternates`, as [checkRoute] asks a main
      * route; an alternate keeps its request and its index.
@@ -237,7 +238,7 @@ class RoutePlanner(
         fun like(m: Member) = set.filter { o -> limits.all { (flag, limitM) -> o.route.flaggedM(flag) <= presets.sheetBound(limitM, m.route.flaggedM(flag)) } }
         val fastest = like(own).quickest(preset)!!
         val limitS = poolLimitS(fastest.route.timeS, preset)
-        val pick = like(fastest).filter { it.route.timeS <= limitS }.minWith(compareBy({ poolCount(it.route, preset) }, { it.route.timeS }))
+        val pick = like(fastest).filter { it.route.timeS in fastest.route.timeS..limitS }.minWith(compareBy({ poolCount(it.route, preset) }, { it.route.timeS }))
 
         fun card(m: Member): PlanResult.Ok {
             val guidedBy = if (m.chosen.routeIndex == 0) JsonObject(m.chosen.request - "alternates") else m.chosen.request

@@ -201,10 +201,10 @@ for those modules and remove the stand-ins afterwards. `test_routing.py` needs t
   (Fastest). The end of each stop is decided once, with the `least_time`
   type and the driver's options, and the pool is asked once, to those ends.
   Fastest is the quickest route of the set (with an option: the quickest
-  within the bound below). Simpler is the route with the
-  fewest real turns among those within its type's time limit (equal ones:
-  the quicker, then the first asked), and it is a card of its own only when
-  it has fewer real turns than Fastest; otherwise one card carries both
+  within the bound below). Simpler is the route with the fewest real turns
+  among those no quicker than Fastest and within its type's time limit (equal
+  ones: the quicker, then the first asked), and it is a card of its own only
+  when it has fewer real turns than Fastest; otherwise one card carries both
   names. What is counted is the select rule of the `set_of` type:
   `min_turns` counts real turns (right, left, sharp right or left, U-turn,
   entering a roundabout: `route_lib.REAL_TURN_TYPES`), `min_maneuvers` every

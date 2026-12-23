@@ -570,6 +570,13 @@ class SheetRule(unittest.TestCase):
             self.assertEqual((900.0, one), (s["fastest"]["trip"]["summary"]["time"], s["one_card"]),
                              f"{time} s, {km} km: at most 10 % over 900 s, not over 600 s, and 250 m more motorway than 3 km")
 
+    def test_a_route_quicker_than_fastest_is_not_simpler_either(self):
+        own, fast = self.way(1000, 5, (5.0, "highway")), self.way(900, 5, (5.25, "highway"))
+        for time, one in ((800, True), (899, True), (900, False), (950, False)):
+            s = self.sheet(self.sets(self.pool(own, fast, self.way(time, 1, (5.5, "highway"))), self.pool(own)), ["avoid_highways"])
+            self.assertEqual((900.0, 900.0 if one else time, one), (*(s[k]["trip"]["summary"]["time"] for k in ("fastest", "simpler")), s["one_card"]),
+                             f"{time} s with 5.5 km: 250 m more than Fastest, but 500 m more than its own route")
+
     def test_the_same_holds_for_a_toll_road_which_has_no_limit_of_its_own(self):
         own, quick = self.way(900, 4, (2.0, "toll")), self.way(600, 4, (30.0, "toll"))
         turns = self.pool(own, quick, self.way(950, 1, (2.0, "toll")), self.way(940, 0, (2.5, "toll")))
@@ -584,11 +591,12 @@ class SheetRule(unittest.TestCase):
                 self.assertEqual("No route to this place avoids toll roads. This route uses them.", card["fallback_warning"])
 
     def test_with_two_options_each_road_has_its_own_bound(self):
-        own = self.way(900, 4, (0.7, "highway"))
-        first = self.pool(own, self.way(600, 4, (0.7, "highway"), (3.0, "toll")), self.way(700, 4, (8.0, "highway")),
-                          self.way(920, 1, (1.0, "toll")))
-        s = self.sheet(self.sets(first, self.pool(own)), ["avoid_highways", "avoid_tolls"])
-        self.assertEqual((900.0, 900.0), tuple(c["trip"]["summary"]["time"] for c in (s["fastest"], s["simpler"])))
+        for road, km, other, over in (("highway", 0.7, "toll", 0.2), ("toll", 2.0, "highway", 0.6)):
+            own = self.way(900, 4, (km, road))
+            first = self.pool(own, self.way(600, 4, (km, road), (over, other)), self.way(700, 4, (8.0, road)), self.way(920, 1, (over, other)))
+            s = self.sheet(self.sets(first, self.pool(own)), ["avoid_highways", "avoid_tolls"])
+            self.assertEqual((900.0, 900.0), tuple(c["trip"]["summary"]["time"] for c in (s["fastest"], s["simpler"])),
+                             f"its own route uses {km} km of {road} and no {other}: {over} km of {other} is over that road's limit")
 
     def test_within_the_limit_or_without_the_option_the_quickest_stays(self):
         within = self.pool(self.way(700, 4), self.way(600, 4, (0.4, "highway")), self.way(650, 1, (0.5, "highway")))
