@@ -1,6 +1,7 @@
 package io.github.spysyweeb.beamline.feature.search
 
 import io.github.spysyweeb.beamline.api.data.InstalledSet
+import io.github.spysyweeb.beamline.api.data.PackInfo
 import io.github.spysyweeb.beamline.api.model.Bounds
 import io.github.spysyweeb.beamline.api.model.GeoPoint
 import io.github.spysyweeb.beamline.api.model.Place
@@ -50,6 +51,9 @@ import kotlin.math.floor
 internal interface PackSearcher {
     fun prepare(set: InstalledSet)
     fun hasSearchData(set: InstalledSet): Boolean
+    /** [prepare] and [hasSearchData] opening only the packs a search around [near] asks (null: every pack), as the screen calls them. */
+    fun prepare(set: InstalledSet, near: GeoPoint?) = prepare(set)
+    fun hasSearchData(set: InstalledSet, near: GeoPoint?): Boolean = hasSearchData(set)
     fun search(set: InstalledSet, text: String, near: GeoPoint?, limit: Int): MultiSearchResponse
     /** Hours, phone and website of POI [ids] of the pack [packId] (rule S10); empty when none. */
     fun details(set: InstalledSet, packId: String, ids: Collection<Long>): Map<Long, PoiDetails> = emptyMap()
@@ -86,8 +90,10 @@ internal class HubSearcher(make: () -> SearchHub = { SearchHub() }) : PackSearch
         if (open != set.generation) hub.release()
     }
     override fun prepare(set: InstalledSet) = hub.prepare(set)
+    override fun prepare(set: InstalledSet, near: GeoPoint?) = hub.prepare(set, near)
     override fun unusable(set: InstalledSet) = unusableNames(set, hub.problems)
     override fun hasSearchData(set: InstalledSet) = hub.hasSearchData(set)
+    override fun hasSearchData(set: InstalledSet, near: GeoPoint?) = hub.hasSearchData(set, near)
     override fun search(set: InstalledSet, text: String, near: GeoPoint?, limit: Int) = hub.search(set, text, near, limit)
     override fun details(set: InstalledSet, packId: String, ids: Collection<Long>) = hub.details(set, packId, ids)
     override fun detailsAt(set: InstalledSet, name: String, point: GeoPoint) = sure(hub.detailsAt(set, name, point)?.second, set, null, point)
@@ -114,12 +120,13 @@ internal class HubSearcher(make: () -> SearchHub = { SearchHub() }) : PackSearch
 
     companion object {
         /**
-         * Audit F57 part 1: the packs of [set] with search data refused for the generation: a search part marked
-         * unusable, or a [problems] text other than the two tried again after 30 s (CANNOT_OPEN, CANNOT_READ).
+         * Audit F57 part 1: the packs of [set] with search data refused for the generation: a search part the installed
+         * list says cannot be used ([PackInfo.searchProblem]; it then has no search file, and the hub never opens it), or
+         * a [problems] text other than the two tried again after 30 s (CANNOT_OPEN, CANNOT_READ).
          */
         internal fun unusableNames(set: InstalledSet, problems: Map<String, String>): List<String> = set.packs.filter { p ->
-            p.searchFile != null && (p.searchProblem != null ||
-                problems[p.packId]?.let { it != SearchHub.CANNOT_OPEN && it != SearchHub.CANNOT_READ } == true)
+            p.searchProblem != null ||
+                problems[p.packId]?.let { it != SearchHub.CANNOT_OPEN && it != SearchHub.CANNOT_READ } == true
         }.map { it.name }
     }
 }
@@ -323,15 +330,19 @@ internal class SearchController(
         }
     }
 
-    /** Opens and warms the packs on the search thread (6.17); learns when none can be searched, and which are refused (audit F57). */
+    /**
+     * Opens and warms the packs a search from here asks on the search thread (6.17): around the start of the route ahead
+     * for a new stop (S12), else around [context]. Learns when none can be searched, and which are refused (audit F57).
+     */
     private fun prepare() {
         val set = installed.value
+        val near = along.firstOrNull() ?: context.near
         val my = seq
         scope.launch {
             val (has, refused) = withContext(searchDispatcher) {
                 try {
-                    searcher.prepare(set)
-                    val has = searcher.hasSearchData(set)
+                    searcher.prepare(set, near)
+                    val has = searcher.hasSearchData(set, near)
                     has to searcher.unusable(set)
                 } catch (_: Exception) {
                     true to emptyList()   // decided again by the first search; never kept as a message (PV2)
@@ -425,7 +436,7 @@ internal class SearchController(
         val set = installed.value
         return withContext(searchDispatcher) {
             try {
-                if (!searcher.hasSearchData(set)) null else searcher.search(set, text, near, maxOf(rules.mergeLimit, rules.mapCandidates))
+                if (!searcher.hasSearchData(set, near)) null else searcher.search(set, text, near, maxOf(rules.mergeLimit, rules.mapCandidates))
             } catch (_: Exception) {
                 null
             }
@@ -499,7 +510,7 @@ internal class SearchController(
                 try {
                     // asked for on_map.candidates rows: a category's nearest are not always the engine's first few
                     val limit = maxOf(rules.mergeLimit, rules.mapCandidates)
-                    if (!searcher.hasSearchData(set)) null
+                    if (!searcher.hasSearchData(set, line.firstOrNull() ?: near)) null
                     else if (line.isNotEmpty()) {
                         // S12: along the route ahead; in order along it (no P2 heading: the stop results sort by minutes)
                         val a = AlongRoute.search(line, rules, rules.mergeLimit) { p -> searcher.search(set, text, p, limit) }
@@ -728,7 +739,7 @@ internal class SearchController(
         val set = installed.value
         val area0 = withContext(searchDispatcher) {
             try {
-                if (!searcher.hasSearchData(set)) null
+                if (!searcher.hasSearchData(set, center)) null
                 else {
                     val all = searcher.search(set, text, center, maxOf(rules.mergeLimit, rules.mapCandidates))
                     val inside = all.copy(results = all.results.filter { area.contains(GeoPoint(it.result.lat, it.result.lon)) }

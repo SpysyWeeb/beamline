@@ -150,7 +150,11 @@ class Ranking(val json: JsonObject) {
     }
 
     companion object {
-        fun load(): Ranking = Ranking(RuleFiles.json(RuleFiles.RANKING))
+        /** The bundled ranking.json, parsed once for all packs. */
+        fun load(): Ranking = bundled
+
+        private val bundled: Ranking by lazy { Ranking(RuleFiles.json(RuleFiles.RANKING)) }
+
         private fun JsonObject.d(k: String) = this[k]!!.jsonPrimitive.double
         private fun JsonObject.i(k: String) = this[k]!!.jsonPrimitive.int
         private fun JsonObject.str(k: String) = this[k]!!.jsonPrimitive.content

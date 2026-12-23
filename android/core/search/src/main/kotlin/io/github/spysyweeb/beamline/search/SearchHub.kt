@@ -3,14 +3,21 @@ package io.github.spysyweeb.beamline.search
 import io.github.spysyweeb.beamline.api.data.InstalledSet
 import io.github.spysyweeb.beamline.api.data.PackInfo
 import io.github.spysyweeb.beamline.api.model.GeoPoint
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * Search over the installed packs (docs/architecture.md 2.2 "how each consumer obtains its data",
  * rules S3-S5 of 3.8, decisions 6.11, 6.12 and 6.17). One handle ([SearchService]) per pack per
  * generation of [InstalledSet]: on a new generation the next call opens new handles and closes the
- * old ones first (no call is running on them: the hub is confined to the `beamline-search` thread
- * and its public calls are serialised), so a replaced or removed pack's file is never held open
- * after the next call (rule 3 of 2.2). Each handle is opened lazily, checked and warmed up:
+ * old ones first (no call is running on them: the hub's public calls are serialised), so a replaced
+ * or removed pack's file is never held open after the next call (rule 3 of 2.2). A call opens only the
+ * packs it needs, chosen by their boxes ([PackInfo.bounds], from the installed list, so no search file
+ * is opened to choose): a search those rule S3 asks ([toAsk]), a lookup at a point those that cover it
+ * ([covering]), the lights of a route those near it ([signalsIn]). A handle not used for [IDLE_CLOSE_MS]
+ * is closed; the next call that needs it opens it again. Each handle is checked and warmed up at open:
  *
  *  - the fingerprint check at open (2.11): the search part's `addr_key_fingerprint` must equal
  *    [expectedFingerprint] (this app's port over the bundled spelling list), and an attached
@@ -20,14 +27,15 @@ import io.github.spysyweeb.beamline.api.model.GeoPoint
  *    null switches the check off (tests and tools only);
  *  - the warm-up read of decision 6.17 ([SearchService.warmUp]) when [warmUp] is true.
  *
- * A pack is searched when it has a search file and no [PackInfo.searchProblem]. Never logs (PV2);
- * the problems are fixed texts (no exception message is kept).
+ * A pack is searched when it has a search file and no [PackInfo.searchProblem]; any other is passed over.
+ * Never logs (PV2); the problems are fixed texts (no exception message is kept).
  *
  * A pack whose file could not be opened, or whose search failed (audit F9: it is left out of that answer, its
  * handle closed), is refused until [OPEN_RETRY_MS] have passed on [clock] (audit F54: a transient BUSY or IO
- * error); then the next call opens it again. A pack refused after a failed search still has search data
- * ([hasSearchData]) and a search that asks it fails as that one did until the retry, so the screen says the map
- * data could not be read, not that there is none. A fingerprint refusal stays for the generation. [release] closes
+ * error); then the next call opens it again. A pack refused after a failed search, or one that was open before and
+ * cannot be opened again, still has search data ([hasSearchData]) and a search that asks it fails until the retry, so
+ * the screen says the map data could not be read, not that there is none; when the retry cannot open it either, it is
+ * left out like one that never could be opened. A fingerprint refusal stays for the generation. [release] closes
  * every open handle (they open again lazily on the next call).
  */
 class SearchHub(
@@ -37,9 +45,21 @@ class SearchHub(
     private val warmUp: Boolean = true,
     /** Milliseconds of a monotonic clock (the retry of [OPEN_RETRY_MS]); tests hand a fake one. */
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
+    /** Runs a block after so many milliseconds, on a background thread (the check of [IDLE_CLOSE_MS]); tests hand a fake one. */
+    private val later: (Long, () -> Unit) -> Unit = { ms, run -> CoroutineScope(Dispatchers.IO).launch { delay(ms); run() } },
 ) : AutoCloseable {
+    /** An open pack; [usedAt]: when a call last asked for it ([clock]). */
+    private class Handle(val service: SearchService, var usedAt: Long)
+
     @Volatile private var generation: Long? = null
-    private val open = LinkedHashMap<String, SearchService>()
+    private val open = LinkedHashMap<String, Handle>()
+    /**
+     * The packs opened in this generation that have not failed since: when one cannot be opened again, it still has search
+     * data for now ([CANNOT_READ]); when its next opening fails too, it is one that cannot be opened ([CANNOT_OPEN]).
+     */
+    private val openedOnce = HashSet<String>()
+    /** A check for unused handles is waiting ([closeUnused]). */
+    private var checkWaits = false
     private val refused = LinkedHashMap<String, String>()
     /** When a refusal that is tried again ([CANNOT_OPEN], [CANNOT_READ]) was made, by pack id ([clock]). */
     private val refusedAt = HashMap<String, Long>()
@@ -59,21 +79,24 @@ class SearchHub(
     /** The packs of [set] with a search part the hub may use (it may still refuse one at open). */
     fun candidates(set: InstalledSet): List<PackInfo> = set.packs.filter { it.searchFile != null && it.searchProblem == null }
 
-    /** Opens, checks and warms up every candidate of [set] (call when the search screen opens). */
+    /**
+     * Opens, checks and warms up the packs a search around [near] asks (call when the search screen opens); without a
+     * position every candidate, as such a search asks them all.
+     */
     @Synchronized
-    fun prepare(set: InstalledSet) {
+    fun prepare(set: InstalledSet, near: GeoPoint? = null) {
         switchTo(set)
-        for (p in candidates(set)) service(p)
+        toAsk(set, near)
     }
 
     /**
-     * True when at least one pack of [set] can be searched (opens the packs it needs to know); a pack whose search
-     * failed counts until its retry ([CANNOT_READ]: it has search data, it cannot be read now).
+     * True when at least one pack of [set] can be searched (opens the packs a search around [near] asks, no other); a
+     * pack whose search failed counts until its retry ([CANNOT_READ]: it has search data, it cannot be read now).
      */
     @Synchronized
-    fun hasSearchData(set: InstalledSet): Boolean {
+    fun hasSearchData(set: InstalledSet, near: GeoPoint? = null): Boolean {
         switchTo(set)
-        return candidates(set).any { service(it) != null || readFailed(it) }
+        return toAsk(set, near).isNotEmpty()
     }
 
     /**
@@ -84,14 +107,13 @@ class SearchHub(
     fun search(set: InstalledSet, text: String, near: GeoPoint?, limit: Int = rules.mergeLimit): MultiSearchResponse {
         val t0 = System.nanoTime()
         switchTo(set)
-        val usable = candidates(set).filter { service(it) != null || readFailed(it) }
-        val asked = MultiPackSearch.packsToAsk(usable, near, rules.packMarginKm)
+        val asked = toAsk(set, near)
         // audit F9: each pack on its own; one that throws is left out of this answer (its handle closed, refused
         // until the retry of F54, and failing as it did until then); the call throws only when every asked pack failed
         val answers = ArrayList<Pair<PackInfo, SearchResponse>>()
         var failure: Exception? = null
         for (p in asked) {
-            val s = open[p.packId]
+            val s = service(p)
             if (s == null) {
                 failure = failure ?: IllegalStateException(CANNOT_READ)
                 continue
@@ -102,6 +124,7 @@ class SearchHub(
                 failure = e
                 open.remove(p.packId)
                 runCatching { s.close() }
+                openedOnce -= p.packId
                 refuse(p.packId, CANNOT_READ, retry = true)
             }
         }
@@ -131,9 +154,7 @@ class SearchHub(
     @Synchronized
     fun detailsAt(set: InstalledSet, name: String, point: GeoPoint): Pair<String, PoiDetails>? {
         switchTo(set)
-        val usable = candidates(set).filter { service(it) != null }
-        for (p in MultiPackSearch.packsToAsk(usable, point, 0.0).filter { it.bounds.contains(point) }) {
-            val s = service(p) ?: continue
+        for ((p, s) in covering(set, point)) {
             val (id, d) = s.detailsNamedNear(name, point.lat, point.lon, rules.detailsMatchM) ?: continue
             return "${p.packId}:$id" to d
         }
@@ -149,9 +170,7 @@ class SearchHub(
     @Synchronized
     fun doorAt(set: InstalledSet, name: String, point: GeoPoint): GeoPoint? {
         switchTo(set)
-        val usable = candidates(set).filter { service(it) != null }
-        for (p in MultiPackSearch.packsToAsk(usable, point, 0.0).filter { it.bounds.contains(point) }) {
-            val s = service(p) ?: continue
+        for ((_, s) in covering(set, point)) {
             val (lat, lon) = s.doorNamedNear(name, point.lat, point.lon, rules.detailsMatchM) ?: continue
             return GeoPoint(lat, lon)
         }
@@ -160,13 +179,16 @@ class SearchHub(
 
     /**
      * The traffic lights the installed packs have in the given cells (docs/next-round.md item 36;
-     * [SearchEngine.signals]): every usable pack is asked (a cell on a state line has lights of both).
+     * [SearchEngine.signals]): every usable pack near them is asked (a cell on a state line has lights of both). Near
+     * is rule S3's margin: a pack's lights are those of its map extract, which can reach a little over the state line.
      */
     @Synchronized
     fun signalsIn(set: InstalledSet, cells: Collection<Long>): List<GeoPoint> {
         switchTo(set)
         val out = LinkedHashSet<GeoPoint>()
         for (p in candidates(set)) {
+            val box = p.bounds.grownByKm(rules.packMarginKm)
+            if (cells.none { box.contains(cornerOf(it)) }) continue
             val s = service(p) ?: continue
             for ((lat, lon) in s.signals(cells)) out += GeoPoint(lat, lon)
         }
@@ -181,9 +203,7 @@ class SearchHub(
     @Synchronized
     fun streetAt(set: InstalledSet, point: GeoPoint): NearStreet? {
         switchTo(set)
-        val usable = candidates(set).filter { service(it) != null }
-        for (p in MultiPackSearch.packsToAsk(usable, point, 0.0).filter { it.bounds.contains(point) }) {
-            val s = service(p) ?: continue
+        for ((_, s) in covering(set, point)) {
             return s.nearStreet(point.lat, point.lon) ?: continue
         }
         return null
@@ -196,9 +216,7 @@ class SearchHub(
     @Synchronized
     fun placeNear(set: InstalledSet, point: GeoPoint, withinKm: Double): String? {
         switchTo(set)
-        val usable = candidates(set).filter { service(it) != null }
-        for (p in MultiPackSearch.packsToAsk(usable, point, 0.0).filter { it.bounds.contains(point) }) {
-            val s = service(p) ?: continue
+        for ((_, s) in covering(set, point)) {
             s.placeNear(point.lat, point.lon, withinKm)?.let { return it }
         }
         return null
@@ -239,10 +257,7 @@ class SearchHub(
     @Synchronized
     fun poisNear(set: InstalledSet, point: GeoPoint, withinM: Double): List<NearbyPoi> {
         switchTo(set)
-        val usable = candidates(set).filter { service(it) != null }
-        return MultiPackSearch.packsToAsk(usable, point, 0.0).filter { it.bounds.contains(point) }
-            .flatMap { p -> service(p)?.poisNear(point.lat, point.lon, withinM).orEmpty() }
-            .sortedBy { it.distanceM }
+        return covering(set, point).flatMap { (_, s) -> s.poisNear(point.lat, point.lon, withinM) }.sortedBy { it.distanceM }.toList()
     }
 
     /**
@@ -267,7 +282,7 @@ class SearchHub(
      */
     @Synchronized
     fun release() {
-        for (s in open.values) runCatching { s.close() }
+        for (h in open.values) runCatching { h.service.close() }
         open.clear()
     }
 
@@ -284,12 +299,36 @@ class SearchHub(
     }
 
     private fun closeAll() {
-        for (s in open.values) runCatching { s.close() }
-        open.clear()
+        release()
+        openedOnce.clear()
         refused.clear()
         refusedAt.clear()
         refusedSnapshot = emptyMap()
     }
+
+    /**
+     * Rule S3 ([MultiPackSearch.packsToAsk] around [near]) on the packs that can be used, opening only those it names: when
+     * none of them can be, those it names among the rest, so the answer is the one with every pack opened beforehand.
+     * A pack whose search failed is one of them until its retry (it is asked and fails, [CANNOT_READ]).
+     */
+    private fun toAsk(set: InstalledSet, near: GeoPoint?): List<PackInfo> {
+        var left = candidates(set)
+        while (left.isNotEmpty()) {
+            val named = MultiPackSearch.packsToAsk(left, near, rules.packMarginKm)
+            val usable = named.filter { service(it) != null || readFailed(it) }
+            if (usable.isNotEmpty()) return usable
+            left = left - named.toSet()
+        }
+        return emptyList()
+    }
+
+    /** The packs whose box holds [point] and that can be read, by pack id; each is opened when its turn comes. */
+    private fun covering(set: InstalledSet, point: GeoPoint): Sequence<Pair<PackInfo, SearchService>> =
+        candidates(set).filter { it.bounds.contains(point) }.sortedBy { it.packId }.asSequence()
+            .mapNotNull { p -> service(p)?.let { p to it } }
+
+    /** The south-west corner of a traffic light cell ([SearchEngine.signals]). */
+    private fun cornerOf(cell: Long) = GeoPoint((cell / 40000 - 9000) / 100.0, (cell % 40000 - 18000) / 100.0)
 
     /** Audit F9: [pack]'s search failed and it is refused until the retry ([CANNOT_READ]). */
     private fun readFailed(pack: PackInfo): Boolean = refused[pack.packId] == CANNOT_READ
@@ -301,9 +340,9 @@ class SearchHub(
         refusedSnapshot = LinkedHashMap(refused)
     }
 
-    /** The open handle of [pack] in this generation, opening it now; null when refused. */
+    /** The open handle of [pack] in this generation, opening it now; null when refused. Counts as a use of it. */
     private fun service(pack: PackInfo): SearchService? {
-        open[pack.packId]?.let { return it }
+        open[pack.packId]?.let { it.usedAt = clock(); return it.service }
         if (pack.packId in refused) {
             val at = refusedAt[pack.packId] ?: return null
             if (clock() - at < OPEN_RETRY_MS) return null
@@ -314,7 +353,8 @@ class SearchHub(
         val s = try {
             opener(pack)
         } catch (_: Exception) {
-            refuse(pack.packId, CANNOT_OPEN, retry = true)
+            // one that was open before has search data, only not now; that holds until the retry
+            refuse(pack.packId, if (openedOnce.remove(pack.packId)) CANNOT_READ else CANNOT_OPEN, retry = true)
             return null
         }
         val why = fingerprintProblem(s)
@@ -324,8 +364,26 @@ class SearchHub(
             return null
         }
         if (warmUp) runCatching { s.warmUp() }
-        open[pack.packId] = s
+        open[pack.packId] = Handle(s, clock())
+        openedOnce += pack.packId
+        if (!checkWaits) checkUnusedIn(IDLE_CLOSE_MS)
         return s
+    }
+
+    private fun checkUnusedIn(ms: Long) {
+        checkWaits = true
+        later(ms) { closeUnused() }
+    }
+
+    /** Closes the handles not used for [IDLE_CLOSE_MS]; while others are open the next check is when the first of them is due. */
+    @Synchronized
+    private fun closeUnused() {
+        checkWaits = false
+        val now = clock()
+        val unused = open.filterValues { now - it.usedAt >= IDLE_CLOSE_MS }
+        for (h in unused.values) runCatching { h.service.close() }
+        open -= unused.keys
+        open.values.minOfOrNull { it.usedAt }?.let { checkUnusedIn(it + IDLE_CLOSE_MS - now) }
     }
 
     private fun fingerprintProblem(s: SearchService): String? {
@@ -348,5 +406,12 @@ class SearchHub(
         const val CANNOT_READ = "the search file could not be read"
         /** Audit F54: how long a pack that could not be opened or read is left out before it is opened again. */
         const val OPEN_RETRY_MS = 30_000L
+        /**
+         * How long a pack stays open after its last use. An open pack can hold tens of megabytes (page caches, town
+         * lists), also while driving, when Android looks for memory; opening one again took 40 ms on an emulator with the
+         * file still in memory, 365 ms without. Two minutes is longer than a look at a place on the map and back to the
+         * list, so a search in use does not pay for it, and short against a drive.
+         */
+        const val IDLE_CLOSE_MS = 120_000L
     }
 }

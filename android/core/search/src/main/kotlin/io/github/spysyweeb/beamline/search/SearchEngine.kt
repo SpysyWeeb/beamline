@@ -40,7 +40,7 @@ class SearchEngine(
     addressesPath: String? = null,
     private val allowAddrVersionMismatch: Boolean = false,
     val rk: Ranking = Ranking.load(),
-    tables: SearchTables = SearchTables(RuleFiles.json(RuleFiles.ABBREVIATIONS)),
+    tables: SearchTables = SearchTables.load(),
 ) : AutoCloseable {
 
     /** One row of `entry` (ENTRY_COLS), optionally with the poi_cat category id of a browse hit. */
