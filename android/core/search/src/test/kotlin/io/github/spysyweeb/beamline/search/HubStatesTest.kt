@@ -340,6 +340,127 @@ class HubStatesTest {
         }
     }
 
+    // ---------------------------------------------------------------- the state named after a town
+    private fun named(code: String, name: String) =
+        arrayOf("UPDATE meta SET value = '$code' WHERE key = 'state'", "INSERT INTO meta VALUES ('state_name', '$name')")
+
+    /** Two states side by side with a town of the same name each: the one named after it answers, also when the other is asked first. */
+    @Test
+    fun theStateNamedAfterATownAnswers() {
+        val set = MiniPack.set(1, state("us-aa", 0.0, *named("NJ", "New Jersey")), state("us-oh", 0.3, *named("OH", "Ohio")))
+        val ohio = MiniPack.LON + 0.3
+        hub().use { hub ->
+            for (text in listOf("diner exampleton ohio", "Diner, Exampleton, OH 16998-1234, USA", "exampleton ohio", "example road exampleton oh")) {
+                val r = hub.search(set, text, home)
+                assertEquals(listOf("us-aa", "us-oh"), r.packsAsked, text)
+                assertEquals(setOf("us-oh"), r.results.map { it.packId }.toSet(), text)
+                assertTrue(r.ownState, text)
+            }
+            assertEquals(ohio, hub.search(set, "diner exampleton ohio", home).namedPlace!!.lon, 1e-9)
+            assertEquals(setOf("us-aa"), hub.search(set, "diner exampleton new jersey", home).results.map { it.packId }.toSet())
+            // no state named: both, as before
+            assertEquals(setOf("us-aa", "us-oh"), hub.search(set, "diner exampleton", home).results.map { it.packId }.toSet())
+        }
+    }
+
+    /** The named town has no such place: the neighbour's nearer one is found, by its own words and around the town. */
+    @Test
+    fun aNearerPlaceOfTheNeighbourShowsWhenTheNamedTownHasNone() {
+        val quokka = "INSERT INTO vocab VALUES (5, 'quokka', 1), (6, 'museum', 1)"
+        val ohioTown = arrayOf(
+            "UPDATE entry SET name = 'Lineville', name_key = 'lineville' WHERE id = 1",
+            "INSERT INTO entry_fts(rowid, names) VALUES (5001, 'lineville')", "INSERT INTO vocab VALUES (7, 'lineville', 1)")
+        // Ohio's museum is 30 km east of its town and in no municipality; the neighbour has one 8 km west of that town
+        val set = MiniPack.set(1, state("us-aa", 0.0, *named("NJ", "New Jersey"), *poi(301, "Quokka Museum", 0.2), quokka),
+            state("us-oh", 0.3, *named("OH", "Ohio"), *ohioTown, *poi(302, "Quokka Museum", 0.66), "UPDATE entry SET muni_id = NULL WHERE id = 302", quokka))
+        hub().use { hub ->
+            val r = hub.search(set, "quokka museum lineville ohio", home)
+            assertEquals("Lineville", r.namedPlace?.name)
+            assertTrue(r.results.any { it.packId == "us-aa" && it.result.id == 301L }, "the nearer one across the line")
+            assertTrue(r.results.any { it.packId == "us-oh" && it.result.id == 302L })
+            assertTrue(ListRule.noneIn(r))
+            val near = r.results.single { it.result.id == 301L }.result
+            assertEquals(Geo.haversineKm(home.lat, home.lon, near.lat, near.lon), near.distanceKm!!, 0.01, "the distance is still from the position")
+        }
+        // a brand Ohio does not know: its pack answers with the town itself, which is not what was asked for
+        val brand = arrayOf("INSERT INTO brand VALUES (1, NULL, 'Quokka Museum', 50)", "INSERT INTO brand_alias VALUES ('quokka museum', 1, 50)",
+            "UPDATE entry SET brand_id = 1 WHERE id = 301")
+        val without = MiniPack.set(2, state("us-aa", 0.0, *named("NJ", "New Jersey"), *poi(301, "Quokka Museum", 0.2), quokka, *brand),
+            state("us-ohio", 0.3, *named("OH", "Ohio")))
+        hub().use { hub ->
+            val r = hub.search(without, "quokka museum exampleton ohio", home)
+            assertEquals(MiniPack.LON + 0.3, r.namedPlace!!.lon, 1e-9)
+            assertEquals(listOf("us-aa" to 301L), r.results.map { it.packId to it.result.id })
+            assertTrue(ListRule.noneIn(r))
+        }
+    }
+
+    /** The neighbour does not know the brand and guesses a name one letter off: the nearest branch leads the list, not the guess. */
+    @Test
+    fun aGuessedSpellingOfTheNeighbourDoesNotComeBeforeTheNearestBranch() {
+        val brand = arrayOf(*poi(301, "Quokka", 0.1), "UPDATE entry SET brand_id = 1, muni_id = NULL WHERE id = 301",
+            "INSERT INTO brand VALUES (1, NULL, 'Quokka', 50)", "INSERT INTO brand_alias VALUES ('quokka', 1, 50)", "INSERT INTO vocab VALUES (5, 'quokka', 1)")
+        val guess = arrayOf(*poi(302, "Quokko", 0.12), "INSERT INTO vocab VALUES (5, 'quokko', 1)",
+            *SearchNormalizer.deletes1("quokko").map { "INSERT INTO spell_del VALUES (${SearchNormalizer.fnv1a32(it)}, 5)" }.toTypedArray())
+        val set = MiniPack.set(1, state("us-aa", 0.0, *named("NJ", "New Jersey"), *brand), state("us-bb", 0.3, *named("NY", "New York"), *guess))
+        hub().use { hub ->
+            assertEquals("fuzzy", hub.search(MiniPack.set(2, set.packs[1]), "quokka", home).results.first { it.result.id == 302L }.result.tier, "the neighbour alone guesses")
+            val r = ListRule.shaped(hub.search(set, "quokka exampleton new jersey", home), SearchAppRules.bundled())
+            assertEquals(listOf("us-aa", "us-bb"), r.packsAsked)
+            assertEquals(listOf("us-aa" to 301L), r.results.map { it.packId to it.result.id })
+            assertTrue(ListRule.noneIn(r))
+        }
+    }
+
+    /** Before a ZIP that is not Indiana's, "in" is the word and not the state: the place is the ZIP of the state that has it. */
+    @Test
+    fun inBeforeTheZipOfAnotherStateIsNotIndiana() {
+        val otherZip = "UPDATE entry SET name = '46999', name_key = '46999' WHERE id = 2"
+        val set = MiniPack.set(1, state("us-in", 0.0, *named("IN", "Indiana"), otherZip),
+            state("us-oh", 0.3, *named("OH", "Ohio"), "INSERT INTO context VALUES (201, 2, 1, 1.0)"))
+        hub().use { hub ->
+            val r = hub.search(set, "diner in 16998", home)
+            assertEquals(listOf("us-in", "us-oh"), r.packsAsked)
+            assertEquals("16998", r.namedPlace?.name)
+            assertEquals(MiniPack.LON + 0.3, r.namedPlace!!.lon, 1e-9)
+            assertEquals(listOf<Boolean?>(true), r.results.filter { it.packId == "us-oh" && it.result.title == "Example Diner" }.map { it.result.inPlace })
+        }
+    }
+
+    /** "west virginia" and a ZIP: Virginia is not the state named, also when it is asked first and has a part of that ZIP. */
+    @Test
+    fun westVirginiaBeforeAZipIsNotVirginia() {
+        val otherTown = "UPDATE entry SET name = 'Sampleville', name_key = 'sampleville' WHERE id = 1"
+        val set = MiniPack.set(1, state("us-va", 0.0, *named("VA", "Virginia"), otherTown), state("us-wv", 0.3, *named("WV", "West Virginia")))
+        hub().use { hub ->
+            for (text in listOf("diner exampleton west virginia 16998", "diner exampleton w va 16998")) {
+                val r = hub.search(set, text, home)
+                assertEquals(listOf("us-va", "us-wv"), r.packsAsked, text)
+                assertEquals(MiniPack.LON + 0.3, r.namedPlace!!.lon, 1e-9, text)
+                assertEquals(setOf("us-wv"), r.results.map { it.packId }.toSet(), text)
+                assertTrue(r.results.any { it.result.title == "Example Diner" && it.result.inPlace == true }, text)
+            }
+        }
+    }
+
+    /** A house number in the state named: the address step's rows, that state's alone. */
+    @Test
+    fun aHouseInTheStateNamedLeads() {
+        fun open(p: PackInfo): SearchService {
+            val east = p.bounds.west - MiniPack.BOUNDS.west
+            val f = MiniPack.addresses(File(dir, p.packId), east = east)
+            if (p.packId == "us-oh") MiniPack.exec(f, "UPDATE meta SET value = 'OH' WHERE key = 'state'")
+            return SearchService(SearchEngine(p.searchFile!!), AddressIndex(f.path))
+        }
+        val set = MiniPack.set(1, state("us-aa", 0.0), state("us-oh", 0.3, *named("OH", "Ohio")))
+        hub(::open).use { hub ->
+            val r = hub.search(set, "120 example road, exampleton, ohio", home)
+            assertEquals(1, r.results[0].result.lead)
+            assertEquals("120", r.results[0].result.address?.houseNumber)
+            assertEquals(setOf("us-oh"), r.results.map { it.packId }.toSet())
+        }
+    }
+
     // ---------------------------------------------------------------- the rule files
     @Test
     fun theRuleFilesAreParsedOnceForAllStates() {

@@ -87,6 +87,13 @@ data class SearchResponse(
     val houseNumber: String? = null,
     /** 0.1.40 (P6): the place the words name, when they name one ("coffee in corry"); null otherwise. */
     val namedPlace: NamedPlace? = null,
+    /**
+     * The text names the pack's own state after a town or before a ZIP of the pack ("pizza akron ohio" asked of Ohio's
+     * pack; not "pizza ohio"). Python's own_state.
+     */
+    val ownState: Boolean = false,
+    /** What the text looks for in [namedPlace] ("pizza"); null without a place or with a house number. Python's what. */
+    val what: String? = null,
 )
 
 /**

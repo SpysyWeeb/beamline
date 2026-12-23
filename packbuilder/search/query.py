@@ -12,9 +12,10 @@ Pipeline for one query string (README.md has the long version):
      (rule S5; the Kotlin engine cuts the same way), and the answer's "query" is
      the cut text; a position that is missing, not finite or out of range is
      ignored (position_ignored); one far outside the pack is flagged out_of_coverage;
-  1. normalise (normalize.py); split off 'near me', a trailing state word
-     ('erie pa'), a connector ('near X', 'in X', 'on X') and a leading house
-     number (unless the number starts a brand or name: '7 eleven', '84 lumber');
+  1. normalise (normalize.py); split off 'near me', the state's word at the end
+     ('erie pa'; the pack's own state after a town or before a ZIP of the pack: 'akron ohio'),
+     a connector ('near X', 'in X', 'on X') and a leading house number (unless the
+     number starts a brand or name: '7 eleven', '84 lumber');
   2. analyse the remaining words: whole phrase = category term? brand alias?
      known name? Otherwise try a trailing place ('walmart erie');
   3. typo candidates for unknown words and for rare words that sit one edit
@@ -54,6 +55,11 @@ KIND_NAME = {1: "place", 2: "street", 3: "poi"}
 ENTRY_COLS = "e.id, e.kind, e.name, e.name_key, e.alt_keys, e.type, e.lat, e.lon, e.importance, " \
              "e.muni_id, e.county_id, e.brand_id, e.subtitle"
 HOUSE_RE = re.compile(r"^\d+[a-z]?$")
+# the country's words at the end of a copied address, read only after the state's word or its ZIP
+COUNTRY = (("united", "states"), ("u", "s", "a"), ("usa",))
+# one of these before the state's word names a part of the state ('western new york', 'northwest ohio'), not a town
+REGION = {"north", "south", "east", "west", "northeast", "northwest", "southeast", "southwest",
+          "northern", "southern", "eastern", "western", "central", "center"}
 # row indexes
 R_ID, R_KIND, R_NAME, R_KEY, R_ALT, R_TYPE, R_LAT, R_LON, R_IMP, R_MUNI, R_COUNTY, R_BRAND, R_SUB = range(13)
 
@@ -124,6 +130,18 @@ def parse_bbox(text):
     return v if all(math.isfinite(x) for x in v) else None
 
 
+def own_state_forms(code: str, name: str) -> list[tuple]:
+    """The ways the pack's own state is written, as folded words, from its postal code and its name (the pack's meta):
+    'oh', 'ohio'; for a name of several words also its initials apart, as 'N.Y.' folds; and 'W.Va.'."""
+    code, words = normalize.fold(code), tuple(normalize.fold(name).split())
+    forms = [(code,), words]
+    if len(words) > 1:
+        forms.append(tuple(code))
+    if code == "wv":
+        forms.append(("w", "va"))
+    return [f for f in forms if f and f[0]]
+
+
 def poi_cell(lat: float, lon: float) -> int:
     """Grid cell of the poi_prefix table (0.1 degree; same formula as build.py)."""
     return (math.floor(lat * 10) + 900) * 4000 + math.floor(lon * 10) + 1800
@@ -178,7 +196,10 @@ class SearchEngine:
         self.has_lines = "street_line" in tables
         self._lines: dict[int, list] = {}
         self.has_addr_key = "addr_key" in {r[1] for r in self.db.execute("PRAGMA table_info(street)")}
-        self.state_names = set(self.tb.get("state_names", []))
+        # the words of the pack's own state, and Pennsylvania's (abbreviations.json state_names), which every pack reads
+        own = own_state_forms(self.meta.get("state") or "", self.meta.get("state_name") or "")
+        self.listed_states = [(w,) for w in self.tb.get("state_names", [])]
+        self.own_state = self.listed_states if ("pa",) in own else own
         self.street_types = set(self.tb.get("street_types", []))
         # connector words are never typo-corrected ('near' must not become 'bear')
         self.no_fix = {w for words in self.tb["connectors"].values() for ph in words for w in ph.split()} | \
@@ -351,8 +372,8 @@ class SearchEngine:
                         partial = False
                     toks = toks[:i] + toks[i + n:]
                     break
-        toks, state_dropped = self._drop_state(toks)
-        if state_dropped == "last":
+        toks, state_dropped, finished, own_state = self._drop_state(toks)
+        if finished:
             partial = False                  # 'erie pa': 'erie' was finished
         house = None
         if len(toks) >= 2 and HOUSE_RE.match(toks[0]) and not self._number_starts_name(toks):
@@ -367,7 +388,7 @@ class SearchEngine:
             if conn:
                 break
         return {"tokens": toks, "head": head, "tail": tail, "conn": conn, "near_me": near_me,
-                "house": house, "partial": partial, "state_dropped": bool(state_dropped)}
+                "house": house, "partial": partial, "state_dropped": state_dropped, "own_state": own_state}
 
     def _known_phrase(self, key: str) -> bool:
         """Is this key a name, a brand alias (any size) or a category word?"""
@@ -379,20 +400,65 @@ class SearchEngine:
                                (key, key.replace(" ", ""))).fetchone() is not None
 
     def _drop_state(self, toks: list[str]):
-        """'erie pa', 'pittsburgh, pa', 'philadelphia pennsylvania', 'erie pa 16501':
-        drop the state word unless the whole phrase is itself known ('university of
-        pennsylvania'). Returns (tokens, 'last' | 'before_zip' | None)."""
-        if len(toks) < 2:
-            return toks, None
-        if toks[-1] in self.state_names:
-            cand, how = toks[:-1], "last"
-        elif len(toks) >= 3 and toks[-2] in self.state_names and re.fullmatch(r"\d{5}", toks[-1]):
-            cand, how = toks[:-2] + toks[-1:], "before_zip"
-        else:
-            return toks, None
-        if self._known_phrase(normalize.key(" ".join(toks))):
-            return toks, None
-        return cand, how
+        """Takes the state's word off the end, also before a ZIP and with what a copied address has after it ('erie pa',
+        'erie, pa 16501-1234, usa'), unless the whole phrase is itself known ('university of pennsylvania'). The words of
+        state_names always go; those of the pack's own state only after a town or before a ZIP of the pack ('pizza akron
+        ohio', not 'pizza ohio'). Returns (tokens, dropped, the last word left was finished, the pack's own state was
+        named after a town or before a ZIP of the pack)."""
+        end = self._without_copied_end(toks)
+        zipc = end[-1:] if end and re.fullmatch(r"\d{5}", end[-1]) else []
+        words = end[:len(end) - len(zipc)]
+        for form in self.listed_states + self.own_state:
+            rest = words[:-len(form)]
+            if not rest or tuple(words[-len(form):]) != form:
+                continue
+            listed = form in self.listed_states
+            # the state's word as typed: expanded, 'co' would be 'county' and 'ct' 'court'
+            whole = normalize.key(" ".join(end)) if listed else " ".join((normalize.key(" ".join(rest)), *form))
+            if self._known_phrase(whole) or (end != toks and self._known_phrase(normalize.key(" ".join(toks)))):
+                break
+            named = self._named_after_town(rest, form, zipc)
+            if not (listed or named):
+                break
+            return rest + zipc, True, not zipc or end != toks, named and form in self.own_state
+        return toks, False, False, False
+
+    @staticmethod
+    def _without_copied_end(toks: list[str]) -> list[str]:
+        """The words without the country and the four more digits of a ZIP ('erie pa 16501 1234 usa')."""
+        for c in COUNTRY:
+            if tuple(toks[-len(c):]) == c:
+                toks = toks[:-len(c)]
+                break
+        if len(toks) > 1 and re.fullmatch(r"\d{4}", toks[-1]) and re.fullmatch(r"\d{5}", toks[-2]):
+            toks = toks[:-1]
+        return toks
+
+    def _named_after_town(self, rest: list[str], form: tuple, zipc: list[str]) -> bool:
+        """Whether the state's word [form] after the words [rest] names the state: [rest] ends in a place of the pack, or
+        [zipc], the ZIP after it, is one of the pack ('in' of 'pizza in 45202' is not Indiana; nor is 'west virginia'
+        before a ZIP that both states have Virginia). A state's word that is itself a town ('new york') needs more, also
+        before a ZIP: a town or a part of one before it, not a hamlet or a neighbourhood ('central park new york'), and
+        no category or brand ('hilton new york' is the hotel)."""
+        towns = set(self.rk["search"]["context_place_types"]) - {"zip"}
+        is_town = any(r[R_TYPE] in towns for r in self.place_lookup(" ".join(form), suffixes=False))
+        west_virginia = form in (("va",), ("virginia",)) and rest[-1] in ("w", "west")
+        if zipc and not is_town and not west_virginia and \
+                any(r[R_TYPE] == "zip" for r in self.place_lookup(zipc[0], suffixes=False)):
+            return True
+        if rest[-1] in self.stop:
+            return False
+        if is_town:
+            whole = Phrase(rest, False, self.stop).key
+            if self.category_lookup(whole) or self.brand_lookup(whole):
+                return False
+        for k in (3, 2, 1):
+            key = Phrase(rest[-k:], False, self.stop).key
+            if len(rest) < k or len(key) < 3 or key in REGION:
+                continue
+            if any((r[R_TYPE] in towns) if is_town else (r[R_TYPE] != "zip") for r in self.place_lookup(key)):
+                return True
+        return False
 
     def _number_starts_name(self, toks: list[str]) -> bool:
         """A leading number is a house number ('4319 peach st') unless it begins a
@@ -944,6 +1010,8 @@ class SearchEngine:
                         break
             variants.append((whole, False))
         anchor = (ctx_places[0][R_LAT], ctx_places[0][R_LON]) if ctx_places else user
+        # what is looked for in the place: 'pizza' of 'pizza akron ohio' (a house number is looked for in no other place)
+        what = " ".join(variants[0][0].raw) if ctx_places and not p["house"] else None
         ctx_ids = {r[R_ID] for r in ctx_places[:3]}
         if p["near_me"]:
             labels.append({"text": "near me", "as": "near me"})
@@ -1249,7 +1317,9 @@ class SearchEngine:
             if len(results) >= limit:
                 break
         out = {"query": text, "parse": labels, "results": results, "ms": round((time.perf_counter() - t0) * 1000, 2),
-               "out_of_coverage": out_cov, "position_ignored": position_ignored}
+               "out_of_coverage": out_cov, "position_ignored": position_ignored,
+               # the text names the pack's own state (_drop_state); what it looks for in the place it names
+               "own_state": p["own_state"], "what": what}
         if debug:
             out["parsed"] = p
         return out

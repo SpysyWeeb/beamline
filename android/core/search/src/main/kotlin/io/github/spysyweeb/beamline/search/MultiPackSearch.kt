@@ -22,6 +22,8 @@ data class MultiSearchResponse(
     val ms: Double,
     /** 0.1.40 (P6): the place the words name, from the first asked pack whose answer names one ("coffee in corry"); null otherwise. */
     val namedPlace: NamedPlace? = null,
+    /** An asked pack's own state is named ([SearchResponse.ownState]): the answer is made by [MultiPackSearch.ofNamedState]. */
+    val ownState: Boolean = false,
 )
 
 /**
@@ -50,6 +52,37 @@ object MultiPackSearch {
         val lat = p.lat.coerceIn(b.south, b.north)
         val lon = p.lon.coerceIn(b.west, b.east)
         return Geo.haversineKm(p.lat, p.lon, lat, lon)
+    }
+
+    /**
+     * S4, before [merge]: the answers to use when the text names the state of an asked pack after a town or before a ZIP
+     * of that pack ("pizza akron ohio", [SearchResponse.ownState]); [answers] as they are when it names none. The place is the named
+     * state's: another pack may have a town of that name, or one called like the state. That state's answer is used alone
+     * when a row of it lies in the place (or is the place, when nothing else was typed), not one that only shares a word
+     * with the text: the town itself, for a brand that state does not have. Else the other packs' rows stay beside it, so
+     * that a nearer branch across the state line shows: each is asked [again] for what the text looks for, around the
+     * place (null, or nothing to ask for: its first answer), and none of its rows is in the place. Rows that only share a
+     * word and guessed spellings are what a pack answers for a thing it does not know: when another pack has it as a brand
+     * or a category they go, for they would come before it ("Weirton" and its city hall, or a name one letter off, before
+     * the nearest branch) or say that the place has it. Beside rows of another pack that match by name they stay: the text
+     * may be a name in the place, one word off.
+     */
+    fun ofNamedState(
+        answers: List<Pair<PackInfo, SearchResponse>>, again: (PackInfo, String, NamedPlace) -> List<SearchResult>?,
+    ): List<Pair<PackInfo, SearchResponse>> {
+        val named = answers.firstOrNull { it.second.ownState } ?: return answers
+        val (place, what) = named.second.let { it.namedPlace to it.what }
+        val sharesAWord = { r: SearchResult -> r.tier == "any_word" }
+        val inPlace = { r: SearchResult -> !sharesAWord(r) && (r.inPlace == true || (place == null && r.kind == SearchResult.Kind.PLACE)) }
+        if (named.second.results.any(inPlace)) return listOf(named)
+        val used = answers.map { a ->
+            if (a === named) return@map a
+            val (pack, r) = a
+            val rows = (if (place != null && what != null) again(pack, what, place) else null) ?: r.results
+            pack to r.copy(results = rows.map { it.copy(inPlace = false) }, namedPlace = null)
+        }
+        if (what == null || used.none { (_, r) -> r.results.any { it.tier in ListRule.CLASS_TIERS } }) return used
+        return used.map { (pack, r) -> pack to r.copy(results = r.results.filterNot { sharesAWord(it) || it.tier?.startsWith("fuzzy") == true }) }
     }
 
     /**

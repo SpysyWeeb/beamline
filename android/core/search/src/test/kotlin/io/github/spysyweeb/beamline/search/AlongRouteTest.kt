@@ -99,6 +99,24 @@ class AlongRouteTest {
         assertEquals(r.response.results.map { it.result.id }.sorted(), r.response.results.map { it.result.id })
     }
 
+    /**
+     * "pizza akron ohio" typed on a trip that begins in Pennsylvania: a point far from Ohio asks only Pennsylvania's pack, which
+     * does not know the town. The points that asked the named state's pack give the rows and the place.
+     */
+    @Test
+    fun theAnswersOfTheNamedStateAreTheOnesThatCount() {
+        var n = 0
+        val r = AlongRoute.search(road(25), rules, limit = 10) { _ ->
+            if (n++ == 0) answer(listOf(row(1, 1.0, 0.0, "prefix", score = 9.0))).copy(namedPlace = NamedPlace("Ohiopyle", zoo.lat, zoo.lon))
+            else answer(listOf(row(2, 20.0, 1.0, "category", pack = "us-oh"))).copy(
+                packsAsked = listOf("us-oh", "us-pa"), namedPlace = NamedPlace("Akron", zoo.lat, zoo.lon), ownState = true)
+        }.response
+        assertEquals(listOf(2L), r.results.map { it.result.id })
+        assertEquals("Akron", r.namedPlace?.name)
+        assertTrue(r.ownState)
+        assertEquals(listOf("us-pa", "us-oh"), r.packsAsked)
+    }
+
     @Test
     fun aNameKeepsScoreOrderAndItsLimitWithoutACorridor() {
         var n = 0

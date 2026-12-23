@@ -247,12 +247,30 @@ street with `house_located: false`.
    (`position_ignored`); one more than `coverage_margin_km` outside the state's
    bounding box sets `out_of_coverage`, and a pure category query that finds
    nothing there returns nothing.
-1. Normalise; split off "near me", a trailing state word ("erie pa",
-   "pittsburgh, pa"; kept when the whole phrase is a known name such as
-   "university of pennsylvania"), a connector ("near X", "in X", "on X"; these
+1. Normalise; split off "near me", the state's word at the end (below), a connector ("near X", "in X", "on X"; these
    words are never typo-corrected) and a leading house number (unless the rest
    has no street-type word and the phrase starts a brand, category or name:
    "7 eleven", "84 lumber").
+   The state's word: Pennsylvania's ("erie pa", "pittsburgh, pa") goes in every
+   pack. A pack's own state (`state` and `state_name` of `meta`; a pack without
+   them reads none) goes only when it stands after a place of the pack or
+   before a ZIP of the pack: "pizza akron ohio", "akron oh 44308", not "pizza
+   ohio" or "orthopedics northwest ohio" (one word of direction or middle is not
+   a place here). A ZIP the pack does not have names no state: "in" of "pizza in
+   45202" is not Indiana. "West" before "Virginia" names the other state, also
+   before a ZIP that both have. Where the state's word is itself a town
+   ("new york"), a town or a part of one must stand before it, also before a ZIP,
+   and the words before it must not be a category or a brand: "pizza buffalo new
+   york" loses it, "pizza new york" and "hilton new york" keep it. The word always
+   stays when the whole phrase is a known name ("university of pennsylvania", "bank of
+   ohio"). What a copied address has after the state goes with it: four more
+   digits of the ZIP, and "USA", "U.S.A." or "United States". A state of
+   several words may be written with its initials apart ("N.Y."), West Virginia
+   also as "W.Va."; "M.D." is not read as Maryland, it is a doctor's title. The
+   response says in `own_state` whether the pack's own state was named after a
+   place or before a ZIP of the pack, and in `what` what the text looks for in the
+   place it names ("pizza"; null without a place or with a house number). The cases
+   are `tests/state_words.json`, which the Kotlin tests read too.
 2. Is the whole phrase a category word, a brand alias or a known name? If not,
    try the last 1-3 words as a place ("walmart erie", "pizza 16509").
 3. Typo candidates for unknown words and for rare words one edit away from a

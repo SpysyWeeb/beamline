@@ -1,0 +1,82 @@
+"""The state's word at the end of a typed text: 'pizza akron ohio' is pizza in Akron, 'pizza new york' keeps its words.
+
+    python packbuilder/search/tests/test_state_words.py
+
+The cases are state_words.json beside this file; the app's StateWordsTest.kt reads the same file. Made-up search
+files, one for each state; standard library only.
+"""
+import json
+import os
+import sqlite3
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+import normalize  # noqa: E402
+import query  # noqa: E402
+
+with open(os.path.join(HERE, "state_words.json"), encoding="utf-8") as f:
+    DOC = json.load(f)
+AT = (41.0, -80.0)
+
+
+def pack(path: str, s: dict) -> None:
+    """The search file of one state of state_words.json; every entry is at one point."""
+    db = sqlite3.connect(path)
+    for sql in DOC["schema"]:
+        db.execute(sql)
+    db.execute("INSERT INTO meta VALUES ('schema_version', '1')")
+    db.executemany("INSERT INTO meta VALUES (?, ?)", [(k, s[k]) for k in ("state", "state_name") if s[k]])
+    for i, t in enumerate(s["terms"], 1):
+        db.execute("INSERT INTO category VALUES (?, ?, ?)", (i, t, t))
+        db.execute("INSERT INTO category_term VALUES (?, ?, 1.0)", (t, i))
+    for i, b in enumerate(s["brands"], 1):
+        db.execute("INSERT INTO brand VALUES (?, NULL, ?, 50)", (i, b))
+        db.execute("INSERT INTO brand_alias VALUES (?, ?, 50)", (normalize.key(b), i))
+    town = {name: i for i, (name, _) in enumerate(s["places"], 1)}
+    rows = [(1, n, t, town[n]) for n, t in s["places"]] + [(2, n, "residential", None) for n in s["streets"]] + \
+           [(3, n, c, town.get(at)) for n, c, at in s["pois"]]
+    for i, (kind, name, typ, muni) in enumerate(rows, 1):
+        key = normalize.key(name)
+        db.execute("INSERT INTO entry VALUES (?, ?, ?, ?, NULL, ?, ?, ?, 0.5, ?, NULL, NULL, '')", (i, kind, name, key, typ, *AT, muni))
+        db.execute("INSERT INTO entry_fts(rowid, names) VALUES (?, ?)", (i, key))
+        db.execute("INSERT INTO entry_rtree VALUES (?, ?, ?, ?, ?)", (i, AT[0], AT[0], AT[1], AT[1]))
+        if kind == 3 and typ:
+            db.execute("INSERT INTO poi_cat VALUES (?, ?)", (s["terms"].index(typ) + 1, i))
+    db.commit()
+    db.close()
+
+
+class StateWordsTest(unittest.TestCase):
+    def each_state(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+            for i, s in enumerate(DOC["states"]):
+                path = os.path.join(d, f"{i}.sqlite")
+                pack(path, s)
+                e = query.SearchEngine(path)
+                try:
+                    yield s, e
+                finally:
+                    e.db.close()
+
+    def test_the_words_left_and_whether_the_state_was_named(self):
+        for s, e in self.each_state():
+            for text, words, dropped, own in s["cases"]:
+                with self.subTest(state=s["state"], text=text):
+                    p = e.parse(text)
+                    self.assertEqual((words, dropped, own), (p["tokens"], p["state_dropped"], p.get("own_state")))
+
+    def test_the_answer_says_it_too(self):
+        for s, e in self.each_state():
+            for text, own, what, place, first in s.get("answers", []):
+                with self.subTest(state=s["state"], text=text):
+                    r = e.search(text, *AT)
+                    named = [x["match"] for x in r["parse"] if x["as"] == "place"]
+                    self.assertEqual((own, what, place, first),
+                                     (r.get("own_state"), r.get("what"), named[0] if named else None, r["results"][0]["title"]))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -16,7 +16,7 @@ import kotlinx.serialization.json.jsonPrimitive
  * test (conformance/README.md) compares the two on every test-set query and a few hundred more.
  *
  * Pipeline per query (see query.py for the long version): validate the position; normalise;
- * split off "near me", a trailing state word, a connector ("near X", "in X", "on X") and a
+ * split off "near me", the state's word at the end, a connector ("near X", "in X", "on X") and a
  * leading house number; classify the phrase (category word, brand alias, known name, trailing
  * place); typo candidates; candidates by SQL (category browse in R*Tree rings, brand browse by
  * distance, FTS5 names, short prefixes from poi_prefix); score with ranking.json; house numbers
@@ -75,7 +75,7 @@ class SearchEngine(
     /** Parse of the query text (query.py parse()). */
     data class Parsed(
         val tokens: List<String>, val head: List<String>, val tail: List<String>, val conn: String?,
-        val nearMe: Boolean, val house: String?, val partial: Boolean, val stateDropped: Boolean,
+        val nearMe: Boolean, val house: String?, val partial: Boolean, val stateDropped: Boolean, val ownState: Boolean,
     )
 
     private val db: SqlDb = SqlDb.openReadOnly(dbPath)
@@ -96,7 +96,10 @@ class SearchEngine(
     val hasSignals: Boolean
     private val lineCache = HashMap<Long, List<IntArray>>()
     private val hasAddrKey: Boolean
-    private val stateNames = tables.stateNames
+    /** Pennsylvania's words (abbreviations.json state_names), which every pack reads. */
+    private val listedStates = tables.stateNames.map { listOf(it) }
+    /** The words of the pack's own state ([ownStateForms]). */
+    private val ownState: List<List<String>>
     private val streetTypes = tables.streetTypes
     private val noFix: Set<String>
     var addrOk = false
@@ -124,6 +127,7 @@ class SearchEngine(
                 "search database $dbPath has schema version ${meta["schema_version"]}; this app reads version " +
                     "$SCHEMA_VERSION. Install a matching pack."
             }
+            ownState = ownStateForms(norm.fold(meta["state"]), Py.split(norm.fold(meta["state_name"]))).let { if (listOf("pa") in it) listedStates else it }
             bbox = parseBbox(meta["bbox"])
             val tableNames = db.query("SELECT name FROM sqlite_master WHERE type = 'table'").map { it[0] as String }.toSet()
             hasPoiPrefix = "poi_prefix" in tableNames
@@ -515,9 +519,9 @@ class SearchEngine(
                 }
             }
         }
-        val (dropped, stateDropped) = dropState(toks)
-        toks = dropped
-        if (stateDropped == "last") partial = false
+        val state = dropState(toks)
+        toks = state.toks
+        if (state.finished) partial = false
         var house: String? = null
         if (toks.size >= 2 && HOUSE_RE.matches(toks[0]) && !numberStartsName(toks)) {
             house = toks[0]
@@ -537,7 +541,7 @@ class SearchEngine(
                 }
             }
         }
-        return Parsed(toks, head, tail, conn, nearMe, house, partial, stateDropped != null)
+        return Parsed(toks, head, tail, conn, nearMe, house, partial, state.dropped, state.own)
     }
 
     private fun knownPhrase(key: String): Boolean {
@@ -546,19 +550,62 @@ class SearchEngine(
         return db.first("SELECT 1 FROM brand_alias WHERE alias IN (?, ?) LIMIT 1", key, key.replace(" ", "")) != null
     }
 
-    private fun dropState(toks: List<String>): Pair<List<String>, String?> {
-        if (toks.size < 2) return toks to null
-        val cand: List<String>
-        val how: String
-        if (toks.last() in stateNames) {
-            cand = toks.dropLast(1); how = "last"
-        } else if (toks.size >= 3 && toks[toks.size - 2] in stateNames && ZIP5_RE.matches(toks.last())) {
-            cand = toks.dropLast(2) + toks.last(); how = "before_zip"
-        } else {
-            return toks to null
+    /** What [dropState] leaves: [finished]: the last word left was finished; [own]: the pack's own state was named after a town or before a ZIP of the pack. */
+    private class WithoutState(val toks: List<String>, val dropped: Boolean = false, val finished: Boolean = false, val own: Boolean = false)
+
+    /**
+     * Takes the state's word off the end, also before a ZIP and with what a copied address has after it ("erie, pa
+     * 16501-1234, usa"), unless the whole phrase is itself known ("university of pennsylvania"). The words of [listedStates]
+     * always go; those of the pack's own state only after a town or before a ZIP of the pack ("pizza akron ohio", not
+     * "pizza ohio").
+     */
+    private fun dropState(toks: List<String>): WithoutState {
+        val end = withoutCopiedEnd(toks)
+        val zip = end.takeLast(1).filter { ZIP5_RE.matches(it) }
+        val words = end.dropLast(zip.size)
+        for (form in listedStates + ownState) {
+            val rest = words.dropLast(form.size)
+            if (rest.isEmpty() || words.takeLast(form.size) != form) continue
+            val listed = form in listedStates
+            // the state's word as typed: expanded, "co" would be "county" and "ct" "court"
+            val whole = if (listed) norm.key(end.joinToString(" ")) else (listOf(norm.key(rest.joinToString(" "))) + form).joinToString(" ")
+            if (knownPhrase(whole) || (end != toks && knownPhrase(norm.key(toks.joinToString(" "))))) break
+            val named = namedAfterTown(rest, form, zip.firstOrNull())
+            if (!listed && !named) break
+            return WithoutState(rest + zip, true, zip.isEmpty() || end != toks, named && form in ownState)
         }
-        if (knownPhrase(norm.key(toks.joinToString(" ")))) return toks to null
-        return cand to how
+        return WithoutState(toks)
+    }
+
+    /** The words without the country and the four more digits of a ZIP ("erie pa 16501 1234 usa"). */
+    private fun withoutCopiedEnd(toks: List<String>): List<String> {
+        val left = COUNTRY.firstOrNull { toks.takeLast(it.size) == it }?.let { toks.dropLast(it.size) } ?: toks
+        return if (left.size > 1 && ZIP4_RE.matches(left.last()) && ZIP5_RE.matches(left[left.size - 2])) left.dropLast(1) else left
+    }
+
+    /**
+     * Whether the state's word [form] after the words [rest] names the state: [rest] ends in a place of the pack, or
+     * [zip], the ZIP after it, is one of the pack ("in" of "pizza in 45202" is not Indiana; nor is "west virginia" before a
+     * ZIP that both states have Virginia). A state's word that is itself a town ("new york") needs more, also before a
+     * ZIP: a town or a part of one before it, not a hamlet or a neighbourhood ("central park new york"), and no category
+     * or brand ("hilton new york" is the hotel).
+     */
+    private fun namedAfterTown(rest: List<String>, form: List<String>, zip: String?): Boolean {
+        val towns = rk.contextPlaceTypes - "zip"
+        val isTown = placeLookup(form.joinToString(" "), null, suffixes = false).any { it.type in towns }
+        val westVirginia = form.singleOrNull() in VIRGINIA && rest.last() in WEST
+        if (zip != null && !isTown && !westVirginia && placeLookup(zip, null, suffixes = false).any { it.type == "zip" }) return true
+        if (rest.last() in stop) return false
+        if (isTown) {
+            val whole = Phrase(rest, false, stop, norm).key
+            if (categoryLookup(whole).isNotEmpty() || brandLookup(whole).isNotEmpty()) return false
+        }
+        for (k in intArrayOf(3, 2, 1)) {
+            val key = Phrase(rest.takeLast(k), false, stop, norm).key
+            if (rest.size < k || key.length < 3 || key in REGION) continue
+            if (placeLookup(key, null).any { if (isTown) it.type in towns else it.type != "zip" }) return true
+        }
+        return false
     }
 
     private fun numberStartsName(toks: List<String>): Boolean {
@@ -1138,6 +1185,8 @@ class SearchEngine(
             variants.add(whole to false)
         }
         val anchor: LatLon? = if (ctxPlaces.isNotEmpty()) LatLon(ctxPlaces[0].lat, ctxPlaces[0].lon) else user
+        // what is looked for in the place: "pizza" of "pizza akron ohio" (a house number is looked for in no other place)
+        val what = if (ctxPlaces.isNotEmpty() && p.house == null) variants[0].first.raw.joinToString(" ") else null
         val ctxIds = ctxPlaces.take(3).map { it.id }.toSet()
         if (p.nearMe) labels.add(ParseLabel("near me", "near me"))
         if (p.house != null) labels.add(ParseLabel(p.house, "house number"))
@@ -1455,7 +1504,7 @@ class SearchEngine(
         val ms = Py.round((System.nanoTime() - t0) / 1e6, 2)
         // P6 (0.1.40): the place the words name is the anchor the results were ranked around
         val named = ctxPlaces.firstOrNull()?.let { NamedPlace(it.name, it.lat, it.lon) }
-        return SearchResponse(text, labels, results, ms, outCov, positionIgnored, p.house, named)
+        return SearchResponse(text, labels, results, ms, outCov, positionIgnored, p.house, named, p.ownState, what)
     }
 
     // ------------------------------------------------------------------ helpers
@@ -1584,6 +1633,26 @@ class SearchEngine(
             "e.muni_id, e.county_id, e.brand_id, e.subtitle"
         private val HOUSE_RE = Regex("[0-9]+[a-z]?")
         private val ZIP5_RE = Regex("[0-9]{5}")
+        private val ZIP4_RE = Regex("[0-9]{4}")
+        /** The country's words at the end of a copied address, read only after the state's word or its ZIP. */
+        private val COUNTRY = listOf(listOf("united", "states"), listOf("u", "s", "a"), listOf("usa"))
+        /** One of these before the state's word names a part of the state ("western new york", "northwest ohio"), not a town. */
+        private val REGION = setOf("north", "south", "east", "west", "northeast", "northwest", "southeast", "southwest",
+            "northern", "southern", "eastern", "western", "central", "center")
+        /** Virginia's word after one of [WEST] is West Virginia's name. */
+        private val VIRGINIA = setOf("va", "virginia")
+        private val WEST = setOf("w", "west")
+
+        /**
+         * The ways the pack's own state is written, as folded words, from its postal code and its name (the pack's meta): "oh",
+         * "ohio"; for a name of several words also its initials apart, as "N.Y." folds; and "W.Va.".
+         */
+        private fun ownStateForms(code: String, name: List<String>): List<List<String>> {
+            val forms = arrayListOf(listOf(code), name)
+            if (name.size > 1) forms += code.map { it.toString() }
+            if (code == "wv") forms += listOf("w", "va")
+            return forms.filter { it.isNotEmpty() && it[0].isNotEmpty() }
+        }
         private val TIER_ORDER = listOf("exact", "exact_alt", "prefix", "word_prefix", "contains", null)
         private val STRONG_TIERS = setOf("exact", "prefix", "category", "brand")
 

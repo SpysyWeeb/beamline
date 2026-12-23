@@ -57,14 +57,16 @@ object AlongRoute {
      * when none is within the corridor, the [SearchAppRules.alongNearestWhenNone] nearest the line anyway, in
      * order along it, and [Along.widened] is true. Any other answer (a name, a street, an address): the rows by
      * score, the best [limit], in that order (no corridor: a store named by the user a few miles off the road
-     * still shows).
+     * still shows). When the text names a state after a town ([MultiSearchResponse.ownState]), only the answers that
+     * asked that state's pack count: a point too far from it asked packs that do not know the town.
      */
     fun search(line: List<GeoPoint>, rules: SearchAppRules, limit: Int, ask: (GeoPoint) -> MultiSearchResponse): Along {
         val pts = thin(line)
         val answers = anchors(pts, rules.alongSampleKm, rules.alongAheadKm).map(ask)
+        val used = answers.filter { it.ownState }.ifEmpty { answers }
         val seen = HashSet<String>()
-        val rows = answers.flatMap { it.results }.filter { seen.add("${it.packId}:${it.result.id}") }
-        val lead = answers.firstNotNullOfOrNull { a -> a.results.firstOrNull() }?.result?.tier
+        val rows = used.flatMap { it.results }.filter { seen.add("${it.packId}:${it.result.id}") }
+        val lead = used.firstNotNullOfOrNull { a -> a.results.firstOrNull() }?.result?.tier
         var widened = false
         val chosen = if (lead in CLASS_TIERS) {
             val placed = rows.mapNotNull { r -> placeOn(pts, GeoPoint(r.result.lat, r.result.lon), rules.alongAheadKm)?.let { r to it } }
@@ -82,13 +84,14 @@ object AlongRoute {
             results = chosen,
             packsAsked = answers.flatMap { it.packsAsked }.distinct(),
             mergedByScore = answers.all { it.mergedByScore },
-            houseNumber = answers.firstNotNullOfOrNull { it.houseNumber },
+            houseNumber = used.firstNotNullOfOrNull { it.houseNumber },
             outOfCoverage = when {
                 covers.isEmpty() || covers.any { it == null } -> null
                 else -> covers.all { it == true }
             },
             ms = answers.sumOf { it.ms },
-            namedPlace = answers.firstNotNullOfOrNull { it.namedPlace },
+            namedPlace = used.firstNotNullOfOrNull { it.namedPlace },
+            ownState = used.any { it.ownState },
         )
         return Along(response, widened)
     }

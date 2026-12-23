@@ -1,0 +1,258 @@
+{
+  "_doc": "Cases for the state's word at the end of a typed text ('pizza akron ohio'), read by test_state_words.py and by the app's StateWordsTest.kt, so both search engines are held to the same answers. Each state is a small made-up search file: the tables of 'schema' filled with its places [name, type], streets, pois [name, category word or null, the place it is in or null], category words ('terms') and brands. 'cases' are [text, the words left, the state's word was dropped, the pack's own state was named after a town or before a ZIP of the pack]: what parse() makes of the text. 'answers' are [text, own_state, what, the place named or null, the title of the first result]: what search() answers.",
+  "schema": [
+    "CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT)",
+    "CREATE TABLE entry(id INTEGER PRIMARY KEY, kind INTEGER, name TEXT, name_key TEXT, alt_keys TEXT, type TEXT, lat REAL, lon REAL, importance REAL, muni_id INTEGER, county_id INTEGER, brand_id INTEGER, subtitle TEXT)",
+    "CREATE TABLE street(entry_id INTEGER PRIMARY KEY, addr_key TEXT)",
+    "CREATE TABLE poi(entry_id INTEGER PRIMARY KEY, addr_street TEXT)",
+    "CREATE TABLE poi_cat(cat_id INTEGER, entry_id INTEGER, PRIMARY KEY(cat_id, entry_id))",
+    "CREATE TABLE context(entry_id INTEGER, place_id INTEGER, source INTEGER, weight REAL, PRIMARY KEY(entry_id, place_id))",
+    "CREATE TABLE category(id INTEGER PRIMARY KEY, code TEXT, label TEXT)",
+    "CREATE TABLE category_term(term TEXT, cat_id INTEGER, weight REAL)",
+    "CREATE TABLE brand(id INTEGER PRIMARY KEY, wikidata TEXT, name TEXT, poi_count INTEGER)",
+    "CREATE TABLE brand_alias(alias TEXT, brand_id INTEGER, count INTEGER)",
+    "CREATE TABLE vocab(id INTEGER PRIMARY KEY, word TEXT, freq INTEGER)",
+    "CREATE TABLE spell_del(h INTEGER, word_id INTEGER)",
+    "CREATE VIRTUAL TABLE entry_rtree USING rtree(id, minlat, maxlat, minlon, maxlon)",
+    "CREATE VIRTUAL TABLE entry_fts USING fts5(names, content='')"
+  ],
+  "states": [
+    {
+      "state": "OH", "state_name": "Ohio",
+      "places": [["Exampleton", "city"], ["Delaware", "city"], ["Ohio City", "village"], ["Perry Township", "township"], ["Tinyville", "hamlet"],
+                 ["Northwest", "village"], ["Center", "village"], ["North Exampleton", "village"], ["99990", "zip"]],
+      "streets": ["Ohio Street", "Pennsylvania Avenue"],
+      "pois": [["Bank of Ohio", null, null], ["Example Pizza", "pizza", "Exampleton"], ["Miss Ohio USA", null, null]],
+      "terms": ["pizza"], "brands": ["Ohio Tire"],
+      "cases": [
+        ["pizza exampleton ohio", ["pizza", "exampleton"], true, true],
+        ["pizza exampleton oh", ["pizza", "exampleton"], true, true],
+        ["Exampleton, OH", ["exampleton"], true, true],
+        ["pizza in exampleton ohio", ["pizza", "in", "exampleton"], true, true],
+        ["pizza north exampleton ohio", ["pizza", "north", "exampleton"], true, true],
+        ["pizza tinyville ohio", ["pizza", "tinyville"], true, true],
+        ["pizza perry ohio", ["pizza", "perry"], true, true],
+        ["delaware ohio", ["delaware"], true, true],
+        ["exampleton ohio 99999", ["exampleton", "99999"], true, true],
+        ["pizza ohio 99990", ["pizza", "99990"], true, true],
+        ["pizza ohio 99990-1234 usa", ["pizza", "99990"], true, true],
+        ["pizza ohio 99999", ["pizza", "ohio", "99999"], false, false],
+        ["elm street sw ohio 99990", ["elm", "street", "sw", "99990"], true, true],
+        ["Elm St W, OH 99990", ["elm", "st", "w", "99990"], true, true],
+        ["elm street sw ohio 99999", ["elm", "street", "sw", "ohio", "99999"], false, false],
+        ["bank of ohio 99990", ["bank", "of", "ohio", "99990"], false, false],
+        ["ohio 99999", ["ohio", "99999"], false, false],
+        ["ohio", ["ohio"], false, false],
+        ["pizza ohio", ["pizza", "ohio"], false, false],
+        ["pizza northwest ohio", ["pizza", "northwest", "ohio"], false, false],
+        ["pizza center ohio", ["pizza", "center", "ohio"], false, false],
+        ["ohio street", ["ohio", "street"], false, false],
+        ["exampleton ohio st", ["exampleton", "ohio", "st"], false, false],
+        ["pennsylvania avenue", ["pennsylvania", "avenue"], false, false],
+        ["ohio city", ["ohio", "city"], false, false],
+        ["ohio city ohio", ["ohio", "city"], true, true],
+        ["bank of ohio", ["bank", "of", "ohio"], false, false],
+        ["exampleton university of ohio", ["exampleton", "university", "of", "ohio"], false, false],
+        ["ohio tire", ["ohio", "tire"], false, false],
+        ["ohio tire exampleton ohio", ["ohio", "tire", "exampleton"], true, true],
+        ["exampleton in", ["exampleton", "in"], false, false],
+        ["exampleton new york", ["exampleton", "new", "york"], false, false],
+        ["exampleton pa", ["exampleton"], true, false],
+        ["pizza exampleton ohio usa", ["pizza", "exampleton"], true, true],
+        ["Exampleton, OH 99999, USA", ["exampleton", "99999"], true, true],
+        ["Exampleton, OH 99999-1234", ["exampleton", "99999"], true, true],
+        ["Exampleton, OH 99999-1234, United States", ["exampleton", "99999"], true, true],
+        ["exampleton ohio u.s.a.", ["exampleton"], true, true],
+        ["miss ohio usa", ["miss", "ohio", "usa"], false, false],
+        ["exampleton usa", ["exampleton", "usa"], false, false],
+        ["pizza 99999-1234", ["pizza", "99999", "1234"], false, false]
+      ],
+      "answers": [
+        ["pizza exampleton ohio", true, "pizza", "Exampleton", "Example Pizza"],
+        ["pizza exampleton, oh 99999-1234, usa", true, "pizza", "Exampleton", "Example Pizza"],
+        ["delaware ohio", true, null, null, "Delaware"],
+        ["pizza exampleton", false, "pizza", "Exampleton", "Example Pizza"],
+        ["12 pizza exampleton ohio", true, null, "Exampleton", "Example Pizza"],
+        ["bank of ohio", false, null, null, "Bank of Ohio"]
+      ]
+    },
+    {
+      "state": "NY", "state_name": "New York",
+      "places": [["New York", "city"], ["Exampleton", "town"], ["Tinyville", "hamlet"], ["Hilton", "village"], ["East", "hamlet"], ["East New York", "quarter"],
+                 ["Central Park", "neighbourhood"], ["Western", "municipality"], ["Central", "suburb"],
+                 ["99990", "zip"]],
+      "streets": ["New York Avenue"], "pois": [], "terms": ["pizza"], "brands": ["Hilton"],
+      "cases": [
+        ["pizza new york", ["pizza", "new", "york"], false, false],
+        ["new york", ["new", "york"], false, false],
+        ["new york new york", ["new", "york"], true, true],
+        ["pizza new york ny", ["pizza", "new", "york"], true, true],
+        ["pizza exampleton new york", ["pizza", "exampleton"], true, true],
+        ["pizza exampleton n.y.", ["pizza", "exampleton"], true, true],
+        ["Exampleton, N.Y. 99999-1234", ["exampleton", "99999"], true, true],
+        ["pizza tinyville new york", ["pizza", "tinyville", "new", "york"], false, false],
+        ["pizza tinyville ny", ["pizza", "tinyville"], true, true],
+        ["pizza western new york", ["pizza", "western", "new", "york"], false, false],
+        ["pizza central ny", ["pizza", "central", "ny"], false, false],
+        ["new york 99999", ["new", "york", "99999"], false, false],
+        ["pizza new york 99990", ["pizza", "new", "york", "99990"], false, false],
+        ["pizza exampleton new york 99999", ["pizza", "exampleton", "99999"], true, true],
+        ["east new york", ["east", "new", "york"], false, false],
+        ["east new york 99999", ["east", "new", "york", "99999"], false, false],
+        ["pizza east new york", ["pizza", "east", "new", "york"], false, false],
+        ["central park new york", ["central", "park", "new", "york"], false, false],
+        ["hilton new york", ["hilton", "new", "york"], false, false],
+        ["new york avenue", ["new", "york", "avenue"], false, false],
+        ["exampleton york", ["exampleton", "york"], false, false]
+      ]
+    },
+    {
+      "state": "DE", "state_name": "Delaware",
+      "places": [["Wyoming", "town"]], "streets": ["Delaware Avenue"], "pois": [["University of Delaware", null, null]], "terms": [], "brands": [],
+      "cases": [
+        ["wyoming delaware", ["wyoming"], true, true],
+        ["wyoming de", ["wyoming"], true, true],
+        ["university of delaware", ["university", "of", "delaware"], false, false],
+        ["delaware ohio", ["delaware", "ohio"], false, false],
+        ["delaware avenue", ["delaware", "avenue"], false, false]
+      ]
+    },
+    {
+      "state": "WV", "state_name": "West Virginia",
+      "places": [["Exampleton", "city"], ["West", "hamlet"], ["99990", "zip"]], "streets": [], "pois": [], "terms": ["pizza"], "brands": [],
+      "cases": [
+        ["exampleton west virginia", ["exampleton"], true, true],
+        ["exampleton west virginia 99999", ["exampleton", "99999"], true, true],
+        ["pizza exampleton w.va.", ["pizza", "exampleton"], true, true],
+        ["pizza exampleton w va", ["pizza", "exampleton"], true, true],
+        ["pizza exampleton w.v.", ["pizza", "exampleton"], true, true],
+        ["exampleton virginia", ["exampleton", "virginia"], false, false],
+        ["elm street west west virginia 99990", ["elm", "street", "west", "99990"], true, true],
+        ["elm street w wv 99990", ["elm", "street", "w", "99990"], true, true],
+        ["pizza west west virginia", ["pizza", "west", "west", "virginia"], false, false]
+      ]
+    },
+    {
+      "state": "VA", "state_name": "Virginia",
+      "places": [["Sampleville", "city"], ["99990", "zip"]], "streets": [], "pois": [], "terms": ["pizza"], "brands": [],
+      "cases": [
+        ["sampleville virginia 99999", ["sampleville", "99999"], true, true],
+        ["pizza virginia 99990", ["pizza", "99990"], true, true],
+        ["elm street sw virginia 99990", ["elm", "street", "sw", "99990"], true, true],
+        ["exampleton west virginia 99999", ["exampleton", "west", "virginia", "99999"], false, false],
+        ["exampleton west virginia 99990", ["exampleton", "west", "virginia", "99990"], false, false],
+        ["exampleton w va 99999", ["exampleton", "w", "va", "99999"], false, false],
+        ["exampleton w va 99990", ["exampleton", "w", "va", "99990"], false, false]
+      ]
+    },
+    {
+      "state": "MD", "state_name": "Maryland",
+      "places": [["North East", "town"], ["Exampleton", "city"]], "streets": [], "pois": [], "terms": ["pizza"], "brands": [],
+      "cases": [
+        ["pizza north east md", ["pizza", "north", "east"], true, true],
+        ["pizza north md", ["pizza", "north", "md"], false, false],
+        ["pizza exampleton m d", ["pizza", "exampleton", "m", "d"], false, false]
+      ]
+    },
+    {
+      "state": "CO", "state_name": "Colorado",
+      "places": [["Exampleton", "city"], ["Exampleton County", "county"]], "streets": [], "pois": [], "terms": [], "brands": [],
+      "cases": [
+        ["exampleton co", ["exampleton"], true, true],
+        ["exampleton county", ["exampleton", "county"], false, false]
+      ]
+    },
+    {
+      "state": "CT", "state_name": "Connecticut",
+      "places": [["Exampleton", "city"]], "streets": ["Exampleton Court", "Elm Court"], "pois": [], "terms": [], "brands": [],
+      "cases": [
+        ["exampleton ct", ["exampleton"], true, true],
+        ["elm ct", ["elm", "ct"], false, false]
+      ]
+    },
+    {
+      "state": "ME", "state_name": "Maine",
+      "places": [["Exampleton", "city"]], "streets": [], "pois": [], "terms": ["lunch"], "brands": [],
+      "cases": [
+        ["exampleton me", ["exampleton"], true, true],
+        ["lunch near me", ["lunch"], false, false],
+        ["lunch me", ["lunch", "me"], false, false]
+      ]
+    },
+    {
+      "state": "IN", "state_name": "Indiana",
+      "places": [["Exampleton", "city"], ["99990", "zip"]], "streets": [], "pois": [], "terms": ["lunch"], "brands": [],
+      "cases": [
+        ["exampleton in", ["exampleton"], true, true],
+        ["lunch in", ["lunch", "in"], false, false],
+        ["lunch in 99999", ["lunch", "in", "99999"], false, false],
+        ["lunch in 99990", ["lunch", "99990"], true, true],
+        ["exampleton in 99999", ["exampleton", "99999"], true, true],
+        ["lunch in exampleton", ["lunch", "in", "exampleton"], false, false],
+        ["lunch in exampleton in", ["lunch", "in", "exampleton"], true, true]
+      ]
+    },
+    {
+      "state": "OR", "state_name": "Oregon",
+      "places": [["Exampleton", "city"]], "streets": [], "pois": [], "terms": ["lunch"], "brands": [],
+      "cases": [
+        ["lunch exampleton or", ["lunch", "exampleton"], true, true],
+        ["lunch or", ["lunch", "or"], false, false]
+      ]
+    },
+    {
+      "state": "OK", "state_name": "Oklahoma",
+      "places": [["Exampleton", "city"]], "streets": [], "pois": [], "terms": ["lunch"], "brands": [],
+      "cases": [
+        ["lunch exampleton ok", ["lunch", "exampleton"], true, true],
+        ["lunch ok", ["lunch", "ok"], false, false]
+      ]
+    },
+    {
+      "state": "HI", "state_name": "Hawaii",
+      "places": [["Exampleton", "city"]], "streets": [], "pois": [], "terms": ["lunch"], "brands": [],
+      "cases": [
+        ["lunch exampleton hi", ["lunch", "exampleton"], true, true],
+        ["lunch hi", ["lunch", "hi"], false, false]
+      ]
+    },
+    {
+      "state": "PA", "state_name": "Pennsylvania",
+      "places": [["Exampleton", "borough"], ["Indiana", "borough"], ["York", "city"], ["Washington", "city"], ["California", "borough"]],
+      "streets": [], "pois": [["University of Pennsylvania", null, null], ["Miss Pennsylvania USA", null, null]], "terms": ["pizza"], "brands": [],
+      "cases": [
+        ["exampleton pa", ["exampleton"], true, true],
+        ["exampleton penna", ["exampleton"], true, true],
+        ["york pa", ["york"], true, true],
+        ["indiana pa", ["indiana"], true, true],
+        ["washington pa", ["washington"], true, true],
+        ["california pa", ["california"], true, true],
+        ["new york pa", ["new", "york"], true, true],
+        ["pizza pa", ["pizza"], true, false],
+        ["western pennsylvania", ["western"], true, false],
+        ["pizza exampleton pa usa", ["pizza", "exampleton"], true, true],
+        ["Exampleton, PA 99999-1234", ["exampleton", "99999"], true, true],
+        ["miss pennsylvania usa", ["miss", "pennsylvania", "usa"], false, false],
+        ["university of pennsylvania", ["university", "of", "pennsylvania"], false, false],
+        ["exampleton ohio", ["exampleton", "ohio"], false, false],
+        ["pizza indiana", ["pizza", "indiana"], false, false]
+      ]
+    },
+    {
+      "state": "OH", "state_name": null,
+      "places": [["Exampleton", "city"]], "streets": [], "pois": [], "terms": ["pizza"], "brands": [],
+      "cases": [
+        ["pizza exampleton oh", ["pizza", "exampleton"], true, true],
+        ["pizza exampleton ohio", ["pizza", "exampleton", "ohio"], false, false]
+      ]
+    },
+    {
+      "state": null, "state_name": null,
+      "places": [["Exampleton", "city"]], "streets": [], "pois": [], "terms": ["pizza"], "brands": [],
+      "cases": [
+        ["pizza exampleton oh", ["pizza", "exampleton", "oh"], false, false],
+        ["pizza exampleton pa", ["pizza", "exampleton"], true, false]
+      ]
+    }
+  ]
+}

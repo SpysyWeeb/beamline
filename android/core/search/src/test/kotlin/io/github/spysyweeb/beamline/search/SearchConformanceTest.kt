@@ -222,8 +222,10 @@ class SearchConformanceTest {
             })
             val pOut = pyValue(pr["out_of_coverage"]) as Boolean?
             val pIgn = pyValue(pr["position_ignored"]) as Boolean?
-            if (pOut != r.outOfCoverage || pIgn != r.positionIgnored) flagDiffs.add(buildJsonObject {
-                put("id", id); put("python", "$pOut/$pIgn"); put("kotlin", "${r.outOfCoverage}/${r.positionIgnored}")
+            val pOwn = pyValue(pr["own_state"]) as Boolean?
+            val pWhat = pyValue(pr["what"]) as String?
+            if (pOut != r.outOfCoverage || pIgn != r.positionIgnored || pOwn != r.ownState || pWhat != r.what) flagDiffs.add(buildJsonObject {
+                put("id", id); put("python", "$pOut/$pIgn/$pOwn/$pWhat"); put("kotlin", "${r.outOfCoverage}/${r.positionIgnored}/${r.ownState}/${r.what}")
             })
             // test-set verdicts (run_tests.py's Checker, ported)
             val exp = q["expect"]?.jsonObject
@@ -285,7 +287,7 @@ class SearchConformanceTest {
         assertEquals(queries.size, nSame, "queries whose top-10 ids differ from Python (see search-diff.json)")
         assertEquals(0, fieldDiffs.size, "result fields that differ from Python (see search-diff.json)")
         assertEquals(0, labelDiffs.size, "parse labels that differ from Python (see search-diff.json)")
-        assertEquals(0, flagDiffs.size, "out-of-coverage / position flags that differ from Python (see search-diff.json)")
+        assertEquals(0, flagDiffs.size, "out-of-coverage, position and own-state flags that differ from Python (see search-diff.json)")
         assertEquals(0, verdictDiffs.size, "test-set verdicts that differ from Python (see search-diff.json)")
     }
 }

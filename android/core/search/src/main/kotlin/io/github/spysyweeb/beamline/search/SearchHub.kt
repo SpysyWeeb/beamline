@@ -101,7 +101,8 @@ class SearchHub(
 
     /**
      * Rules S3-S5: asks the packs of [MultiPackSearch.packsToAsk] around [near] with [text] (cut by
-     * each engine to max_query_chars) and merges their answers ([MultiPackSearch.merge]).
+     * each engine to max_query_chars) and merges their answers ([MultiPackSearch.merge]); when the text names the state
+     * of one of them, those [MultiPackSearch.ofNamedState] gives.
      */
     @Synchronized
     fun search(set: InstalledSet, text: String, near: GeoPoint?, limit: Int = rules.mergeLimit): MultiSearchResponse {
@@ -112,37 +113,46 @@ class SearchHub(
         // until the retry of F54, and failing as it did until then); the call throws only when every asked pack failed
         val answers = ArrayList<Pair<PackInfo, SearchResponse>>()
         var failure: Exception? = null
-        for (p in asked) {
+        fun ask(p: PackInfo, words: String, at: GeoPoint?): SearchResponse? {
             val s = service(p)
             if (s == null) {
                 failure = failure ?: IllegalStateException(CANNOT_READ)
-                continue
+                return null
             }
-            try {
-                answers += p to s.search(text, near?.lat, near?.lon, limit)
+            return try {
+                s.search(words, at?.lat, at?.lon, limit)
             } catch (e: Exception) {
                 failure = e
                 open.remove(p.packId)
                 runCatching { s.close() }
                 openedOnce -= p.packId
                 refuse(p.packId, CANNOT_READ, retry = true)
+                null
             }
         }
-        if (answers.isEmpty() && failure != null) throw failure
-        val (rows, byScore) = MultiPackSearch.merge(answers, rules.dedupeM, limit)
+        for (p in asked) ask(p, text, near)?.let { answers += p to it }
+        failure?.let { if (answers.isEmpty()) throw it }
+        val used = MultiPackSearch.ofNamedState(answers) { p, what, place ->
+            // the space: these words are finished, a town stood after them; a row's distance stays the one from the position
+            ask(p, "$what ", GeoPoint(place.lat, place.lon))?.results?.map { r ->
+                r.copy(distanceKm = near?.let { Py.round(Geo.haversineKm(it.lat, it.lon, r.lat, r.lon), 2) })
+            }
+        }
+        val (rows, byScore) = MultiPackSearch.merge(used, rules.dedupeM, limit)
         val cover = answers.map { it.second.outOfCoverage }
         return MultiSearchResponse(
             query = answers.firstOrNull()?.second?.query ?: SearchEngine.capCodePoints(text, maxQueryChars),
             results = rows,
             packsAsked = answers.map { it.first.packId },
             mergedByScore = byScore,
-            houseNumber = answers.firstNotNullOfOrNull { it.second.houseNumber },
+            houseNumber = used.firstNotNullOfOrNull { it.second.houseNumber },
             outOfCoverage = when {
                 cover.isEmpty() || cover.any { it == null } -> null
                 else -> cover.all { it == true }
             },
             ms = Py.round((System.nanoTime() - t0) / 1e6, 2),
-            namedPlace = answers.firstNotNullOfOrNull { it.second.namedPlace },
+            namedPlace = used.firstNotNullOfOrNull { it.second.namedPlace },
+            ownState = used.any { it.second.ownState },
         )
     }
 

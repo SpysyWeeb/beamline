@@ -68,6 +68,97 @@ class MultiPackTest {
         fun needPacks() = TestEnv.need(paFile.isFile && ohFile.isFile, "data/r3-packs/{pa,oh}-search.sqlite missing (track P's first wave)")
     }
 
+    // ---------------------------------------------------------------- the state named after a town
+    private val exampleton = NamedPlace("Exampleton", 41.0, -80.6)
+    private val twoStates = listOf(pack("us-pa", "PA", PA_BOUNDS, null), pack("us-oh", "OH", OH_BOUNDS, null))
+
+    /** Pennsylvania's answer (it read another place of the name) and Ohio's, whose state the text names; what [MultiPackSearch.ofNamedState] makes of them. */
+    private fun namedOhio(vararg ohio: SearchResult, place: NamedPlace? = exampleton, what: String? = "diner", again: List<SearchResult>? = null):
+        Pair<List<Pair<PackInfo, SearchResponse>>, List<Triple<String, String, NamedPlace>>> {
+        val pa = answer(row(1, "Diner of the wrong town", 40.0, -76.0, 9.0).copy(inPlace = true)).copy(namedPlace = NamedPlace("Ohio", 40.0, -76.0))
+        val oh = answer(*ohio).copy(namedPlace = place, ownState = true, what = what)
+        val asked = ArrayList<Triple<String, String, NamedPlace>>()
+        return MultiPackSearch.ofNamedState(twoStates.zip(listOf(pa, oh))) { p, w, at ->
+            asked += Triple(p.packId, w, at)
+            again
+        } to asked
+    }
+
+    @Test
+    fun theNamedStatesRowsAreUsedAloneWhenOneLiesInThePlace() {
+        val near = row(2, "Example Diner", 41.0, -80.6, 1.0).copy(inPlace = true)
+        val far = row(3, "Far Diner", 41.3, -80.6, 1.0).copy(inPlace = false)
+        val (used, asked) = namedOhio(far, near)
+        assertEquals(listOf("us-oh"), used.map { it.first.packId })
+        assertEquals(0, asked.size, "no pack is asked twice")
+        // only the town was typed: the town itself is the answer
+        val town = row(4, "Exampleton", 41.0, -80.6, 1.0, SearchResult.Kind.PLACE)
+        assertEquals(listOf("us-oh"), namedOhio(town, place = null, what = null).first.map { it.first.packId })
+        // no asked pack's state is named: every answer, untouched
+        val plain = twoStates.map { it to answer(near) }
+        assertEquals(plain, MultiPackSearch.ofNamedState(plain) { _, _, _ -> error("asked again") })
+    }
+
+    @Test
+    fun aNearerRowAcrossTheStateLineShowsWhenThePlaceHasNone() {
+        val far = row(3, "Far Diner", 41.3, -80.6, 1.0).copy(inPlace = false)
+        val across = row(5, "Diner across the line", 41.0, -80.5, 1.0)
+        val (used, asked) = namedOhio(far, again = listOf(across))
+        assertEquals(listOf(Triple("us-pa", "diner", exampleton)), asked, "the other pack is asked for the diner, around the place")
+        val (rows, _) = MultiPackSearch.merge(used, 100.0, 10)
+        assertEquals(setOf(3L, 5L), rows.map { it.result.id }.toSet())
+        val place = used.firstNotNullOfOrNull { it.second.namedPlace }
+        assertEquals(exampleton, place, "the named state's place, not the first asked pack's")
+        val shaped = ListRule.shaped(MultiSearchResponse("q", rows.map { it.copy(result = it.result.copy(tier = "category")) },
+            emptyList(), true, null, false, 1.0, place), SearchAppRules.bundled())
+        assertEquals(listOf(5L, 3L), shaped.results.map { it.result.id }, "the nearer one first, measured from the place")
+        assertTrue(ListRule.noneIn(shaped), "None in Exampleton. Nearest shown.")
+        // the state named has no row at all; the other pack cannot be asked again: its own rows, none of them in the place
+        val (left, _) = namedOhio(again = null)
+        assertEquals(listOf<Boolean?>(false), left.flatMap { it.second.results }.map { it.inPlace })
+        assertEquals(exampleton, left.firstNotNullOfOrNull { it.second.namedPlace })
+    }
+
+    /**
+     * A pack that does not know the brand answers with rows that only share a word: the town itself, its city hall. They
+     * score more than a branch some way off, so beside one they would lead the list and say that the town has it. Asked
+     * around the place it answers with guessed spellings, names one letter off, which score more still.
+     */
+    @Test
+    fun rowsThatShareAWordOrAreAGuessGoWhenAnotherPackHasTheThing() {
+        fun listed(used: List<Pair<PackInfo, SearchResponse>>) = ListRule.shaped(MultiSearchResponse("q", MultiPackSearch.merge(used, 100.0, 100).first,
+            emptyList(), true, null, false, 1.0, exampleton), SearchAppRules.bundled())
+        val town = row(4, "Exampleton", 41.0, -80.6, 1.02, SearchResult.Kind.PLACE).copy(inPlace = true, tier = "any_word")
+        val halls = (10L..20L).map { row(it, "Exampleton Hall $it", 41.0, -80.6, 0.85).copy(inPlace = true, tier = "any_word") }
+        val branch = row(5, "Example Mart", 41.0, -80.4, 0.82).copy(tier = "brand")
+        val shown = listed(namedOhio(town, *halls.toTypedArray(), what = "example mart", again = listOf(branch)).first)
+        assertEquals(listOf(5L), shown.results.map { it.result.id })
+        assertTrue(ListRule.noneIn(shown), "None in Exampleton. Nearest shown.")
+        // the other way round: the state named has a branch out of the town, the other pack does not know the brand
+        val own = listed(namedOhio(branch.copy(inPlace = false), what = "example mart", again = listOf(town)).first)
+        assertEquals(listOf(5L), own.results.map { it.result.id })
+        assertTrue(ListRule.noneIn(own))
+        // guessed spellings of the other pack: alone they would lead, and a list no branch leads is cut to its ten best
+        val guesses = listOf("fuzzy", "fuzzy_word", "fuzzy_prefix").flatMapIndexed { i, tier ->
+            (0L..3L).map { row(30 + 4 * i + it, "Exemple Mart $i$it", 41.0, -80.5 + it / 100.0, 1.27).copy(tier = tier) }
+        }
+        val near = branch.copy(score = 1.12, inPlace = false)
+        val led = listed(namedOhio(near, what = "example mart", again = guesses).first)
+        assertEquals(listOf(5L), led.results.map { it.result.id })
+        assertTrue(ListRule.noneIn(led))
+        // the state named has the guess in the town itself: the place meant, misspelled, and its rows are used alone
+        val meant = listed(namedOhio(guesses[0].copy(inPlace = true), what = "example mart", again = listOf(near)).first)
+        assertEquals(listOf(30L), meant.results.map { it.result.id })
+        // no pack has it as a brand or a category: the guess stays beside the names
+        val names = listed(namedOhio(near.copy(tier = "prefix"), what = "example mart", again = listOf(guesses[0])).first)
+        assertEquals(setOf(5L, 30L), names.results.map { it.result.id }.toSet())
+        // the other pack has only a name like it: a place in the town, one word off, is not lost
+        val name = row(6, "Example Mart Hall", 41.0, -80.4, 1.3).copy(tier = "prefix")
+        assertEquals(setOf(6L, 4L), listed(namedOhio(town, what = "example mart", again = listOf(name)).first).results.map { it.result.id }.toSet())
+        // no pack has it: the rows that share a word are all there is
+        assertEquals(setOf(4L, 10L), listed(namedOhio(town, what = "example mart", again = listOf(halls[0])).first).results.map { it.result.id }.toSet())
+    }
+
     // ---------------------------------------------------------------- fingerprint
     @Test
     fun fingerprintOfThisPortEqualsTheBuilders() {

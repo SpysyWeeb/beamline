@@ -64,6 +64,7 @@ TESTS = {
     "packbuilder/search/tests/test_saved_places.py": "",
     "packbuilder/search/tests/test_signals.py": "",
     "packbuilder/search/tests/test_state_table.py": "",
+    "packbuilder/search/tests/test_state_words.py": "",
     "packbuilder/search/tests/test_table_box.py": "",
     "packbuilder/states/tests/test_states.py": "",
     "tools/ci/test_checks_file.py": "yaml",

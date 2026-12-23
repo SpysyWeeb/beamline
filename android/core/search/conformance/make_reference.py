@@ -141,7 +141,7 @@ def search_reference(args, out_dir, fp):
             lat = lon = None
         r = eng.search(q["q"], lat, lon, limit=10)
         rec = {"id": q["id"], "ms": r["ms"], "out_of_coverage": r["out_of_coverage"],
-               "position_ignored": r["position_ignored"], "parse": r["parse"],
+               "position_ignored": r["position_ignored"], "own_state": r["own_state"], "what": r["what"], "parse": r["parse"],
                "results": [{k: x.get(k) for k in ("id", "kind", "title", "subtitle", "category", "type", "lat", "lon",
                                                    "distance_km", "brand_id", "score", "how", "tier", "house_number",
                                                    "street_name", "house_located", "in_place")} for x in r["results"]]}
