@@ -78,8 +78,12 @@ class InstalledSeveralTest {
         tmp.listFiles().orEmpty().forEach { it.deleteRecursively() }
     }
 
+    /**
+     * A library that dies at [point]. Its own first scan is over before [block] runs: one still
+     * waiting for its turn would clean up what the simulated kill leaves behind.
+     */
     private fun crashAt(point: String, block: (InstalledLibrary) -> Unit) {
-        val lib = library()
+        val lib = restart()
         lib.core.faultHook = { if (it == point) throw SimulatedCrash(it) }
         block(lib)
     }
@@ -447,9 +451,9 @@ class InstalledSeveralTest {
         }
     }
 
-    /** A library killed at the [n]th "before-move" (the first comes after the way back is written, before any part moves). */
+    /** As [crashAt], at the [n]th "before-move" (the first comes after the way back is written, before any part moves). */
     private fun killedAtMove(n: Int, block: (InstalledLibrary) -> Unit) {
-        val lib = library()
+        val lib = restart()
         var seen = 0
         lib.core.faultHook = { if (it == "before-move" && ++seen == n) throw SimulatedCrash(it) }
         block(lib)

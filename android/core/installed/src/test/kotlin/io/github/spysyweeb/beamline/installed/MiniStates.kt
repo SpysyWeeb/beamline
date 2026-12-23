@@ -85,7 +85,8 @@ object MiniStates {
      * A format-3 pack of the mini state [state] ("pa", "oh" or "wv"); [version] its pack_version, [salt]
      * changes the bytes (a newer build), [searchFp] / [manifestVersion] for the refusal tests;
      * [build] the routing graph build, [routingState] the state its routing.json names (and whose
-     * tiles it holds), [packId] its pack_id.
+     * tiles it holds), [packId] its pack_id, [replaced] part files with other bytes (by file name;
+     * the manifest describes them).
      */
     fun pack(
         state: String,
@@ -97,6 +98,7 @@ object MiniStates {
         build: String = BUILD,
         routingState: String = state,
         packId: String = "us-$state",
+        replaced: Map<String, ByteArray> = emptyMap(),
     ): Pack {
         val tiles = STATES.getValue(routingState).tiles.associateWith { tile(it, if (it == "2/000/752/000.gph") 0 else salt) }
         routingTmp.mkdirs()
@@ -127,7 +129,7 @@ object MiniStates {
             "routing.json" to index,
             "search.sqlite" to sqlite(8192, salt),
             "addresses.sqlite" to sqlite(16384, salt + 1),
-        )
+        ) + replaced
         val usps = state.uppercase()
         val bounds = STATES.getValue(state).bounds
         fun part(file: String, extra: Map<String, Any>, credit: String = OSM): JsonObject {

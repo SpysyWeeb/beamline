@@ -116,6 +116,52 @@ class PackRulesTest {
     }
 
     @Test
+    fun `several states leave in one rewrite of the tile set`() {
+        val a = File(tmp, "a")
+        val pPa = MiniPacks.write(a, "pa", "B1", bytes(pa))
+        val m = device()
+        m.install(listOf(pPa, MiniPacks.write(a, "oh", "B1", bytes(oh)), MiniPacks.write(a, "wv", "B1", bytes(wv))))
+        File(m.deviceDir, "packs/wv.json").writeText("{") // one of them cannot be read any more
+        var written = 0
+        m.faultHook = { if (it == "tileset-written") written++ }
+        val u = m.uninstall(setOf("oh", "wv"))
+        assertEquals(1, written)
+        assertEquals(setOf("oh", "wv"), u.uninstalled)
+        assertEquals(1, u.tilesRemoved, "Ohio's own tile")
+        assertEquals(2, u.tilesKeptShared, "the border tile and the level-0 tile stay for Pennsylvania")
+        assertEquals(setOf("pa"), m.installed().keys)
+        assertEquals(emptyList<String>(), m.unreadable())
+        assertEquals(expected(pPa), tileSet(m))
+        // a state that is not installed refuses the whole call
+        assertThrows(PackException::class.java) { m.uninstall(setOf("pa", "oh")) }
+        assertEquals(setOf("pa"), m.installed().keys)
+    }
+
+    @Test
+    fun `a state given up makes room for another build and stays for the same one`() {
+        val a = File(tmp, "a")
+        val pPa = MiniPacks.write(a, "pa", "B1", bytes(pa))
+        val pOh = MiniPacks.write(a, "oh", "B1", bytes(oh))
+        val pWv = MiniPacks.write(a, "wv", "B1", bytes(wv))
+        val m = device()
+        m.install(listOf(pPa, pOh))
+        m.install(listOf(pWv), giveUp = setOf("oh"))
+        assertEquals(expected(pPa, pOh, pWv), tileSet(m), "the same build: nothing is given up")
+        // another build: Ohio goes, but a state that is not given up still refuses the change
+        val b = File(tmp, "b")
+        val paB = MiniPacks.write(b, "pa", "B2", bytes(pa, mapOf("2/000/752/002.gph" to 3)))
+        val wvB = MiniPacks.write(b, "wv", "B2", bytes(wv))
+        val before = RoutingPackManager.sha256(m.tileSet)
+        val e = assertThrows(PackException::class.java) { m.install(listOf(wvB), giveUp = setOf("oh")) }
+        assertEquals(PackException.Kind.GRAPH_BUILD, e.kind)
+        assertEquals(before, RoutingPackManager.sha256(m.tileSet))
+        assertEquals(setOf("oh", "pa", "wv"), m.installed().keys)
+        m.install(listOf(paB, wvB), giveUp = setOf("oh"))
+        assertEquals(setOf("pa", "wv"), m.installed().keys)
+        assertEquals(expected(paB, wvB), tileSet(m))
+    }
+
+    @Test
     fun `refusals carry their kind`() {
         val m = RoutingPackManager(File(tmp, "device"), "3.9.1", freeSpace = { 1L })
         val e = assertThrows(PackException::class.java) { m.install(listOf(MiniPacks.write(File(tmp, "a"), "pa", "B1", bytes(pa)))) }

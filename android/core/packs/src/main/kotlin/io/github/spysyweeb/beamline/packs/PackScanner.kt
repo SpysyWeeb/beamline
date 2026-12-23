@@ -3,6 +3,7 @@ package io.github.spysyweeb.beamline.packs
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import java.io.File
+import java.io.IOException
 
 /**
  * Written by the installer into the pack folder once every part's size and SHA-256 matched the
@@ -48,7 +49,7 @@ data class InstallRecord(
     }
 }
 
-/** A pack folder whose manifest was read and whose parts passed the cheap checks. */
+/** A pack folder whose manifest was read and whose parts passed the cheap checks, but for [partProblems]. */
 data class InstalledPack(
     val dir: File,
     val manifest: PackManifest,
@@ -56,6 +57,8 @@ data class InstalledPack(
     val install: InstallRecord?,
     /** Bytes of all files in the folder. */
     val bytesOnDisk: Long,
+    /** The search and address files that failed the cheap checks: part name -> what is wrong ("search part search.sqlite: missing"). */
+    val partProblems: Map<String, String>,
 ) {
     val id: String get() = manifest.packId
 
@@ -78,7 +81,9 @@ data class ScanResult(val packs: List<InstalledPack>, val problems: List<PackPro
  *
  * Checks are cheap enough to run on every app resume (no hashing; checksums are checked once, at
  * install): manifest fields, versions against [readers], bounds, every part present with the size
- * the manifest gives, and a header check per part format (PMTiles, tar, SQLite).
+ * the manifest gives, and a header check per part format (PMTiles, tar, SQLite). A search or address
+ * file that fails its check costs only the search ([InstalledPack.partProblems]); any other failure
+ * refuses the pack.
  */
 class PackScanner(private val root: File, private val readers: Readers) {
 
@@ -113,6 +118,12 @@ class PackScanner(private val root: File, private val readers: Readers) {
         Read.Bad("cannot read the pack (${e::class.simpleName})")
     }
 
+    /** Why the staged pack in [dir] must not be installed: what [read] refuses it for, or a damaged search or address file. */
+    fun installProblem(dir: File): String? = when (val r = read(dir)) {
+        is Read.Bad -> r.reason
+        is Read.Ok -> r.pack.partProblems.values.firstOrNull()
+    }
+
     private fun readUnchecked(dir: File): Read {
         val manifestFile = File(dir, PackManifest.FILE_NAME)
         if (!manifestFile.isFile) return Read.Bad("no ${PackManifest.FILE_NAME}")
@@ -128,12 +139,20 @@ class PackScanner(private val root: File, private val readers: Readers) {
         }
         // Skipped optional parts and the merged routing tar are, by the record, not in the folder.
         val absent = record?.absentParts(m).orEmpty()
+        val partProblems = LinkedHashMap<String, String>()
         for ((name, part) in m.allParts) {
             if (name in absent) continue
-            PartHeaders.problem(File(dir, part.file), part.format, part.bytes)?.let { return Read.Bad("$name part ${part.file}: $it") }
+            val searchOnly = name == PackManifest.SEARCH || name == PackManifest.ADDRESSES
+            val problem = try {
+                PartHeaders.problem(File(dir, part.file), part.format, part.bytes)
+            } catch (e: IOException) {
+                if (searchOnly) "cannot be read (${e::class.simpleName})" else throw e
+            } ?: continue
+            val reason = "$name part ${part.file}: $problem"
+            if (searchOnly) partProblems[name] = reason else return Read.Bad(reason)
         }
         val bytes = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
-        return Read.Ok(InstalledPack(dir, m, record, bytes))
+        return Read.Ok(InstalledPack(dir, m, record, bytes, partProblems))
     }
 
     companion object {

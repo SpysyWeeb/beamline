@@ -247,10 +247,7 @@ class PackInstaller(
         writing(InstallRecord.FILE_NAME) {
             File(staging, InstallRecord.FILE_NAME).writeText(InstallRecord.encode(record), Charsets.UTF_8)
         }
-        when (val r = scanner.read(staging)) {
-            is PackScanner.Read.Bad -> throw InstallException("${m.name}: ${r.reason}")
-            is PackScanner.Read.Ok -> Unit
-        }
+        scanner.installProblem(staging)?.let { throw InstallException("${m.name}: $it") }
         // Other folders holding the same pack (e.g. copied with adb under another name) are replaced too.
         val replaced = scanner.scan().packs.filter { it.id == m.packId }.map { it.dir } + File(root, m.packId)
         val aside = mutableListOf<Pair<File, File>>()

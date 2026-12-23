@@ -74,11 +74,16 @@ internal class SimulatedCrash(val point: String) : Error("simulated crash at $po
  * undone; while a change of the routing set is still pending nothing is touched.
  * [cleanUp] (every refresh and before every change) settles every staging that way; it restores a
  * pack moved aside for an update when nothing replaced it; it finishes a removal (`.removing-*`:
- * routing uninstalled, folder deleted); and it uninstalls routing states no installed pack (or
- * staged install being rolled forward) owns. So the merged set's states are always the installed
- * packs whose record says routing_merged (docs/architecture.md 2.11), once every repair is done. A
- * roll forward that fails keeps its staging folder (it owns its routing state) and is tried again
- * by the next [cleanUp]; what could not be repaired is listed in [InstalledSet.issues].
+ * routing uninstalled, folder deleted); and it uninstalls the routing states no folder owns any
+ * more, all in one rewrite of the set. A pack folder (or a staged install being rolled forward)
+ * owns the state whose road list it holds ([ownedStates]), whatever else in it is damaged: roads
+ * only come back with a new download. A roll forward that fails keeps its staging folder and is
+ * tried again by the next [cleanUp]; what could not be repaired is listed in [InstalledSet.issues].
+ *
+ * Damage. A search or address file that fails its quick check switches off that part alone: the
+ * state stays listed with its map and its roads, and an issue says to install it again. A pack
+ * folder the scanner refuses is listed as an issue only; its roads stay in the set until states of
+ * another road build arrive ([unlistedStates]).
  *
  * While changes are held (a trip, 2.2 rule 4) nothing changes under the trip: a [refresh] changes no
  * file and publishes no new generation (only the very first scan is published); a repair it found
@@ -252,8 +257,7 @@ internal class InstalledCore(
     private fun view(): View {
         packsDir.mkdirs()
         val scan = scanner.scan()
-        val issues = scan.problems.map { PackIssue(it.folder, it.reason) }.toMutableList()
-        issues += repairIssues.map { (folder, why) -> PackIssue(folder, why) }
+        val issues = repairIssues.map { (folder, why) -> PackIssue(folder, why) }.toMutableList()
         // A routing folder that cannot be read at all must not stop the scan: the packs are listed
         // without a routing set, and the issue says why.
         val routingStates = try {
@@ -262,13 +266,21 @@ internal class InstalledCore(
             issues += PackIssue(ROUTING_ISSUE, "the route planner's files cannot be read (${e::class.simpleName})")
             emptyMap()
         }
+        for (p in scan.problems) {
+            issues += PackIssue(p.folder, p.reason)
+            val dir = File(packsDir, p.folder)
+            if (readRecord(dir)?.routingMerged == true && ownedStates(listOf(dir), routingStates).isEmpty()) issues += PackIssue(p.folder, NOT_IN_SET)
+        }
         val packs = mutableListOf<PackInfo>()
         val inSet = mutableListOf<Pair<InstalledPack, RoutingPackManifest>>()
         for (p in scan.packs) {
             val rm = routingIndexOf(p.dir, p.manifest)
             val merged = p.install?.routingMerged == true && rm != null && routingStates[rm.state]?.text == rm.text
             if (p.install?.routingMerged == true && !merged) {
-                issues += PackIssue(p.dir.name, "its routing tiles are not in the routing set: install the state again")
+                issues += PackIssue(p.dir.name, NOT_IN_SET)
+            }
+            for (part in p.partProblems.keys) {
+                issues += PackIssue(p.dir.name, "$part part ${p.manifest.allParts.getValue(part).file}: $INSTALL_AGAIN")
             }
             if (merged && rm != null) inSet += p to rm
             packs += info(p, merged)
@@ -290,9 +302,11 @@ internal class InstalledCore(
         val search = m.search
         val searchProblem = when {
             search == null -> null
-            else -> readers.partProblem(m, PackManifest.SEARCH)?.let { "search part is $it" } ?: searchKeyProblem(m)
+            else -> p.partProblems[PackManifest.SEARCH] ?: readers.partProblem(m, PackManifest.SEARCH)?.let { "search part is $it" } ?: searchKeyProblem(m)
         }
-        val addresses = m.addresses?.takeIf { PackManifest.ADDRESSES !in absent && readers.partProblem(m, PackManifest.ADDRESSES) == null }
+        val addresses = m.addresses?.takeIf {
+            PackManifest.ADDRESSES !in absent && PackManifest.ADDRESSES !in p.partProblems && readers.partProblem(m, PackManifest.ADDRESSES) == null
+        }
         return PackInfo(
             packId = m.packId,
             name = m.name,
@@ -361,7 +375,7 @@ internal class InstalledCore(
     private fun cleanUp() {
         packsDir.mkdirs()
         repairIssues.clear()
-        settle(packsDir.listFiles { f -> f.isDirectory && f.name.startsWith(STAGING) }.orEmpty().sortedBy { it.name })
+        settle(stagings())
         for (f in packsDir.listFiles { x -> x.isDirectory && x.name.startsWith(OLD) }.orEmpty()) {
             val folder = f.name.removePrefix(OLD).substringBeforeLast('-')
             val target = File(packsDir, folder)
@@ -443,49 +457,73 @@ internal class InstalledCore(
         staging.deleteRecursively()
     }
 
+    private fun stagings(): List<File> = packsDir.listFiles { f -> f.isDirectory && f.name.startsWith(STAGING) }.orEmpty().sortedBy { it.name }
+
     /**
-     * The routing states no installed pack owns: neither an installed pack whose record says
-     * routing_merged nor a staged install kept for its roll forward; and every state whose manifest
-     * cannot be read. Call under [files].
+     * The states of [inSet] (the routing set) that one of [folders] owns: a file of the folder is, to
+     * the letter, the set's road list of that state (the pack's routing index). Neither the manifest
+     * nor the record is asked, so damage to any other file never costs a state its roads. Only the
+     * manifest says how that file is called, so every file as long as the list is compared.
      */
-    private fun orphanStates(): Set<String> {
-        val owned = scanner.scan().packs.filter { it.install?.routingMerged == true }
-            .mapNotNull { p -> routingIndexOf(p.dir, p.manifest)?.state }.toMutableSet()
-        packsDir.listFiles { f -> f.isDirectory && f.name.startsWith(STAGING) }.orEmpty().forEach { f ->
-            committedStage(f)?.let { (m, _) -> routingIndexOf(f, m)?.state?.let(owned::add) }
-        }
-        return (routing.installed().keys - owned) + routing.unreadable()
+    private fun ownedStates(folders: List<File>, inSet: Map<String, RoutingPackManifest>): Set<String> {
+        val files = folders.flatMap { dir -> dir.listFiles { f -> f.isFile }.orEmpty().toList() }.groupBy { it.length() }
+        return inSet.filterValues { m ->
+            val list = m.text.toByteArray(Charsets.UTF_8)
+            files[list.size.toLong()].orEmpty().any { f -> runCatching { f.readBytes().contentEquals(list) }.getOrDefault(false) }
+        }.keys
     }
 
     /**
-     * Routing states no installed pack owns (a removal or a new install cut short, a pack folder
-     * that no longer passes its checks, a damaged state manifest) leave the merged set, so its states
-     * are exactly the installed packs whose record says routing_merged (docs/architecture.md 2.11).
-     * Never throws: a state that cannot be uninstalled (not enough free space to rewrite the set)
-     * stays, is listed in [repairIssues] and is tried again by the next [cleanUp]. Returns the
+     * The routing states no folder owns: neither a pack folder, usable or not, nor a staged install
+     * kept for its roll forward; and every state whose manifest in the set cannot be read. Call under
+     * [files].
+     */
+    private fun orphanStates(): Set<String> {
+        val inSet = routing.installed()
+        val packFolders = packsDir.listFiles { f -> f.isDirectory && !f.name.startsWith(".") }.orEmpty()
+        return inSet.keys - ownedStates(stagings() + packFolders, inSet) + routing.unreadable()
+    }
+
+    /**
+     * The routing states of no listed pack: a folder the scanner refuses owns them. Neither a screen
+     * nor the downloads' road-build rule knows them, so they must not stop states of another road
+     * build: a merge of such states gives them up. A staged install kept for its roll forward keeps
+     * its roads. Call under [files].
+     */
+    private fun unlistedStates(): Set<String> {
+        val inSet = routing.installed()
+        val listed = scanner.scan().packs.filter { it.install?.routingMerged == true }.map { it.dir }
+        return inSet.keys - ownedStates(stagings() + listed, inSet)
+    }
+
+    /**
+     * Routing states no folder owns (a removal or a new install cut short, a pack folder that is
+     * gone or lost its road list, a damaged state manifest) leave the merged set, all in one rewrite.
+     * Never throws: when they cannot be uninstalled (not enough free space to rewrite the set) they
+     * stay, are listed in [repairIssues] and are tried again by the next [cleanUp]. Returns the
      * states left. Call under [files].
      */
-    private fun uninstallOrphans(): List<String> {
-        val left = mutableListOf<String>()
+    private fun uninstallOrphans(): Set<String> {
         val orphans = try {
             orphanStates()
         } catch (e: Exception) {
-            return left
+            return emptySet()
         }
-        for (state in orphans.sorted()) {
-            try {
-                routing.uninstall(state)
-                repairIssues.remove("$ROUTING_ISSUE/$state")
-            } catch (e: Exception) {
-                left += state
+        if (orphans.isEmpty()) return orphans
+        try {
+            routing.uninstall(orphans)
+        } catch (e: Exception) {
+            for (state in orphans) {
                 repairIssues["$ROUTING_ISSUE/$state"] = when ((e as? PackException)?.kind) {
                     PackException.Kind.NO_SPACE ->
                         "the roads of ${state.uppercase()} stay in the route planner until there is enough free space to remove them"
                     else -> "the roads of ${state.uppercase()} could not be removed from the route planner (${e::class.simpleName})"
                 }
             }
+            return orphans
         }
-        return left
+        for (state in orphans) repairIssues.remove("$ROUTING_ISSUE/$state")
+        return emptySet()
     }
 
     /**
@@ -911,7 +949,7 @@ internal class InstalledCore(
         var merged = false
         var finished = 0
         try {
-            routing.install(sources)
+            routing.install(sources, giveUp = unlistedStates())
             // a returned merge has applied its commit
             merged = true
             faultHook("routing-committed")
@@ -962,10 +1000,7 @@ internal class InstalledCore(
     private fun checkStaged(stage: Stage, record: InstallRecord): PackSource {
         val m = stage.m
         writeRecord(stage.dir, record)
-        when (val r = scanner.read(stage.dir)) {
-            is PackScanner.Read.Bad -> throw InstallFailure("${m.name}: ${r.reason}")
-            is PackScanner.Read.Ok -> Unit
-        }
+        scanner.installProblem(stage.dir)?.let { throw InstallFailure("${m.name}: $it") }
         val routingPart = m.routing ?: throw InstallFailure("${m.name}: the pack has no routing part")
         val index = routingIndexOf(stage.dir, m) ?: throw InstallFailure("${m.name}: its routing index (routing.json) cannot be read")
         if (index.tarBytes != routingPart.bytes || !index.tarSha256.equals(routingPart.sha256, ignoreCase = true)) {
@@ -1065,9 +1100,9 @@ internal class InstalledCore(
         val aside = File(packsDir, "$REMOVING${dir.name}-${System.nanoTime()}")
         if (!dir.renameTo(aside)) return "The state could not be removed: its folder is in use."
         faultHook("removal-aside")
-        // The removed pack's routing state (and any other no pack owns, e.g. of a folder that
-        // failed its checks) leaves the merged set. Rewriting the set needs the remaining set's
-        // size free beside it, which a full phone may not have until the folder below is gone.
+        // The removed pack's routing state (and any other no folder owns) leaves the merged set.
+        // Rewriting the set needs the remaining set's size free beside it, which a full phone may
+        // not have until the folder below is gone.
         val left = uninstallOrphans()
         publishScan(changed = true)
         // after the generation that no longer shows the pack (2.2 rule 5)
@@ -1217,6 +1252,10 @@ internal class InstalledCore(
 
         /** [PackIssue.folder] of an issue of the merged routing set ("routing", "routing/<state>"). */
         const val ROUTING_ISSUE = "routing"
+
+        /** How an issue says that only a new download brings back what is missing. */
+        const val INSTALL_AGAIN = "install the state again"
+        const val NOT_IN_SET = "its routing tiles are not in the routing set: $INSTALL_AGAIN"
         const val BUFFER = 1 shl 20
         const val MAX_MANIFEST = 1L shl 20
 

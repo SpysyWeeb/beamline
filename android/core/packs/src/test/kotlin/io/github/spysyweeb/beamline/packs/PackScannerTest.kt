@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
@@ -146,19 +147,57 @@ class PackScannerTest {
         // A copy cut short: the size differs from the manifest.
         TestPacks.write(root, "short-copy")
         File(root, "short-copy/map.pmtiles").writeBytes(good.copyOf(100))
-        // The routing tar and the search file get their own header checks.
+        // The routing tar gets its own header check.
         TestPacks.write(root, "routing-not-tar").also { File(it, "routing.tar").writeBytes(ByteArray(TestPacks.routingTar().size)) }
-        TestPacks.write(root, "search-not-sqlite").also { File(it, "search.sqlite").writeBytes(ByteArray(4096) { 1 }) }
 
         val r = scan()
         assertTrue(r.isEmpty, "accepted: ${r.packs.map { it.dir.name }}")
         val reasons = r.problems.associate { it.folder to it.reason }
-        assertEquals(maps.keys + setOf("short-copy", "routing-not-tar", "search-not-sqlite"), reasons.keys)
+        assertEquals(maps.keys + setOf("short-copy", "routing-not-tar"), reasons.keys)
         maps.keys.forEach { assertTrue(reasons[it]!!.startsWith("map part map.pmtiles: "), reasons[it]) }
         assertTrue(reasons["short-copy"]!!.contains("copy not finished"), reasons["short-copy"])
         assertTrue(reasons["garbage"]!!.contains("not a PMTiles file"), reasons["garbage"])
         assertTrue(reasons["tiles-past-end"]!!.contains("cut short"), reasons["tiles-past-end"])
         assertEquals("routing part routing.tar: not a tar file", reasons["routing-not-tar"])
-        assertEquals("search part search.sqlite: not a SQLite file", reasons["search-not-sqlite"])
+    }
+
+    /** Only search reads these two files: a damaged one leaves the pack in use and is named beside it. */
+    @Test
+    fun `a broken search or address file is a problem of that part, not of the pack`() {
+        TestPacks.write(root, "a-whole")
+        TestPacks.write(root, "b-no-search").also { assertTrue(File(it, "search.sqlite").delete()) }
+        TestPacks.write(root, "c-search-not-sqlite").also { File(it, "search.sqlite").writeBytes(ByteArray(4096) { 1 }) }
+        TestPacks.write(root, "d-search-cut-short").also { File(it, "search.sqlite").writeBytes(TestPacks.sqlite().copyOf(1000)) }
+        TestPacks.write(root, "e-no-addresses").also { assertTrue(File(it, "addresses.sqlite").delete()) }
+        TestPacks.write(root, "f-neither").also { d -> listOf("search.sqlite", "addresses.sqlite").forEach { assertTrue(File(d, it).delete()) } }
+
+        val r = scan()
+        assertEquals(emptyList<PackProblem>(), r.problems)
+        assertEquals(
+            mapOf(
+                "a-whole" to emptyMap(),
+                "b-no-search" to mapOf("search" to "search part search.sqlite: missing"),
+                "c-search-not-sqlite" to mapOf("search" to "search part search.sqlite: not a SQLite file"),
+                "d-search-cut-short" to
+                    mapOf("search" to "search part search.sqlite: file has 1000 bytes, the manifest says 4096 (copy not finished?)"),
+                "e-no-addresses" to mapOf("addresses" to "addresses part addresses.sqlite: missing"),
+                "f-neither" to mapOf(
+                    "search" to "search part search.sqlite: missing", "addresses" to "addresses part addresses.sqlite: missing",
+                ),
+            ),
+            r.packs.associate { it.dir.name to it.partProblems },
+        )
+    }
+
+    /** Damaged storage can also fail the read itself. */
+    @Test
+    fun `a search file that cannot be read is a problem of that part, a map that cannot be read refuses the pack`() {
+        val search = File(TestPacks.write(root, "no-reading-search"), "search.sqlite")
+        val map = File(TestPacks.write(root, "no-reading-map"), "map.pmtiles")
+        for (f in listOf(search, map)) f.setReadable(false)
+        assumeFalse(search.canRead() || map.canRead(), "this system lets the test read every file")
+        val r = scan()
+        assertEquals(mapOf("search" to "search part search.sqlite: cannot be read (FileNotFoundException)"), r.packs.single().partProblems)
+        assertEquals(listOf(PackProblem("no-reading-map", "cannot read the pack (FileNotFoundException)")), r.problems)
     }
 }

@@ -2,6 +2,7 @@ package io.github.spysyweeb.beamline.feature.states.model
 
 import io.github.spysyweeb.beamline.api.data.InstalledSet
 import io.github.spysyweeb.beamline.api.data.PackInfo
+import io.github.spysyweeb.beamline.api.data.PackIssue
 import io.github.spysyweeb.beamline.api.data.RoutingSet
 import io.github.spysyweeb.beamline.api.model.Bounds
 import io.github.spysyweeb.beamline.download.CatalogPack
@@ -59,6 +60,25 @@ class StartChoiceTest {
         val own = listOf(entry("us-pa", "PA", "Pennsylvania", build = "P"), entry("us-oh", "OH", "Ohio", build = "P"))
         assertEquals(StartChoice.Several(listOf(PackChoice(own[1], JobKind.UPDATE, false), PackChoice(own[0], JobKind.UPDATE, true))),
             choice(SheetKind.UPDATE_ALL, own, phone(ohOn, paOn)))
+    }
+
+    /** The file of Ohio's house numbers is damaged: the driver did not leave them out, so every update brings them back. */
+    @Test
+    fun anUpdateBringsDamagedHouseNumbersBack() {
+        val ohNone = ohOn.copy(addressesSkipped = false)
+        val damaged = phone(ohNone, paOn).copy(issues = listOf(PackIssue("us-oh", "addresses part addresses.sqlite: install the state again")))
+        assertEquals(StartChoice.Several(listOf(PackChoice(oh, JobKind.UPDATE, true), PackChoice(pa, JobKind.UPDATE, true))), choice(SheetKind.UPDATE_ALL, listOf(pa, oh), damaged))
+        assertEquals(StartChoice.Several(listOf(PackChoice(ny, JobKind.INSTALL, false), PackChoice(oh, JobKind.UPDATE, true), PackChoice(pa, JobKind.UPDATE, true))),
+            choice(SheetKind.STATE, listOf(pa, oh, ny), damaged, selected = "NY"), "a state added with updates")
+        assertEquals(StartChoice.One(oh, JobKind.UPDATE, true), choice(SheetKind.UPDATE, listOf(oh), damaged.copy(packs = listOf(ohNone)), selected = "OH"))
+        assertEquals(StartChoice.One(oh, JobKind.UPDATE, false),
+            choice(SheetKind.UPDATE, listOf(oh), damaged.copy(packs = listOf(ohNone)), selected = "OH", sheetAddresses = false), "the box's choice")
+
+        // no damage: a pack built without them. Damage of another file: they stay left out.
+        val without = StartChoice.Several(listOf(PackChoice(oh, JobKind.UPDATE, false), PackChoice(pa, JobKind.UPDATE, true)))
+        assertEquals(without, choice(SheetKind.UPDATE_ALL, listOf(pa, oh), phone(ohNone, paOn)))
+        assertEquals(without, choice(SheetKind.UPDATE_ALL, listOf(pa, oh), phone(ohOn, paOn).copy(issues = listOf(PackIssue("us-oh", "search part search.sqlite: install the state again")))))
+        assertEquals(without, choice(SheetKind.UPDATE_ALL, listOf(pa, oh), phone(ohNone, paOn).copy(issues = listOf(PackIssue("us-pa", "x")))), "another state's damage")
     }
 
     @Test

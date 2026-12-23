@@ -84,6 +84,17 @@ class PackInstallerTest {
         assertEquals(emptyList<String>(), contents())
     }
 
+    /** The checksums match, so only the quick check of the staged parts can tell. */
+    @Test
+    fun `a pack whose search or address file is no database is refused`() {
+        for ((part, file) in listOf("search" to "search.sqlite", "addresses" to "addresses.sqlite")) {
+            val files = TestPacks.partFiles() + (file to ByteArray(4096) { 1 })
+            val e = assertThrows<InstallException> { installer.install(TestPacks.archiveSource(TestPacks.archive(files))) }
+            assertEquals("Pennsylvania: $part part $file: not a SQLite file", e.message)
+            assertEquals(emptyList<String>(), contents())
+        }
+    }
+
     @Test
     fun `a pack this app cannot read is refused before anything is copied`() {
         val files = TestPacks.partFiles()

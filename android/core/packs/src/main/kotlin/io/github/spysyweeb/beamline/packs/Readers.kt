@@ -6,7 +6,8 @@ package io.github.spysyweeb.beamline.packs
  * A pack is refused ([problem]) when its manifest version is not [maxManifestVersion], when a
  * required part is missing, or when the map, routing or routing index part has a format or version
  * this app cannot read. The search and addresses parts are judged on their own ([partProblem]): a
- * pack whose search part the app cannot read keeps its map and routing.
+ * pack whose search part the app cannot read keeps its map and routing, as does one whose search
+ * file is damaged ([InstalledPack.partProblems]).
  *
  * The map reader comes from the style that ships in the app: the style is written for one tile
  * schema and one major version of it (assets/rules/map-compose.json).

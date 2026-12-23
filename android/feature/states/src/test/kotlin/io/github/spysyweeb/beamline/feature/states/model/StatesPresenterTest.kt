@@ -3,6 +3,7 @@ package io.github.spysyweeb.beamline.feature.states.model
 import io.github.spysyweeb.beamline.api.data.InstallStep
 import io.github.spysyweeb.beamline.api.data.InstalledSet
 import io.github.spysyweeb.beamline.api.data.PackInfo
+import io.github.spysyweeb.beamline.api.data.PackIssue
 import io.github.spysyweeb.beamline.api.model.Bounds
 import io.github.spysyweeb.beamline.download.Catalog
 import io.github.spysyweeb.beamline.download.CatalogLicence
@@ -416,6 +417,95 @@ class StatesPresenterTest {
         assertEquals("To add house numbers, remove Pennsylvania and download it again.", oldVersion.note)
         val copied = StatesPresenter.present(input(mode = StatesMode.MANAGE, installed = InstalledSet(scanned = true, packs = listOf(installedPa(verified = false))))).onPhone.single()
         assertTrue(copied.note!!.contains("copied outside the app, not checked"))
+    }
+
+    /** The installer keeps such a state in the set (map and roads work): here it is removed, updated or downloaded again. */
+    @Test
+    fun aStateWithADamagedSearchOrAddressFileIsListedLikeAnyOther() {
+        val damaged = listOf(installedPa().copy(searchFile = null, searchProblem = "search part search.sqlite: missing"), installedPa(addresses = null))
+        for (pack in damaged) {
+            val shown = StatesPresenter.present(input(mode = StatesMode.MANAGE, installed = InstalledSet(scanned = true, packs = listOf(pack))))
+            val remove = shown.onPhone.single().actions.single()
+            assertEquals(StatesEvent.Remove("us-pa"), remove.event)
+            assertTrue(remove.enabled)
+            assertFalse(shown.available.any { it.code == "PA" })
+            val older = StatesPresenter.present(input(mode = StatesMode.MANAGE, installed = InstalledSet(scanned = true, packs = listOf(pack.copy(packVersion = 1)))))
+            assertEquals(listOf("Update", "Remove"), older.onPhone.single().actions.map { it.label })
+        }
+        val removed = StatesPresenter.present(input(mode = StatesMode.MANAGE))
+        assertTrue(removed.available.any { it.code == "PA" }, "once removed it is offered for download again")
+    }
+
+    /**
+     * A damaged map, manifest or install record: the installer lists such a state among its issues only, but its folder
+     * and its roads are still on the phone. Here it can be removed, whatever is known of the list of states.
+     */
+    @Test
+    fun aStateTheInstallerCannotUseIsListedWithRemove() {
+        val why = "map part map.pmtiles: not a PMTiles file"
+        val ohio = InstalledSet(scanned = true, packs = listOf(installedPa()), issues = listOf(PackIssue("us-oh", why)))
+        for (list in listOf(catalog(pa(), pa(id = "us-oh", state = "OH", name = "Ohio")), CatalogState.Off, CatalogState.Loading(null), CatalogState.Failed(CatalogProblem.NO_NETWORK, null))) {
+            val ui = StatesPresenter.present(input(catalog = list, mode = StatesMode.MANAGE, installed = ohio))
+            assertEquals(listOf("Ohio", "Pennsylvania"), ui.onPhone.map { it.name }, "$list")
+            val row = ui.onPhone.first()
+            assertEquals(listOf("OH", null, why, why), listOf(row.code, row.line, row.note, row.stateDescription))
+            assertEquals(listOf(Action("Remove", StatesEvent.Remove("us-oh"), destructive = true)), row.actions)
+            val keys = listEntries(ui, withMap = true).map { it.key }
+            assertEquals(keys.distinct(), keys, "a list with one key twice cannot be drawn")
+        }
+        val shown = StatesPresenter.present(input(mode = StatesMode.MANAGE, installed = ohio))
+        assertEquals("579 MB download · data from Nov 14, 2026", shown.available.single { it.code == "OH" }.line, "and it can be downloaded again")
+        assertEquals(StateStatus.AVAILABLE, shown.mapStatus["OH"])
+
+        // alone on the phone, several reasons, the search
+        val alone = InstalledSet(scanned = true, issues = listOf(PackIssue("us-oh", why), PackIssue("us-oh", "its roads are gone")))
+        val only = StatesPresenter.present(input(mode = StatesMode.MANAGE, installed = alone))
+        assertEquals("On this phone", only.onPhoneTitle)
+        assertEquals("$why\nits roads are gone", only.onPhone.single().note)
+        assertEquals(listOf("OH"), StatesPresenter.present(input(mode = StatesMode.MANAGE, installed = ohio, query = "ohi")).onPhone.map { it.code })
+        assertEquals(listOf("PA"), StatesPresenter.present(input(mode = StatesMode.MANAGE, installed = ohio, query = "penn")).onPhone.map { it.code })
+        assertTrue(StatesPresenter.present(input(installed = ohio)).onPhone.isEmpty(), "the first run has no such section")
+
+        // issues that are not a refused state's: a state that is listed, the road file, an install to be finished, another folder
+        val others = listOf("us-pa", "routing", "routing/oh", ".staging-us-ma-1", "copy-of-us-oh").map { PackIssue(it, "x") }
+        assertEquals(listOf("PA"), StatesPresenter.present(input(mode = StatesMode.MANAGE, installed = ohio.copy(issues = others))).onPhone.map { it.code })
+    }
+
+    @Test
+    fun removingAStateTheInstallerCannotUse() {
+        val ohio = InstalledSet(scanned = true, packs = listOf(installedPa()), issues = listOf(PackIssue("us-oh", "no manifest.json")))
+        val base = input(mode = StatesMode.MANAGE, installed = ohio)
+        val dialog = StatesPresenter.present(base.copy(dialog = Dialog.Remove("us-oh"))).dialog!!
+        assertEquals("Remove Ohio?", dialog.title)
+        assertEquals("Its maps, directions and search are deleted from this phone. You can download it again.", dialog.text)
+        assertEquals(StatesEvent.ConfirmRemove("us-oh"), dialog.confirm.event)
+        val failed = StatesPresenter.present(base.copy(removeProblem = "us-oh" to "files are in use"))
+        assertEquals("Couldn't remove Ohio. Nothing was changed.", failed.readyBanner!!.text)
+
+        val trip = StatesPresenter.present(input(mode = StatesMode.MANAGE, installed = ohio.copy(changesHeldBy = "Not while guiding"))).onPhone.first()
+        assertFalse(trip.actions.single().enabled)
+        assertEquals("no manifest.json\nYou can't remove a state during a trip.", trip.note)
+        // while it is downloaded again (paused for lack of space, say) Remove stays: it makes room
+        val again = job(JobPhase.PAUSED, pause = PauseReason.NO_SPACE).copy(packId = "us-oh", name = "Ohio", state = "OH")
+        val ui = StatesPresenter.present(input(mode = StatesMode.MANAGE, installed = ohio, job = again))
+        assertTrue(ui.onPhone.first().actions.single().enabled)
+        assertEquals("Paused · 41 %", ui.available.single { it.code == "OH" }.line)
+    }
+
+    /** A damaged house-number file (the pack shows none, the driver did not leave them out, the installer has an issue) comes back with an update. */
+    @Test
+    fun anUpdateOfAStateWithDamagedHouseNumbersCountsThem() {
+        val damaged = InstalledSet(scanned = true, packs = listOf(installedPa(version = 1, addresses = null)),
+            issues = listOf(PackIssue("us-pa", "addresses part addresses.sqlite: install the state again")))
+        fun shown(set: InstalledSet) = StatesPresenter.present(input(mode = StatesMode.MANAGE, installed = set, selected = "PA", sheet = true, kind = SheetKind.UPDATE))
+        assertEquals("Update available · data from Nov 14, 2026 · 579 MB download", shown(damaged).onPhone.single().line)
+        assertTrue(shown(damaged).sheet!!.houseNumbers!!.checked)
+        assertTrue("Download: 579 MB" in shown(damaged).sheet!!.lines, "${shown(damaged).sheet!!.lines}")
+        // a pack built without them has no issue; one whose house numbers the driver left out keeps it so, whatever else is damaged
+        for (set in listOf(damaged.copy(issues = emptyList()), damaged.copy(packs = listOf(installedPa(version = 1, addresses = false))))) {
+            assertEquals("Update available · data from Nov 14, 2026 · 548 MB download", shown(set).onPhone.single().line)
+            assertFalse(shown(set).sheet!!.houseNumbers!!.checked)
+        }
     }
 
     @Test

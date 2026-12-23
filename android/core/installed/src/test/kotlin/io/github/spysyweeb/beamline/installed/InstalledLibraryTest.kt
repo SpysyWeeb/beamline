@@ -369,8 +369,12 @@ class InstalledLibraryTest {
 
     // ------------------------------------------------------------------ crash recovery
 
+    /**
+     * A library that dies at [point]. Its own first scan is over before [block] runs: one still
+     * waiting for its turn would clean up what the simulated kill leaves behind.
+     */
     private fun crashAt(point: String, block: (InstalledLibrary) -> Unit) {
-        val lib = library()
+        val lib = restart()
         lib.core.faultHook = { if (it == point) throw SimulatedCrash(it) }
         block(lib)
     }
@@ -461,8 +465,8 @@ class InstalledLibraryTest {
         val tileSet = File(routing, "routing.tar")
         val tileSetFile = tileSet.length() to tileSet.lastModified()
         val hold = lib.holdChanges("Not while guiding")!!
-        // Ohio's folder stops passing its checks during the trip: its routing state is now an orphan
-        assertTrue(File(packs, "us-oh/search.sqlite").delete())
+        // Ohio's folder loses its road list during the trip: its routing state is now an orphan
+        assertTrue(File(packs, "us-oh/routing.json").delete())
         runBlocking { lib.refresh() }
         assertEquals(before.generation, set(lib).generation, "no new generation under a trip")
         assertEquals(before.routing, set(lib).routing)

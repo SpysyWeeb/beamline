@@ -129,7 +129,7 @@ data class InstallReport(
     val wallMs: Long,
 )
 
-data class UninstallReport(val uninstalled: String, val tilesRemoved: Int, val tilesKeptShared: Int, val tilesetBytes: Long, val wallMs: Long)
+data class UninstallReport(val uninstalled: Set<String>, val tilesRemoved: Int, val tilesKeptShared: Int, val tilesetBytes: Long, val wallMs: Long)
 
 /**
  * Installs, updates and removes routing packs in the one tile set the engine loads, with the rules
@@ -140,7 +140,8 @@ data class UninstallReport(val uninstalled: String, val tilesRemoved: Int, val t
  *    packs and are stored once; each installed manifest lists its tiles (a reference count);
  *  - all installed packs come from one graph build: edges refer to node indexes in neighbour tiles
  *    that are only valid within one build, and Valhalla does not check this. A pack from another
- *    build is refused unless every pack it would sit beside is updated in the same call;
+ *    build is refused unless every pack it would sit beside is updated in the same call or given
+ *    up by the caller;
  *  - installing an installed state is an update: its tiles are replaced, tiles only its old copy
  *    listed are removed;
  *  - a pack built for another Valhalla version than the engine is refused (manifest and every tile
@@ -247,8 +248,11 @@ class RoutingPackManager(
         }
     }
 
-    /** Install (or update) one or more packs in one step. */
-    fun install(sources: List<PackSource>): InstallReport {
+    /**
+     * Install (or update) one or more packs in one step. The installed states [giveUp] leave the set
+     * when the packs come from another graph build than theirs; of the same build they stay.
+     */
+    fun install(sources: List<PackSource>, giveUp: Set<String> = emptySet()): InstallReport {
         val t0 = clock()
         recover()
         checkLayout()
@@ -265,7 +269,8 @@ class RoutingPackManager(
             new[s.manifest.state] = s
         }
         val current = readInstalled()
-        val remaining = current.filterKeys { it !in new }
+        val build = sources.firstOrNull()?.manifest?.graphBuild
+        val remaining = current.filter { (st, m) -> st !in new && (st !in giveUp || m.graphBuild == build) }
         val replaced = current.keys.filter { it in new }
         checkCompatible(new.mapValues { it.value.manifest }, remaining)
 
@@ -299,21 +304,24 @@ class RoutingPackManager(
             incoming.size - added - changed, new.values.first().manifest.graphBuild, tileSet.length(), clock() - t0)
     }
 
+    /** [uninstall] of one state. */
+    fun uninstall(state: String): UninstallReport = uninstall(setOf(state))
+
     /**
-     * Removes [state] from the tile set. A state whose manifest cannot be read ([unreadable]) is
-     * removed too: the set is rewritten from the readable states only.
+     * Removes [states] from the tile set, all in one rewrite. A state whose manifest cannot be read
+     * ([unreadable]) is removed too: the set is rewritten from the readable states only.
      */
-    fun uninstall(state: String): UninstallReport {
+    fun uninstall(states: Set<String>): UninstallReport {
         val t0 = clock()
         recover()
         checkLayout()
         val current = readInstalled()
-        val broken = state !in current && File(packsDir, "$state.json").isFile
-        val mine = current[state] ?: if (broken) null else throw PackException("$state is not installed")
-        val remaining = current.filterKeys { it != state }
+        val missing = states - stateFiles().map { it.name.removeSuffix(".json") }.toSet()
+        if (missing.isNotEmpty()) throw PackException("${missing.sorted().joinToString(" ")} is not installed")
+        val remaining = current - states
         val keep = remaining.values.flatMap { m -> m.tiles.map { it.path to it.sha256 } }.toMap()
-        val mineTiles = mine?.tiles.orEmpty()
-        val drop = mineTiles.map { it.path }.toSet() - keep.keys
+        val theirs = (current - remaining.keys).values.flatMap { m -> m.tiles.map { it.path } }.toSet()
+        val drop = theirs - keep.keys
         if (keep.isNotEmpty()) {
             checkFreeSpace(remaining.values.flatMap { m -> m.tiles.map { it.path to it.bytes } }.toMap().values)
             val members by lazy { TileTar.members(tileSet).associateBy { it.name } }
@@ -321,7 +329,7 @@ class RoutingPackManager(
             writeTileSet(keep.mapValues { (p, sha) -> TileSource(tileSet, sha, "the installed routing.tar") { members[p] } }, null)
         }
         commit(staged = emptyMap(), finalStates = remaining.keys.sorted(), removeTileSet = keep.isEmpty())
-        return UninstallReport(state, drop.size, mineTiles.size - drop.size, if (tileSet.exists()) tileSet.length() else 0, clock() - t0)
+        return UninstallReport(states, drop.size, theirs.size - drop.size, if (tileSet.exists()) tileSet.length() else 0, clock() - t0)
     }
 
     /** The new tile set is written beside the old one before the swap: it needs its whole size free. */

@@ -1,6 +1,7 @@
 package io.github.spysyweeb.beamline.feature.states.model
 
 import io.github.spysyweeb.beamline.api.data.InstalledSet
+import io.github.spysyweeb.beamline.api.data.PackInfo
 import io.github.spysyweeb.beamline.download.AddOffer
 import io.github.spysyweeb.beamline.download.CatalogPack
 import io.github.spysyweeb.beamline.download.JobKind
@@ -8,6 +9,7 @@ import io.github.spysyweeb.beamline.download.PackChoice
 import io.github.spysyweeb.beamline.download.PackUpdate
 import io.github.spysyweeb.beamline.download.UpdateOffer
 import io.github.spysyweeb.beamline.download.UpdateRule
+import java.io.File
 
 /** What the open sheet's main button starts: nothing, one state, or several states in one job (DownloadEngine.startAll). */
 internal sealed interface StartChoice {
@@ -16,13 +18,21 @@ internal sealed interface StartChoice {
     data class Several(val packs: List<PackChoice>) : StartChoice
 }
 
-/** Update all: every update, each state keeping house numbers as it has them. */
-internal fun updateAllChoices(updates: List<PackUpdate>): List<PackChoice> =
-    updates.map { PackChoice(it.entry, JobKind.UPDATE, it.pack.addressesFile != null) }
+/**
+ * Whether an update of [pack] brings house numbers: when the state has them, and when their file is damaged. The
+ * pack then has no usable file although the driver did not leave it out, and the installer names the state's folder
+ * among the issues of [installed]. A pack built without house numbers has no issue: its update leaves them out.
+ */
+internal fun keepsHouseNumbers(pack: PackInfo, installed: InstalledSet): Boolean =
+    pack.addressesFile != null || (!pack.addressesSkipped && installed.issues.any { it.folder == File(pack.folder).name })
+
+/** Update all: every update of the states of [installed], each keeping house numbers as it has them ([keepsHouseNumbers]). */
+internal fun updateAllChoices(updates: List<PackUpdate>, installed: InstalledSet): List<PackChoice> =
+    updates.map { PackChoice(it.entry, JobKind.UPDATE, keepsHouseNumbers(it.pack, installed)) }
 
 /** A state added with the updates it needs: the new state first, with [includeAddresses], then the updates as [updateAllChoices]. */
-internal fun addChoices(entry: CatalogPack, includeAddresses: Boolean, updates: List<PackUpdate>): List<PackChoice> =
-    listOf(PackChoice(entry, JobKind.INSTALL, includeAddresses)) + updateAllChoices(updates)
+internal fun addChoices(entry: CatalogPack, includeAddresses: Boolean, updates: List<PackUpdate>, installed: InstalledSet): List<PackChoice> =
+    listOf(PackChoice(entry, JobKind.INSTALL, includeAddresses)) + updateAllChoices(updates, installed)
 
 /** A state can still be updated by its own Update sheet: none is kept back, and the states need not go together. */
 internal fun updatesAlone(offer: UpdateOffer): Boolean =
@@ -53,7 +63,7 @@ internal fun startChoice(
     // decided before any entry is looked up: the sheet of all has none, and a selection left from before is not its own
     if (sheetKind == SheetKind.UPDATE_ALL) {
         val offer = UpdateRule.updates(packs, installed, together)
-        return if (offer is UpdateOffer.Together) StartChoice.Several(updateAllChoices(offer.updates)) else StartChoice.None
+        return if (offer is UpdateOffer.Together) StartChoice.Several(updateAllChoices(offer.updates, installed)) else StartChoice.None
     }
     val entry = sheetPack ?: selected?.let { code -> packs.firstOrNull { it.state == code } } ?: return StartChoice.None
     val inst = installed.packs.firstOrNull { it.packId == entry.id }
@@ -65,10 +75,10 @@ internal fun startChoice(
     return when (kind) {
         JobKind.ADD_OPTIONAL -> StartChoice.One(entry, kind, true)
         // F70: as the state has them, or this sheet's box
-        JobKind.UPDATE -> if (updatesAlone(UpdateRule.updates(packs, installed, together))) StartChoice.One(entry, kind, sheetAddresses ?: (inst?.addressesFile != null)) else StartChoice.None
+        JobKind.UPDATE -> if (updatesAlone(UpdateRule.updates(packs, installed, together))) StartChoice.One(entry, kind, sheetAddresses ?: (inst != null && keepsHouseNumbers(inst, installed))) else StartChoice.None
         JobKind.INSTALL -> when (val add = UpdateRule.adding(entry, packs, installed, together)) {
             AddOffer.Alone -> StartChoice.One(entry, kind, includeAddresses)
-            is AddOffer.WithUpdates -> StartChoice.Several(addChoices(entry, includeAddresses, add.updates))
+            is AddOffer.WithUpdates -> StartChoice.Several(addChoices(entry, includeAddresses, add.updates, installed))
             AddOffer.NotThisWeek -> StartChoice.None
         }
     }

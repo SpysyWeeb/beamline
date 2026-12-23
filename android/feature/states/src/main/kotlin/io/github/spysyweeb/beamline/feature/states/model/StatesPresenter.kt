@@ -385,7 +385,10 @@ object StatesPresenter {
 
         // rows
         // P12: the search lists the states on this phone too (before: Pennsylvania stayed whatever was typed)
-        val onPhone = if (input.mode == StatesMode.MANAGE) input.installed.packs.filter { matches(it.state) }.sortedBy { it.name }.map { installedRow(it, input, v, offer) } else emptyList()
+        val onPhone = if (input.mode == StatesMode.MANAGE) {
+            (input.installed.packs.filter { matches(it.state) }.map { installedRow(it, input, v, offer) } +
+                codes.filter(::matches).mapNotNull { refusedRow(it, name(it), statuses.getValue(it), input) }).sortedBy { it.name }
+        } else emptyList()
         val installedCodes = input.installed.packs.map { it.state }.toSet()
         val addCodes = codes.filter { it !in installedCodes || input.mode == StatesMode.FIRST_RUN }.filter(::matches).sortedBy { name(it) }
         fun row(code: String): StateRowUi {
@@ -443,8 +446,7 @@ object StatesPresenter {
                 else BannerUi(Texts.ready(it.name), action = Action(Texts.SHOW_ON_MAP, StatesEvent.ShowOnMap(id)), secondary = ok)
             }
         } ?: input.removeProblem?.let { (id, _) ->
-            val n = input.installed.packs.firstOrNull { it.packId == id }?.name ?: id
-            BannerUi(Texts.couldNotRemove(n), action = Action(Texts.DETAILS, StatesEvent.Details(DetailsOf.REMOVAL)), secondary = Action(Texts.OK, StatesEvent.CloseBanner(ready = false)))
+            BannerUi(Texts.couldNotRemove(packName(id, input)), action = Action(Texts.DETAILS, StatesEvent.Details(DetailsOf.REMOVAL)), secondary = Action(Texts.OK, StatesEvent.CloseBanner(ready = false)))
         } ?: input.fileProblem?.let { (n, _) ->
             // 1.4 "The installer rejects the pack", for a file: the installer's words only under Details.
             BannerUi(Texts.cantInstall(n), detail = Texts.NOTHING_CHANGED, action = Action(Texts.DETAILS, StatesEvent.Details(DetailsOf.FILE)), secondary = Action(Texts.OK, StatesEvent.DismissFileProblem))
@@ -501,7 +503,7 @@ object StatesPresenter {
      * unfinished), or the state the update waits for, without a button.
      */
     private fun updateAllCard(input: StatesInput, offer: UpdateOffer): BannerUi? = when (offer) {
-        is UpdateOffer.Together -> if (unfinished(input) != null) null else updateAllChoices(offer.updates).let {
+        is UpdateOffer.Together -> if (unfinished(input) != null) null else updateAllChoices(offer.updates, input.installed).let {
             BannerUi(Texts.updatesTogether(it.size, downloadOf(it)), action = Action(Texts.UPDATE_ALL, StatesEvent.UpdateAll))
         }
         is UpdateOffer.Waits -> offer.waitsFor.map { it.name }.let { BannerUi(Texts.updateWaits(it), detail = Texts.updateWaitsWhy(it)) }
@@ -572,7 +574,7 @@ object StatesPresenter {
         val update = offered != null
         val line = when {
             job != null -> progressLine(job)
-            offered != null -> Texts.updateLine(offered.entry.osmSnapshot, offered.entry.downloadBytes(pack.addressesFile != null))
+            offered != null -> Texts.updateLine(offered.entry.osmSnapshot, offered.entry.downloadBytes(keepsHouseNumbers(pack, input.installed)))
             // P63: under the heading "On this phone", which the line does not repeat
             else -> Texts.installedRowLine(pack.osmSnapshot, pack.bytesOnDisk)
         }
@@ -618,6 +620,34 @@ object StatesPresenter {
             line = line, builtLine = built, houseNumbersLine = hn, houseNumbersAction = hnAction, note = listOfNotNull(note, removeBlock, oneAtATime).joinToString("\n").ifEmpty { null },
             actions = actions, stateDescription = listOfNotNull(line, built, hn).joinToString(". "), progress = job?.let { fraction(it) }, packId = pack.packId,
             highlighted = pack.state == input.selected,
+        )
+    }
+
+    /** The pack_id of the state [code], which names its folder: "us-" and the code, as the list of states requires it. */
+    private fun packIdOf(code: String): String = "us-" + code.lowercase()
+
+    /** The name in a sentence about the removal of [packId]: the installed pack's, else (a state [refusedRow] shows) the state's. */
+    private fun packName(packId: String, input: StatesInput): String = input.installed.packs.firstOrNull { it.packId == packId }?.name
+        ?: input.names.entries.firstOrNull { packIdOf(it.key) == packId }?.value
+        ?: listed(input.catalog).firstOrNull { it.id == packId }?.name ?: packId
+
+    /**
+     * A state on this phone the installer cannot use (its map, manifest or install record is damaged): it is among the
+     * issues, not the packs, but its folder and its roads still take room. The installer's reasons and Remove; its
+     * download stays among the states to add, and does not stop Remove, which can make the room for it. Null for any
+     * other state.
+     */
+    private fun refusedRow(code: String, name: String, status: StateStatus, input: StatesInput): StateRowUi? {
+        if (input.installed.packs.any { it.state == code }) return null
+        val id = packIdOf(code)
+        val reasons = input.installed.issues.filter { it.folder == id }.map { it.reason }
+        if (reasons.isEmpty()) return null
+        val held = input.installed.changesHeldBy != null
+        return StateRowUi(
+            code = code, name = name, status = status, line = null,
+            note = (if (held) reasons + Texts.NO_REMOVE_DURING_TRIP else reasons).joinToString("\n"),
+            actions = listOf(Action(Texts.REMOVE, StatesEvent.Remove(id), enabled = !held, destructive = true)),
+            stateDescription = reasons.joinToString(". "), packId = id, highlighted = code == input.selected,
         )
     }
 
@@ -692,7 +722,7 @@ object StatesPresenter {
         // F70: an update starts with house numbers as the state has them, and its box is that update's alone
         val include = when (kind) {
             JobKind.ADD_OPTIONAL -> true
-            JobKind.UPDATE -> input.sheetAddresses ?: (installed?.addressesFile != null)
+            JobKind.UPDATE -> input.sheetAddresses ?: (installed != null && keepsHouseNumbers(installed, input.installed))
             JobKind.INSTALL -> input.includeAddresses
         }
         val parts = Space.parts(pack, kind, include)
@@ -791,7 +821,7 @@ object StatesPresenter {
     /** The sheet of all the updates, without a house-number box (each state keeps them as it has them). */
     private fun updateAllSheet(input: StatesInput, v: CatalogView?, offer: UpdateOffer): SheetUi {
         val together = offer as? UpdateOffer.Together ?: return listChanged("", Texts.UPDATE_ALL)
-        val choices = updateAllChoices(together.updates)
+        val choices = updateAllChoices(together.updates, input.installed)
         val download = downloadOf(choices)
         val need = Space.estimateAll(choices, input.routingSetBytes, 0, input.marginBytes)
         val lines = listOf(Texts.UPDATED_TOGETHER) +
@@ -805,7 +835,7 @@ object StatesPresenter {
 
     /** A state whose road build is ahead of the phone's, added together with the update of every state on the phone. */
     private fun addWithUpdatesSheet(code: String, pack: CatalogPack, updates: List<PackUpdate>, input: StatesInput, v: CatalogView?): SheetUi {
-        val choices = addChoices(pack, input.includeAddresses, updates)
+        val choices = addChoices(pack, input.includeAddresses, updates, input.installed)
         val download = downloadOf(choices)
         val need = Space.estimateAll(choices, input.routingSetBytes, 0, input.marginBytes)
         val updated = updates.map { it.pack.name }
@@ -862,7 +892,6 @@ object StatesPresenter {
     }
 
     private fun dialog(input: StatesInput): DialogUi? {
-        fun packName(id: String) = input.installed.packs.firstOrNull { it.packId == id }?.name ?: id
         return when (val d = input.dialog) {
             null -> null
             // F68: the question goes when the job can no longer be cancelled (it finished behind it)
@@ -882,14 +911,14 @@ object StatesPresenter {
             }
             // P62: the confirm buttons of what deletes are red; Remove says what it frees
             is Dialog.Remove -> DialogUi(
-                Texts.removeTitle(packName(d.packId)), Texts.removeText(input.installed.packs.firstOrNull { it.packId == d.packId }?.bytesOnDisk),
+                Texts.removeTitle(packName(d.packId, input)), Texts.removeText(input.installed.packs.firstOrNull { it.packId == d.packId }?.bytesOnDisk),
                 Action(Texts.REMOVE, StatesEvent.ConfirmRemove(d.packId), destructive = true), Action(Texts.KEEP, StatesEvent.CloseDialog),
             )
             is Dialog.RemoveHouseNumbers -> {
                 val frees = input.installed.packs.firstOrNull { it.packId == d.packId }?.let { p ->
                     (view(input.catalog)?.catalog?.packs?.firstOrNull { it.id == p.packId }?.let { optionalBytes(it) })
                 } ?: 0L
-                DialogUi(Texts.removeHouseNumbersTitle(packName(d.packId)), Texts.removeHouseNumbersText(frees), Action(Texts.REMOVE, StatesEvent.ConfirmRemoveHouseNumbers(d.packId), destructive = true), Action(Texts.KEEP, StatesEvent.CloseDialog))
+                DialogUi(Texts.removeHouseNumbersTitle(packName(d.packId, input)), Texts.removeHouseNumbersText(frees), Action(Texts.REMOVE, StatesEvent.ConfirmRemoveHouseNumbers(d.packId), destructive = true), Action(Texts.KEEP, StatesEvent.CloseDialog))
             }
             is Dialog.Details -> DialogUi(Texts.DETAILS, d.text, Action(Texts.OK, StatesEvent.CloseDialog), null)
         }
