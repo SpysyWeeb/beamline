@@ -25,8 +25,8 @@ data class MultiSearchResponse(
 )
 
 /**
- * Rules S3 and S4 of docs/architecture.md 3.8, as pure functions ([SearchHub] runs them on the
- * search thread over the open packs).
+ * Rules S3 and S4 of docs/architecture.md 3.8, as pure functions ([SearchHub] runs S3 on the packs'
+ * boxes, before it opens one, and S4 on the answers of those it asked).
  */
 object MultiPackSearch {
     /**

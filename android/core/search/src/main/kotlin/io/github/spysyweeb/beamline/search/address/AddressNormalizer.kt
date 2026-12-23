@@ -77,7 +77,10 @@ class StreetTables(val raw: JsonObject) {
     }
 
     companion object {
-        fun load(): StreetTables = StreetTables(RuleFiles.json(RuleFiles.STREET_NORM))
+        /** The bundled us_street_norm.json, parsed once for all packs. */
+        fun load(): StreetTables = bundled
+
+        private val bundled: StreetTables by lazy { StreetTables(RuleFiles.json(RuleFiles.STREET_NORM)) }
 
         private fun strings(e: kotlinx.serialization.json.JsonElement?): List<String> =
             (e as JsonArray).map { it.jsonPrimitive.content }

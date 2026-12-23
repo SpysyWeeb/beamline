@@ -29,6 +29,13 @@ class SearchTables(json: JsonObject) {
         for ((k, v) in o) if (!k.startsWith("_")) m[k] = v.jsonPrimitive.content
         return m
     }
+
+    companion object {
+        /** The bundled abbreviations.json, parsed once for all packs. */
+        fun load(): SearchTables = bundled
+
+        private val bundled: SearchTables by lazy { SearchTables(RuleFiles.json(RuleFiles.ABBREVIATIONS)) }
+    }
 }
 
 /** Port of packbuilder/search/normalize.py: canonical search keys. */

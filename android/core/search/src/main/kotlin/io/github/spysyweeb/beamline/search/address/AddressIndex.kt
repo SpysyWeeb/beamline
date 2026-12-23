@@ -67,7 +67,7 @@ data class AddressHit(
 class AddressIndex(
     path: String,
     val normalizer: AddressNormalizer = AddressNormalizer(),
-    private val cfg: JsonObject = RuleFiles.json(RuleFiles.LOOKUP_CONFIG),
+    internal val cfg: JsonObject = lookupConfig,
 ) : AutoCloseable {
     private val db = SqlDb.openReadOnly(path)
     val parser = AddressParser(normalizer)
@@ -772,6 +772,9 @@ class AddressIndex(
     fun parse(text: String): ParsedAddress = parser.parse(text, knownPlaces)
 
     companion object {
+        /** The bundled lookup_config.json, parsed once for all packs. */
+        private val lookupConfig: JsonObject by lazy { RuleFiles.json(RuleFiles.LOOKUP_CONFIG) }
+
         private const val R_EARTH = 6_371_008.8
 
         /**

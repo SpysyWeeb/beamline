@@ -885,8 +885,8 @@ class SearchFeatureTest {
     @Test
     fun hubSearcherNamesAFingerprintRefusalNotARetry() {
         val oh = pa().copy(packId = "us-oh", name = "Ohio", state = "OH", folder = "packs/us-oh", searchFile = "oh-search.sqlite")
-        val de = pa().copy(packId = "us-de", name = "Delaware", state = "DE", folder = "packs/us-de", searchFile = "de-search.sqlite",
-            searchProblem = "unusable")
+        val de = pa().copy(packId = "us-de", name = "Delaware", state = "DE", folder = "packs/us-de", searchFile = null,
+            searchProblem = "built with another address normaliser")   // as the installer makes it: the reason, and no search file
         val set = InstalledSet(5, true, listOf(pa(), oh, de), null)
         assertEquals(listOf("Pennsylvania", "Delaware"), HubSearcher.unusableNames(set, mapOf("us-pa" to SearchHub.OTHER_NORMALISER, "us-oh" to SearchHub.CANNOT_OPEN)))
         assertEquals(listOf("Pennsylvania", "Delaware"), HubSearcher.unusableNames(set, mapOf("us-pa" to SearchHub.NO_FINGERPRINT, "us-oh" to SearchHub.CANNOT_READ)))
@@ -894,6 +894,34 @@ class SearchFeatureTest {
         val hub = HubSearcher { SearchHub(expectedFingerprint = null, opener = { throw IllegalStateException("busy") }, warmUp = false) }
         hub.prepare(set)
         assertEquals(listOf("Delaware"), hub.unusable(set))
+    }
+
+    /**
+     * Pennsylvania answers; Ohio is as the installer keeps a state whose search part cannot be used: the reason, and no search
+     * file. The screen names Ohio. A state that only cannot be opened or read for now is not named: it is tried again by itself.
+     */
+    @Test
+    fun aStateKeptWithoutItsSearchFileIsNamedWhileAnotherAnswers() {
+        val oh = pa(searchFile = null).copy(packId = "us-oh", name = "Ohio", state = "OH", searchProblem = "built with another address normaliser")
+        var problems = emptyMap<String, String>()   // the hub's own refusals: none, it never opens Ohio
+        val f = SearchFeature(installed, recents, saved, MutableStateFlow(units), scope, dispatcher, object : PackSearcher by fake {
+            override fun unusable(set: InstalledSet) = HubSearcher.unusableNames(set, problems)
+        })
+        fake.answers = { listOf(row(11, "Erie Maritime Museum", MUSEUM)) }
+        fun messageAfterASearch(): String? {
+            f.open(SearchMode.GO_TO, gps)
+            f.onEvent(SearchEvent.QueryChanged("museum"))
+            settle()
+            assertEquals(listOf("Erie Maritime Museum"), f.ui.value.results.map { it.title })
+            return f.ui.value.message
+        }
+        installed.value = InstalledSet(6, true, listOf(pa(), oh), null)
+        assertEquals("Search can't use the Ohio map. Update it on the States screen.", messageAfterASearch())
+        installed.value = InstalledSet(7, true, listOf(pa(), oh.copy(searchFile = "oh-search.sqlite", searchProblem = null)), null)
+        for (forNow in listOf(SearchHub.CANNOT_OPEN, SearchHub.CANNOT_READ)) {
+            problems = mapOf("us-oh" to forNow)
+            assertNull(messageAfterASearch(), forNow)
+        }
     }
 
     /** Audit F57 part 2 (0.1.44): the lookup's guess in another town or state says so, not "Exact address". */
