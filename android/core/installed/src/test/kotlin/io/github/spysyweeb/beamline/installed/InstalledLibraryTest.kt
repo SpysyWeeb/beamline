@@ -369,8 +369,12 @@ class InstalledLibraryTest {
 
     // ------------------------------------------------------------------ crash recovery
 
+    /**
+     * A library that dies at [point]. Its own first scan is over before [block] runs: one still
+     * waiting for its turn would clean up what the simulated kill leaves behind.
+     */
     private fun crashAt(point: String, block: (InstalledLibrary) -> Unit) {
-        val lib = library()
+        val lib = restart()
         lib.core.faultHook = { if (it == point) throw SimulatedCrash(it) }
         block(lib)
     }
