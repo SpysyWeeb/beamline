@@ -69,7 +69,7 @@ Round 3 tests (no pack needed unless noted): `QueryCapTest`, `RecentPlacesTest`,
 with the fixtures in `src/test/resources/saved/` that `packbuilder/search/tests/test_saved_places.py`
 reads too), `saved.SavedPlacesLeakTest` (PV3 item 2), `HubStatesTest` (14: which packs a call opens,
 closing after 2 minutes, a pack that cannot be opened again, one parse of the rule files),
-`StateWordsTest` (the state's word at the end of a text, with the cases of
+`StateWordsTest` (the state's word at the end of a text and names with a connecting word inside, with the cases of
 `packbuilder/search/tests/state_words.json` that `test_state_words.py` reads too),
 `MultiPackTest` (S3, S4, the state named after a town, the fingerprint,
 generations, reads of `problems` during a call; the real-file parts need track P's

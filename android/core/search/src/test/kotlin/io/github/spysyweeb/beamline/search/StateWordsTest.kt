@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.double
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -16,9 +17,10 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 
 /**
- * The state's word at the end of a typed text: "pizza akron ohio" is pizza in Akron, "pizza new york" keeps its words. The
- * cases are packbuilder/search/tests/state_words.json, which the Python engine's test_state_words.py reads too: made-up
- * search files, one for each state.
+ * The state's word at the end of a typed text: "pizza akron ohio" is pizza in Akron, "pizza new york" keeps its words;
+ * and a name with a connecting word inside ("Mill-on-River"), with that word and without. The cases are
+ * packbuilder/search/tests/state_words.json, which the Python engine's test_state_words.py reads too: made-up search
+ * files, one for each state.
  */
 class StateWordsTest {
     @TempDir
@@ -32,7 +34,7 @@ class StateWordsTest {
     private fun JsonObject.list(key: String): JsonArray = this[key]?.jsonArray ?: JsonArray(emptyList())
     private fun q(s: String?) = if (s == null) "NULL" else "'" + s.replace("'", "''") + "'"
 
-    /** The search file of one state; every entry is at one point (test_state_words.py pack()). */
+    /** The search file of one state; every entry is at one point, but for a poi with its own (test_state_words.py pack()). */
     private fun pack(name: String, s: JsonObject): String {
         val sql = ArrayList(doc.list("schema").map { it.text()!! })
         sql += "INSERT INTO meta VALUES ('schema_version', '1')"
@@ -47,7 +49,7 @@ class StateWordsTest {
             sql += "INSERT INTO brand_alias VALUES (${q(norm.key(b.text()))}, ${i + 1}, 50)"
         }
         var id = 0
-        fun entry(kind: Int, name: String, type: String?, muni: Int?) {
+        fun entry(kind: Int, name: String, type: String?, muni: Int?, at: LatLon = this.at) {
             id++
             sql += "INSERT INTO entry VALUES ($id, $kind, ${q(name)}, ${q(norm.key(name))}, NULL, ${q(type)}, ${at.lat}, ${at.lon}, 0.5, $muni, NULL, NULL, '')"
             sql += "INSERT INTO entry_fts(rowid, names) VALUES ($id, ${q(norm.key(name))})"
@@ -57,7 +59,8 @@ class StateWordsTest {
         val towns = s.list("places").map { it.jsonArray[0].text()!! }
         for ((i, p) in s.list("places").withIndex()) entry(1, towns[i], p.jsonArray[1].text(), i + 1)
         for (n in s.list("streets")) entry(2, n.text()!!, "residential", null)
-        for (p in s.list("pois")) entry(3, p.jsonArray[0].text()!!, p.jsonArray[1].text(), p.jsonArray[2].text()?.let { towns.indexOf(it) + 1 })
+        for (p in s.list("pois")) entry(3, p.jsonArray[0].text()!!, p.jsonArray[1].text(), p.jsonArray[2].text()?.let { towns.indexOf(it) + 1 },
+            p.jsonArray.getOrNull(3)?.jsonArray?.let { LatLon(it[0].jsonPrimitive.double, it[1].jsonPrimitive.double) } ?: at)
         val f = File(dir, name)
         MiniPack.exec(f, *sql.toTypedArray())
         return f.path
@@ -90,8 +93,9 @@ class StateWordsTest {
         eachState { s, e ->
             for (c in s.list("answers").map { it.jsonArray }) {
                 val r = e.search(c[0].text()!!, at.lat, at.lon)
-                val want = listOf(c[1].jsonPrimitive.boolean, c[2].text(), c[3].text(), c[4].text())
-                val got = listOf(r.ownState, r.what, r.namedPlace?.name, r.results[0].title)
+                val titles = c.drop(4).map { it.text() }
+                val want = listOf(c[1].jsonPrimitive.boolean, c[2].text(), c[3].text(), titles)
+                val got = listOf(r.ownState, r.what, r.namedPlace?.name, r.results.take(titles.size).map { it.title })
                 if (got != want) wrong += "${s["state"]} ${c[0]}: $got, not $want"
             }
         }

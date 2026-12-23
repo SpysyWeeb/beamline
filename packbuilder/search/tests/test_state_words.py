@@ -1,4 +1,5 @@
-"""The state's word at the end of a typed text: 'pizza akron ohio' is pizza in Akron, 'pizza new york' keeps its words.
+"""The state's word at the end of a typed text: 'pizza akron ohio' is pizza in Akron, 'pizza new york' keeps its words;
+and a name with a connecting word inside ('Mill-on-River'), with that word and without.
 
     python packbuilder/search/tests/test_state_words.py
 
@@ -23,7 +24,7 @@ AT = (41.0, -80.0)
 
 
 def pack(path: str, s: dict) -> None:
-    """The search file of one state of state_words.json; every entry is at one point."""
+    """The search file of one state of state_words.json; every entry is at one point, but for a poi with its own."""
     db = sqlite3.connect(path)
     for sql in DOC["schema"]:
         db.execute(sql)
@@ -36,13 +37,13 @@ def pack(path: str, s: dict) -> None:
         db.execute("INSERT INTO brand VALUES (?, NULL, ?, 50)", (i, b))
         db.execute("INSERT INTO brand_alias VALUES (?, ?, 50)", (normalize.key(b), i))
     town = {name: i for i, (name, _) in enumerate(s["places"], 1)}
-    rows = [(1, n, t, town[n]) for n, t in s["places"]] + [(2, n, "residential", None) for n in s["streets"]] + \
-           [(3, n, c, town.get(at)) for n, c, at in s["pois"]]
-    for i, (kind, name, typ, muni) in enumerate(rows, 1):
+    rows = [(1, n, t, town[n], AT) for n, t in s["places"]] + [(2, n, "residential", None, AT) for n in s["streets"]] + \
+           [(3, n, c, town.get(place), *(point or [AT])) for n, c, place, *point in s["pois"]]
+    for i, (kind, name, typ, muni, at) in enumerate(rows, 1):
         key = normalize.key(name)
-        db.execute("INSERT INTO entry VALUES (?, ?, ?, ?, NULL, ?, ?, ?, 0.5, ?, NULL, NULL, '')", (i, kind, name, key, typ, *AT, muni))
+        db.execute("INSERT INTO entry VALUES (?, ?, ?, ?, NULL, ?, ?, ?, 0.5, ?, NULL, NULL, '')", (i, kind, name, key, typ, *at, muni))
         db.execute("INSERT INTO entry_fts(rowid, names) VALUES (?, ?)", (i, key))
-        db.execute("INSERT INTO entry_rtree VALUES (?, ?, ?, ?, ?)", (i, AT[0], AT[0], AT[1], AT[1]))
+        db.execute("INSERT INTO entry_rtree VALUES (?, ?, ?, ?, ?)", (i, at[0], at[0], at[1], at[1]))
         if kind == 3 and typ:
             db.execute("INSERT INTO poi_cat VALUES (?, ?)", (s["terms"].index(typ) + 1, i))
     db.commit()
@@ -70,12 +71,13 @@ class StateWordsTest(unittest.TestCase):
 
     def test_the_answer_says_it_too(self):
         for s, e in self.each_state():
-            for text, own, what, place, first in s.get("answers", []):
+            for text, own, what, place, *titles in s.get("answers", []):
                 with self.subTest(state=s["state"], text=text):
                     r = e.search(text, *AT)
                     named = [x["match"] for x in r["parse"] if x["as"] == "place"]
-                    self.assertEqual((own, what, place, first),
-                                     (r.get("own_state"), r.get("what"), named[0] if named else None, r["results"][0]["title"]))
+                    self.assertEqual((own, what, place, titles),
+                                     (r.get("own_state"), r.get("what"), named[0] if named else None,
+                                      [x["title"] for x in r["results"][:len(titles)]]))
 
     def test_a_state_s_word_is_looked_up_once_while_the_file_is_open(self):
         for s, e in self.each_state():

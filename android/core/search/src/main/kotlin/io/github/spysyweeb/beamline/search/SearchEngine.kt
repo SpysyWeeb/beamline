@@ -16,11 +16,12 @@ import kotlinx.serialization.json.jsonPrimitive
  * test (conformance/README.md) compares the two on every test-set query and a few hundred more.
  *
  * Pipeline per query (see query.py for the long version): validate the position; normalise;
- * split off "near me", the state's word at the end, a connector ("near X", "in X", "on X") and a
- * leading house number; classify the phrase (category word, brand alias, known name, trailing
- * place); typo candidates; candidates by SQL (category browse in R*Tree rings, brand browse by
- * distance, FTS5 names, short prefixes from poi_prefix); score with ranking.json; house numbers
- * through the addresses database; merge, de-duplicate, top N.
+ * split off "near me", the state's word at the end, a connector ("near X", "in X", "on X"; not one
+ * inside a known name: "mentor-on-the-lake") and a leading house number; classify the phrase
+ * (category word, brand alias, known name, trailing place); typo candidates; candidates by SQL
+ * (category browse in R*Tree rings, brand browse by distance, FTS5 names, short prefixes from
+ * poi_prefix); score with ranking.json; house numbers through the addresses database; merge,
+ * de-duplicate, top N.
  *
  * Safe to share between threads: every database call is serialised on the one connection
  * ([SqlDb]); concurrent searches interleave and give the single-thread answers.
@@ -72,9 +73,9 @@ class SearchEngine(
 
     private class Candidate(val row: Entry, val score: Double, val how: String, val tier: String?)
 
-    /** Parse of the query text (query.py parse()). */
+    /** Parse of the query text (query.py parse()); [alsoName]: cut at [conn], and the whole text is a known name too. */
     data class Parsed(
-        val tokens: List<String>, val head: List<String>, val tail: List<String>, val conn: String?,
+        val tokens: List<String>, val head: List<String>, val tail: List<String>, val conn: String?, val alsoName: Boolean,
         val nearMe: Boolean, val house: String?, val partial: Boolean, val stateDropped: Boolean, val ownState: Boolean,
     )
 
@@ -545,7 +546,21 @@ class SearchEngine(
                 }
             }
         }
-        return Parsed(toks, head, tail, conn, nearMe, house, partial, state.dropped, state.own)
+        val whole = if (conn == null) "" else norm.key(toks.joinToString(" "))
+        var alsoName = false
+        if (knownPhrase(whole)) {
+            // the word is part of a name ("cornwall-on-hudson", "university at buffalo"); only where a category or a brand
+            // stands before it is the text read both ways: "pizza on main" is a shop, and pizza on the Main Street nearby;
+            // not where the whole is one itself: "doubletree by hilton" is not a doubletree near a village named Hilton
+            fun isThing(key: String) = categoryLookup(key).isNotEmpty() || brandLookup(key).isNotEmpty()
+            alsoName = isThing(Phrase(head, false, stop, norm).key) && !isThing(whole)
+            if (!alsoName) {
+                conn = null
+                head = toks
+                tail = emptyList()
+            }
+        }
+        return Parsed(toks, head, tail, conn, alsoName, nearMe, house, partial, state.dropped, state.own)
     }
 
     private fun knownPhrase(key: String): Boolean {
@@ -1150,6 +1165,7 @@ class SearchEngine(
         val variants = ArrayList<Pair<Phrase, Boolean>>()
         if (conn != null) {
             variants.add(whole to true)
+            if (p.alsoName) variants.add(Phrase(p.tokens, partial, stop, norm) to false)
         } else {
             var townZip = false
             var zipSplit = head.size >= 3 && !wholeKnown && ZIP5_RE.matches(head.last())
@@ -1296,6 +1312,8 @@ class SearchEngine(
             val keyRaw = if (!fuzzy) ph.keyRaw else key
             val vAnchor = if (bound || ctxPlaces.isEmpty()) anchor else user
             val useCtx = bound && ctxIds.isNotEmpty()
+            val alsoName = conn != null && !bound   // the whole text as a name, beside "thing on street"
+            val onStreet = streetRows.isNotEmpty() && !alsoName
             val prefixOk = ph.partial && !fuzzy
             val cats = categoryLookup(key, if (prefixOk) keyRaw else null)
             val brands = brandLookup(key, if (prefixOk) keyRaw else null)
@@ -1308,11 +1326,11 @@ class SearchEngine(
                 val lab: ParseLabel
                 if (kind == "category") {
                     lab = ParseLabel(best.joinToString(" "), kind, matches = hit.keys.map { catCode.getValue(it) }, fuzzy = fuzzy)
-                    rows = if (streetRows.isNotEmpty()) alongStreet(catIds = hit.keys) else browseCategory(hit.keys, vAnchor)
+                    rows = if (onStreet) alongStreet(catIds = hit.keys) else browseCategory(hit.keys, vAnchor)
                     catRows += rows.size
                 } else {
                     lab = ParseLabel(best.joinToString(" "), kind, matches = hit.keys.take(3).map { brandName(it) }, fuzzy = fuzzy)
-                    rows = if (streetRows.isNotEmpty()) alongStreet(brandIds = hit.keys) else browseBrand(hit.keys, vAnchor)
+                    rows = if (onStreet) alongStreet(brandIds = hit.keys) else browseBrand(hit.keys, vAnchor)
                 }
                 labels.add(lab)
                 val cb = if (useCtx) ctxBonus(rows) else emptyMap()
@@ -1331,7 +1349,7 @@ class SearchEngine(
                     add(r, sc, kind, kind)
                 }
             }
-            if (streetRows.isNotEmpty()) return
+            if (onStreet) return
             // plain name search; a phrase that is a category/brand word demotes name matches
             val exactClass = cats.values.any { it >= 1.0 } || brands.values.any { it >= 1.0 }
             if (outCov == true && catRows == 0 && cats.values.any { it >= 1.0 }) return
@@ -1377,9 +1395,10 @@ class SearchEngine(
                 if (tier == null) continue
                 if (fuzzy) tier = when (tier) { "exact" -> "fuzzy"; "prefix" -> "fuzzy_prefix"; else -> "fuzzy_word" }
                 val impW = rk.wImportance + (if (r.kind == KIND_PLACE) rk.wPlaceImportance else 0.0)
-                val sc = rk.wName * rk.tiers.getValue(tier) + impW * r.imp +
+                var sc = rk.wName * rk.tiers.getValue(tier) + impW * r.imp +
                     rk.wDistance * decay(r, vAnchor, rk.scaleKm) +
                     rk.wContext * (cb[r.id] ?: 0.0) + rk.kindBonus.getValue(KIND_NAME.getValue(r.kind))
+                if (alsoName && tier == "exact") sc += rk.wContext   // its name holds the place's words: not behind the things in that place
                 add(r, sc * nameScale, "name", tier)
             }
         }

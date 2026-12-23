@@ -14,8 +14,8 @@ Pipeline for one query string (README.md has the long version):
      ignored (position_ignored); one far outside the pack is flagged out_of_coverage;
   1. normalise (normalize.py); split off 'near me', the state's word at the end
      ('erie pa'; the pack's own state after a town or before a ZIP of the pack: 'akron ohio'),
-     a connector ('near X', 'in X', 'on X') and a leading house number (unless the
-     number starts a brand or name: '7 eleven', '84 lumber');
+     a connector ('near X', 'in X', 'on X'; not one inside a known name: 'mentor-on-the-lake')
+     and a leading house number (unless the number starts a brand or name: '7 eleven', '84 lumber');
   2. analyse the remaining words: whole phrase = category term? brand alias?
      known name? Otherwise try a trailing place ('walmart erie');
   3. typo candidates for unknown words and for rare words that sit one edit
@@ -389,7 +389,17 @@ class SearchEngine:
                     break
             if conn:
                 break
-        return {"tokens": toks, "head": head, "tail": tail, "conn": conn, "near_me": near_me,
+        whole, also_name = normalize.key(" ".join(toks)) if conn else "", False
+        if self._known_phrase(whole):
+            # the word is part of a name ('cornwall-on-hudson', 'university at buffalo'); only where a category or a brand
+            # stands before it is the text read both ways: 'pizza on main' is a shop, and pizza on the Main Street nearby;
+            # not where the whole is one itself: 'doubletree by hilton' is not a doubletree near a village named Hilton
+            def thing(key):
+                return bool(self.category_lookup(key) or self.brand_lookup(key))
+            also_name = thing(Phrase(head, False, self.stop).key) and not thing(whole)
+            if not also_name:
+                conn, head, tail = None, toks, []
+        return {"tokens": toks, "head": head, "tail": tail, "conn": conn, "also_name": also_name, "near_me": near_me,
                 "house": house, "partial": partial, "state_dropped": state_dropped, "own_state": own_state}
 
     def _known_phrase(self, key: str) -> bool:
@@ -973,6 +983,8 @@ class SearchEngine:
         variants = []   # (Phrase, bound_to_context)
         if conn:
             variants.append((whole, True))
+            if p["also_name"]:
+                variants.append((Phrase(p["tokens"], partial, self.stop), False))
         else:
             town_zip = False
             zip_split = len(head) >= 3 and not whole_known and re.fullmatch(r"\d{5}", head[-1]) is not None
@@ -1108,6 +1120,8 @@ class SearchEngine:
             key_raw = ph.key_raw if not fuzzy else key
             v_anchor = anchor if (bound or not ctx_places) else user
             use_ctx = bound and bool(ctx_ids)
+            also_name = bool(conn) and not bound      # the whole text as a name, beside 'thing on street'
+            on_street = street_rows and not also_name
             prefix_ok = ph.partial and not fuzzy
             cats = self.category_lookup(key, key_raw if prefix_ok else None)
             brands = self.brand_lookup(key, key_raw if prefix_ok else None)
@@ -1120,11 +1134,11 @@ class SearchEngine:
                 lab = {"text": " ".join(best), "as": kind, "fuzzy": fuzzy}
                 if kind == "category":
                     lab["match"] = [self.cat_code[c] for c in hit]
-                    rows = along_street(cat_ids=hit) if street_rows else self.browse_category(hit, v_anchor)
+                    rows = along_street(cat_ids=hit) if on_street else self.browse_category(hit, v_anchor)
                     cat_rows += len(rows)
                 else:
                     lab["match"] = [self._brand_name(b) for b in list(hit)[:3]]
-                    rows = along_street(brand_ids=hit) if street_rows else self.browse_brand(hit, v_anchor)
+                    rows = along_street(brand_ids=hit) if on_street else self.browse_brand(hit, v_anchor)
                 labels.append(lab)
                 cb = ctx_bonus(rows) if use_ctx else {}
                 sb = street_bonus(rows)
@@ -1138,7 +1152,7 @@ class SearchEngine:
                         + W["browse_importance"] * r[R_IMP] + W["context"] * cb.get(r[R_ID], 0.0) \
                         + W["street_address"] * sb.get(r[R_ID], 0.0)
                     add(r, sc, kind, kind)
-            if street_rows:
+            if on_street:
                 return
             # plain name search; a phrase that is a category/brand word demotes name matches
             exact_class = any(v >= 1.0 for v in cats.values()) or any(v >= 1.0 for v in brands.values())
@@ -1192,6 +1206,8 @@ class SearchEngine:
                 sc = W["name"] * tiers[tier] + imp_w * r[R_IMP] \
                     + W["distance"] * decay(r, v_anchor, rk["distance"]["scale_km"]) \
                     + W["context"] * cb.get(r[R_ID], 0.0) + rk["kind_bonus"][KIND_NAME[r[R_KIND]]]
+                if also_name and tier == "exact":
+                    sc += W["context"]       # its name holds the place's words: not behind the things in that place
                 add(r, sc * name_scale, "name", tier)
 
         for ph, bound in variants:

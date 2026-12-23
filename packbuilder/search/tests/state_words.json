@@ -1,5 +1,5 @@
 {
-  "_doc": "Cases for the state's word at the end of a typed text ('pizza akron ohio'), read by test_state_words.py and by the app's StateWordsTest.kt, so both search engines are held to the same answers. Each state is a small made-up search file: the tables of 'schema' filled with its places [name, type], streets, pois [name, category word or null, the place it is in or null], category words ('terms') and brands. 'cases' are [text, the words left, the state's word was dropped, the pack's own state was named after a town or before a ZIP of the pack]: what parse() makes of the text. 'answers' are [text, own_state, what, the place named or null, the title of the first result]: what search() answers.",
+  "_doc": "Cases for the state's word at the end of a typed text ('pizza akron ohio'), and for a name with a connecting word inside ('Mill-on-River'), read by test_state_words.py and by the app's StateWordsTest.kt, so both search engines are held to the same answers. Each state is a small made-up search file: the tables of 'schema' filled with its places [name, type], streets, pois [name, category word or null, the place it is in or null, and its point where that is another], category words ('terms') and brands. 'cases' are [text, the words left, the state's word was dropped, the pack's own state was named after a town or before a ZIP of the pack]: what parse() makes of the text. 'answers' are [text, own_state, what, the place named or null, the title of the first result, and of those after it where they matter]: what search() answers.",
   "schema": [
     "CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT)",
     "CREATE TABLE entry(id INTEGER PRIMARY KEY, kind INTEGER, name TEXT, name_key TEXT, alt_keys TEXT, type TEXT, lat REAL, lon REAL, importance REAL, muni_id INTEGER, county_id INTEGER, brand_id INTEGER, subtitle TEXT)",
@@ -80,8 +80,9 @@
       "state": "NY", "state_name": "New York",
       "places": [["New York", "city"], ["Exampleton", "town"], ["Tinyville", "hamlet"], ["Hilton", "village"], ["East", "hamlet"], ["East New York", "quarter"],
                  ["Central Park", "neighbourhood"], ["Western", "municipality"], ["Central", "suburb"],
-                 ["99990", "zip"]],
-      "streets": ["New York Avenue"], "pois": [], "terms": ["pizza"], "brands": ["Hilton"],
+                 ["Milltown", "town"], ["Mill-on-River", "village"], ["99990", "zip"]],
+      "streets": ["New York Avenue", "River Road", "Milltown Road"], "pois": [["College at Milltown", null, "Milltown"]],
+      "terms": ["pizza"], "brands": ["Hilton"],
       "cases": [
         ["pizza new york", ["pizza", "new", "york"], false, false],
         ["new york", ["new", "york"], false, false],
@@ -104,6 +105,44 @@
         ["hilton new york", ["hilton", "new", "york"], false, false],
         ["new york avenue", ["new", "york", "avenue"], false, false],
         ["exampleton york", ["exampleton", "york"], false, false]
+      ],
+      "answers": [
+        ["mill-on-river new york", true, null, null, "Mill-on-River"],
+        ["college at milltown new york", true, null, null, "College at Milltown"]
+      ]
+    },
+    {
+      "state": "NJ", "state_name": "New Jersey",
+      "places": [["Milltown", "town"], ["Mill-on-River", "village"], ["Stone-in-Milltown", "village"], ["99990", "zip"]],
+      "streets": ["River Road", "Milltown Road", "Main Street", "Law Street"],
+      "pois": [["College at Milltown", null, "Milltown"], ["Example Pizza", "pizza", "Milltown"], ["Example Clinic", "walk in clinic", null],
+               ["Pizza on Main", "pizza", null, [41.5, -80.0]], ["Example Library", "library", "Milltown"],
+               ["Library in Milltown", "library", null, [41.5, -80.0]], ["Example Inn by Milltown", null, null, [41.5, -80.0]],
+               ["Example Office", "attorney at law", null], ["Example Attorney", "attorney", null]],
+      "terms": ["pizza", "walk in clinic", "library", "attorney", "attorney at law"], "brands": ["Example Inn", "Example Inn by Milltown"],
+      "cases": [
+        ["mill-on-river new jersey", ["mill", "on", "river"], true, true],
+        ["College at Milltown, NJ 99990", ["college", "at", "milltown", "99990"], true, true]
+      ],
+      "answers": [
+        ["mill-on-river", false, null, null, "Mill-on-River"],
+        ["mill-on-river nj", true, null, null, "Mill-on-River"],
+        ["mill-on-river new jersey", true, null, null, "Mill-on-River"],
+        ["Mill-on-River, NJ 99990", true, "mill on river", "99990", "Mill-on-River"],
+        ["stone-in-milltown", false, null, null, "Stone-in-Milltown"],
+        ["college at milltown", false, null, null, "College at Milltown"],
+        ["college at milltown nj", true, null, null, "College at Milltown"],
+        ["college at milltown new jersey", true, null, null, "College at Milltown"],
+        ["college at milltown 99990", false, "college at milltown", "99990", "College at Milltown"],
+        ["pizza in milltown", false, "pizza", "Milltown", "Example Pizza"],
+        ["pizza near milltown", false, "pizza", "Milltown", "Example Pizza"],
+        ["walk in clinic", false, null, null, "Example Clinic"],
+        ["pizza on main", false, null, null, "Pizza on Main", "Example Pizza"],
+        ["library in milltown", false, "library", "Milltown", "Library in Milltown", "Example Library"],
+        ["example inn by milltown", false, null, null, "Example Inn by Milltown"],
+        ["example inn by milltown nj", true, null, null, "Example Inn by Milltown"],
+        ["example inn near milltown", false, "example inn", "Milltown"],
+        ["attorney at law", false, null, null, "Example Office"]
       ]
     },
     {

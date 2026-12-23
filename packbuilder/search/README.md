@@ -284,8 +284,17 @@ street with `house_located: false`.
    also as "W.Va."; "M.D." is not read as Maryland, it is a doctor's title. The
    response says in `own_state` whether the pack's own state was named after a
    place or before a ZIP of the pack, and in `what` what the text looks for in the
-   place it names ("pizza"; null without a place or with a house number). The cases
-   are `tests/state_words.json`, which the Kotlin tests read too.
+   place it names ("pizza"; null without a place or with a house number).
+   A connector splits nothing when all the words left are themselves a known name, a
+   brand alias or a category word: "cornwall-on-hudson", "university at buffalo",
+   "walk in clinic". When what stands before it is a category or a brand, and the whole
+   is neither ("doubletree by hilton" is a brand, not a doubletree near a village named
+   Hilton), the text is read both ways, for "pizza on main" is a shop and also pizza on
+   the Main Street nearby: the shop of that name comes before the others as a rule (its
+   exact name gets the context bonus). A name only half typed is not known yet and is
+   still split.
+   The cases of both, the state's word and such names, are `tests/state_words.json`,
+   which the Kotlin tests read too.
 2. Is the whole phrase a category word, a brand alias or a known name? If not,
    try the last 1-3 words as a place ("walmart erie", "pizza 16509").
 3. Typo candidates for unknown words and for rare words one edit away from a
