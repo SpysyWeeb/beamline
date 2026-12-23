@@ -32,7 +32,12 @@ android {
     }
 
     testOptions {
-        unitTests.all { it.useJUnitPlatform() }
+        unitTests.all {
+            it.useJUnitPlatform()
+            // SpaceCasesTest reads the space cases of :core:download: a change of them runs the tests again.
+            it.inputs.file("../../core/download/src/test/resources/space-cases.json")
+                .withPropertyName("spaceCases").withPathSensitivity(PathSensitivity.NONE)
+        }
     }
 }
 

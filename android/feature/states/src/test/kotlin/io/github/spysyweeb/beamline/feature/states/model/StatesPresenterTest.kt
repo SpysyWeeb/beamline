@@ -19,6 +19,7 @@ import io.github.spysyweeb.beamline.download.JobPhase
 import io.github.spysyweeb.beamline.download.JobProgress
 import io.github.spysyweeb.beamline.download.NetworkState
 import io.github.spysyweeb.beamline.download.PauseReason
+import io.github.spysyweeb.beamline.download.RoadFile
 import io.github.spysyweeb.beamline.download.TransferFile
 import io.github.spysyweeb.beamline.download.Unusable
 import io.github.spysyweeb.beamline.download.UnusablePack
@@ -79,8 +80,8 @@ class StatesPresenterTest {
         selectedOnMap: Boolean = false,
     ) = StatesInput(
         mode = mode, names = names, neighbours = mapOf("RI" to listOf("CT", "MA")), catalog = catalog, installed = installed, job = job,
-        network = network, units = units, nowMs = now, zone = zone, freeBytes = free, moves = true, selected = selected, sheetOpen = sheet,
-        sheetKind = kind, includeAddresses = include, changesOptionalParts = true, query = query, selectedOnMap = selectedOnMap,
+        network = network, units = units, nowMs = now, zone = zone, freeBytes = free, moves = true, roads = RoadFile(), selected = selected,
+        sheetOpen = sheet, sheetKind = kind, includeAddresses = include, changesOptionalParts = true, query = query, selectedOnMap = selectedOnMap,
     )
 
     private fun job(phase: JobPhase, done: Long = 238_000_000, wait: WaitReason? = null, pause: PauseReason? = null, fail: FailReason? = null,
@@ -219,7 +220,7 @@ class StatesPresenterTest {
         assertEquals("Download when online", off.primary!!.label)
 
         val short = StatesPresenter.present(input(selected = "PA", sheet = true, free = 800_000_000)).sheet!!
-        assertEquals("Needs about 1.9 GB free. This phone has 0.8 GB free.", short.spaceLine)
+        assertEquals("Needs about 2.0 GB free. This phone has 0.8 GB free.", short.spaceLine)
         assertEquals("Free up space", short.primary!!.label)
         assertEquals("Cancel", short.secondary!!.label)
 
@@ -801,9 +802,9 @@ class StatesPresenterTest {
      */
     @Test
     fun freeUpSpaceAsksForTheWholeNeed() {
-        // the sheet: needs about 1.9 GB (1,948,270,524 bytes), 0.8 GB free
+        // the sheet: needs about 2.0 GB (1,952,464,828 bytes), 0.8 GB free
         val short = StatesPresenter.present(input(selected = "PA", sheet = true, free = 800_000_000)).sheet!!
-        assertEquals(StatesEvent.FreeUpSpace(1_948_270_524), short.primary!!.event)
+        assertEquals(StatesEvent.FreeUpSpace(1_952_464_828), short.primary!!.event)
         // the paused card: the job's own need (1.9 GB needed, 0.8 GB free)
         val paused = StatesPresenter.jobUi(job(JobPhase.PAUSED, pause = PauseReason.NO_SPACE), input())
         assertEquals(StatesEvent.FreeUpSpace(1_900_000_000), paused.actions.first { it.label == "Free up space" }.event)

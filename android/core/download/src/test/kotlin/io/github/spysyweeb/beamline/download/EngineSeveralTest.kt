@@ -1,6 +1,5 @@
 package io.github.spysyweeb.beamline.download
 
-import io.github.spysyweeb.beamline.api.data.ArchiveInfo
 import io.github.spysyweeb.beamline.api.data.FolderInstall
 import io.github.spysyweeb.beamline.api.data.InstallStatus
 import io.github.spysyweeb.beamline.api.data.InstallStep
@@ -21,7 +20,6 @@ import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -247,14 +245,10 @@ class EngineSeveralTest {
     fun tooLittleSpaceForEveryPackPausesBeforeAnyPart() = runTest {
         val h = harness()
         h.publish(pa, oh)
-        h.installed.neededFor[pa.id] = 300_000_000
-        h.installed.neededFor[oh.id] = 500_000_000
         val choices = h.update(pa to true, oh to false)
-        fun info(p: TestPack, needed: Long) =
-            ArchiveInfo(p.id, p.name, p.state, p.snapshot, needed, p.part("addresses").bytes.size.toLong(), false, 0, emptyList())
+        // the same sum as the sheets', with the manifests on the phone already
         val onDisk = pa.manifestBytes.size.toLong() + oh.manifestBytes.size
-        val need = Space.exactAll(choices, onDisk, TEST_RULES.spaceMarginBytes, listOf(info(pa, 300_000_000), info(oh, 500_000_000)))
-        assertNotEquals(need, Space.exactAll(choices, onDisk, TEST_RULES.spaceMarginBytes, listOf(info(pa, 500_000_000), info(oh, 300_000_000))))
+        val need = spaceNeeded(choices, true, RoadFile(), onDisk, TEST_RULES.spaceMarginBytes)
         h.free = need - 1
         val e = h.engine(backgroundScope)
         e.recover()
@@ -506,7 +500,6 @@ class EngineSeveralTest {
         // refused with too little free space: a pause, the files kept
         val h3 = harness(File(dir, "space"))
         h3.installed.failWith = "Not enough space."
-        h3.installed.neededBytes = 10_000_000
         val e3 = h3.engine(backgroundScope)
         e3.recover()
         e3.startAll(h3.update(pa to false, oh to false), false)

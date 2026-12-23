@@ -20,9 +20,10 @@ import io.github.spysyweeb.beamline.download.JobProgress
 import io.github.spysyweeb.beamline.download.NetworkState
 import io.github.spysyweeb.beamline.download.PackChoice
 import io.github.spysyweeb.beamline.download.PauseReason
-import io.github.spysyweeb.beamline.download.Space
+import io.github.spysyweeb.beamline.download.RoadFile
 import io.github.spysyweeb.beamline.download.TransferFile
 import io.github.spysyweeb.beamline.download.WaitReason
+import io.github.spysyweeb.beamline.download.spaceNeeded
 import io.github.spysyweeb.beamline.feature.states.ScreenState
 import io.github.spysyweeb.beamline.feature.states.StatesMode
 import io.github.spysyweeb.beamline.feature.states.mapChipOf
@@ -49,7 +50,6 @@ class UpdateAllTest {
     private val hex = "a".repeat(64)
     private val old = 202611152241L
     private val new = 202612020300L
-    private val routingSet = 1_268_858_880L
     private val margin = 200_000_000L
 
     private fun part(name: String, file: String, bytes: Long, transfer: Long, optional: Boolean = false, credit: String = "© OpenStreetMap contributors") =
@@ -96,6 +96,9 @@ class UpdateAllTest {
     private fun phone(vararg packs: PackInfo, build: String = "P") =
         InstalledSet(scanned = true, packs = packs.toList(), routing = RoutingSet("/r/valhalla.json", build, "3.5.1", packs.map { it.state }, emptySet()))
 
+    /** The road file of [phone]: every state's road part is as large as in [entry]. */
+    private fun roads(phone: InstalledSet) = RoadFile(634_429_440L * phone.packs.size, phone.packs.associate { it.state to 634_429_440L })
+
     private val names = mapOf("PA" to "Pennsylvania", "OH" to "Ohio", "NY" to "New York", "CT" to "Connecticut", "DE" to "Delaware")
     private val wifi = NetworkState(connected = true, unmetered = true)
 
@@ -117,7 +120,7 @@ class UpdateAllTest {
         readyNames: List<String> = emptyList(),
     ) = StatesInput(
         mode = mode, names = names, catalog = catalog, installed = installed, job = job, network = network, units = units, nowMs = now, zone = zone,
-        freeBytes = free, moves = true, routingSetBytes = routingSet, marginBytes = margin, selected = selected, sheetPack = sheetPack, sheetKind = kind,
+        freeBytes = free, moves = true, roads = roads(installed), marginBytes = margin, selected = selected, sheetPack = sheetPack, sheetKind = kind,
         sheetOpen = sheet, query = query, dialog = dialog, readyPackId = readyPackId, changesOptionalParts = true, together = together, readyNames = readyNames,
     )
 
@@ -196,8 +199,8 @@ class UpdateAllTest {
         val phone = phone(ohOn, paOn)
         fun sheet(network: NetworkState = wifi, free: Long = 24_000_000_000, selected: String? = null) =
             present(input(list, phone, network = network, free = free, selected = selected, sheet = true, kind = SheetKind.UPDATE_ALL)).sheet!!
-        val need = Space.estimateAll(listOf(PackChoice(oh(), JobKind.UPDATE, false), PackChoice(pa(), JobKind.UPDATE, true)), routingSet, 0, margin)
-        assertEquals(4_885_399_928, need)
+        val need = spaceNeeded(listOf(PackChoice(oh(), JobKind.UPDATE, false), PackChoice(pa(), JobKind.UPDATE, true)), true, roads(phone), 0, margin)
+        assertEquals(3_620_735_352, need)
         val s = sheet()
         assertEquals("", s.code)
         assertEquals("Update Ohio and Pennsylvania", s.title)
@@ -212,7 +215,7 @@ class UpdateAllTest {
             s.lines,
         )
         assertNull(s.houseNumbers, "each state keeps house numbers as it has them")
-        assertEquals("Needs about 4.9 GB free. Free now: 24 GB.", s.spaceLine)
+        assertEquals("Needs about 3.6 GB free. Free now: 24 GB.", s.spaceLine)
         assertEquals(Texts.spaceForAll(need, 24_000_000_000), s.spaceLine)
         assertNull(s.connectionLine)
         assertEquals(Action("Update all", StatesEvent.Download(false)), s.primary)
@@ -234,7 +237,7 @@ class UpdateAllTest {
         assertEquals(Action("Not now", StatesEvent.CloseSheet), offline.secondary)
 
         val short = sheet(free = 2_100_000_000)
-        assertEquals("Needs about 4.9 GB free. This phone has 2.1 GB free.", short.spaceLine)
+        assertEquals("Needs about 3.6 GB free. This phone has 2.1 GB free.", short.spaceLine)
         assertNull(short.connectionLine)
         assertEquals(Action("Free up space", StatesEvent.FreeUpSpace(need)), short.primary)
         assertEquals(Action("Cancel", StatesEvent.CloseSheet), short.secondary)
@@ -383,9 +386,9 @@ class UpdateAllTest {
             ),
             s.lines,
         )
-        val need = Space.estimateAll(listOf(PackChoice(oh(), JobKind.INSTALL, true), PackChoice(pa(), JobKind.UPDATE, true)), routingSet, 0, margin)
+        val need = spaceNeeded(listOf(PackChoice(oh(), JobKind.INSTALL, true), PackChoice(pa(), JobKind.UPDATE, true)), true, roads(phone), 0, margin)
         assertEquals("Needs about ${Texts.space(need)} free. Free now: 24 GB.", s.spaceLine)
-        assertEquals("Needs about 5.0 GB free. Free now: 24 GB.", s.spaceLine)
+        assertEquals("Needs about 3.7 GB free. Free now: 24 GB.", s.spaceLine)
         assertEquals(HouseNumbersUi(true, "House numbers for Ohio", "Find addresses like \"4319 Peach St\". Adds 31 MB.", "Sources: © OpenStreetMap contributors; U.S. Census Bureau TIGER/Line"), s.houseNumbers)
         assertNull(s.connectionLine)
         assertEquals(Action("Download", StatesEvent.Download(false)), s.primary)
@@ -413,9 +416,9 @@ class UpdateAllTest {
         assertEquals(Action("Download when online", StatesEvent.Download(false)), offline.primary)
         assertEquals(Action("Cancel", StatesEvent.CloseSheet), offline.secondary)
 
-        val need = Space.estimateAll(listOf(PackChoice(oh(), JobKind.INSTALL, true), PackChoice(pa(), JobKind.UPDATE, true)), routingSet, 0, margin)
+        val need = spaceNeeded(listOf(PackChoice(oh(), JobKind.INSTALL, true), PackChoice(pa(), JobKind.UPDATE, true)), true, roads(phone), 0, margin)
         val short = present(input(list, phone, selected = "OH", sheet = true, free = 2_100_000_000)).sheet!!
-        assertEquals("Needs about 5.0 GB free. This phone has 2.1 GB free.", short.spaceLine)
+        assertEquals("Needs about 3.7 GB free. This phone has 2.1 GB free.", short.spaceLine)
         assertNull(short.connectionLine)
         assertEquals(Action("Free up space", StatesEvent.FreeUpSpace(need)), short.primary)
         assertEquals(Action("Cancel", StatesEvent.CloseSheet), short.secondary)

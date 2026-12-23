@@ -7,6 +7,7 @@ import io.github.spysyweeb.beamline.api.data.PackIssue
 import io.github.spysyweeb.beamline.packs.InstallRecord
 import io.github.spysyweeb.beamline.packs.InstallRules
 import io.github.spysyweeb.beamline.packs.Readers
+import io.github.spysyweeb.beamline.routing.packs.RoutingPackManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -291,7 +292,7 @@ class InstalledLibraryTest {
         val info = runBlocking { probe.inspect(mini.archiveSource()) }
         val parts = mini.files.values.sumOf { it.size.toLong() }
         val routingPart = mini.files.getValue("routing.tar").size.toLong()
-        val margin = 1_000_000L + InstalledCore.ROUTING_RESERVE
+        val margin = 1_000_000L + RoutingPackManager.STAGING_RESERVE
         assertEquals(parts + InstalledCore.MANIFEST_RESERVE + routingPart + margin, info.neededBytes, "parts + the new merged set + the margins")
         assertEquals(mini.files.getValue("addresses.sqlite").size.toLong(), info.addressesBytes)
         assertEquals(emptyList<String>(), info.problems, "free space is never a problem of inspect")

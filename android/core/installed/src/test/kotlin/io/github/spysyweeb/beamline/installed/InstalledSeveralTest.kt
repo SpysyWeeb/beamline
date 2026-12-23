@@ -7,6 +7,7 @@ import io.github.spysyweeb.beamline.api.data.PackFolder
 import io.github.spysyweeb.beamline.api.data.PackIssue
 import io.github.spysyweeb.beamline.packs.InstallRecord
 import io.github.spysyweeb.beamline.packs.InstallRules
+import io.github.spysyweeb.beamline.routing.packs.RoutingPackManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -346,7 +347,7 @@ class InstalledSeveralTest {
     }
 
     @Test
-    fun `the space check counts the routing set and the margin once and every routing part`() {
+    fun `the space check counts every routing part and the margin once`() {
         phone("pa", "oh")
         val paPack = new("pa")
         val ohPack = new("oh")
@@ -355,9 +356,9 @@ class InstalledSeveralTest {
         val folders = listOf(files(pa), files(oh))
         fun routingPart(p: MiniStates.Pack) = p.files.getValue("routing.tar").size.toLong()
         fun mb(b: Long) = (b + 999_999) / 1_000_000
-        val set = File(routing, "routing.tar").length()
-        val margin = InstalledCore.ROUTING_RESERVE + 1_000_000L
-        val need = set + routingPart(ohPack) + routingPart(paPack) + margin
+        val margin = RoutingPackManager.STAGING_RESERVE + 1_000_000L
+        // both states get new roads: none of the old ones are in the new set
+        val need = routingPart(ohPack) + routingPart(paPack) + margin
 
         val tight = library(free = { need - 1 })
         val seen = tight.statuses {
@@ -371,7 +372,7 @@ class InstalledSeveralTest {
         assertEquals(emptyList<String>(), hidden())
 
         // one folder through the same front end keeps its sentence
-        val needOne = set + routingPart(paPack) + margin
+        val needOne = MiniStates.pack("oh", routingTmp = work).files.getValue("routing.tar").size + routingPart(paPack) + margin // Ohio's roads stay
         val tightOne = library(free = { needOne - 1 })
         assertTrue(tightOne.startInstallFromFolder(pa, true))
         val one = tightOne.result()

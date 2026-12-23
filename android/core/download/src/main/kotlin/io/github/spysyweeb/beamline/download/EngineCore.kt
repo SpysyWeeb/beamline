@@ -1,6 +1,5 @@
 package io.github.spysyweeb.beamline.download
 
-import io.github.spysyweeb.beamline.api.data.ArchiveInfo
 import io.github.spysyweeb.beamline.api.data.FolderInstall
 import io.github.spysyweeb.beamline.api.data.InstallStatus
 import io.github.spysyweeb.beamline.api.data.InstalledData
@@ -100,10 +99,7 @@ internal class EngineCore(
      * One pack of the job: its catalog entry, its choices and its folder. [index] 0 is the job's own pack
      * (the record's entry, the folder with job.json); the others are the record's `others` in order.
      */
-    private class Member(val index: Int, val pack: CatalogPack, val kind: JobKind, val includeOptional: Boolean, val folder: File) {
-        /** What inspect said in this run. */
-        var info: ArchiveInfo? = null
-    }
+    private class Member(val index: Int, val pack: CatalogPack, val kind: JobKind, val includeOptional: Boolean, val folder: File)
 
     /** The job in memory: its packs, the record as on disk, and what is not persisted. */
     private class Active(val members: List<Member>, var record: JobRecord) {
@@ -524,7 +520,6 @@ internal class EngineCore(
                 val newer = problems.any { it.contains("newer", ignoreCase = true) || it.contains("update the app", ignoreCase = true) }
                 failNow(a, gen, if (newer) FailReason.NEEDS_NEWER_APP else FailReason.REJECTED, problems.joinToString("\n"))
             }
-            m.info = info
         }
         val need = needBytes(a)
         val free = freeHere()
@@ -546,30 +541,13 @@ internal class EngineCore(
         if (waits.isNotEmpty()) failNow(a, gen, FailReason.OTHER_ROAD_BUILD, waitsFor = waits)
     }
 
-    /**
-     * The job's need of free space (2.6). One pack: [Space.exact] with this run's inspect, else
-     * [Space.estimate]. Several: [Space.exactAll] or [Space.estimateAll] over the packs not installed yet.
-     */
+    /** The job's need of free space (2.6) for the packs not installed yet: [spaceNeeded], the sum of the sheets too. */
     private fun needBytes(a: Active): Long {
-        if (!a.several) {
-            val m = a.members[0]
-            val onDisk = verifiedBytes(a, m)
-            val info = m.info
-            return if (info != null) {
-                Space.exact(m.pack, m.kind, m.includeOptional, handoff.moves, onDisk, rules.spaceMarginBytes, info)
-            } else {
-                Space.estimate(m.pack, m.kind, m.includeOptional, handoff.moves, 0, onDisk, rules.spaceMarginBytes)
-            }
-        }
         val todo = todo(a)
-        val choices = todo.map { PackChoice(it.pack, it.kind, it.includeOptional) }
-        val onDisk = todo.sumOf { verifiedBytes(a, it) }
-        val infos = todo.mapNotNull { it.info }
-        return if (infos.size == todo.size) {
-            Space.exactAll(choices, onDisk, rules.spaceMarginBytes, infos)
-        } else {
-            Space.estimateAll(choices, 0, onDisk, rules.spaceMarginBytes)
-        }
+        return spaceNeeded(
+            todo.map { PackChoice(it.pack, it.kind, it.includeOptional) }, handoff.moves, RoadFile.of(installed.installed.value),
+            todo.sumOf { verifiedBytes(a, it) }, rules.spaceMarginBytes,
+        )
     }
 
     private fun pauseNoSpace(a: Active, gen: Int): Nothing =

@@ -16,6 +16,7 @@ import io.github.spysyweeb.beamline.download.DownloadJob
 import io.github.spysyweeb.beamline.download.DownloadRules
 import io.github.spysyweeb.beamline.download.JobPhase
 import io.github.spysyweeb.beamline.download.NetworkState
+import io.github.spysyweeb.beamline.download.RoadFile
 import io.github.spysyweeb.beamline.download.StartResult
 import io.github.spysyweeb.beamline.download.WaitReason
 import io.github.spysyweeb.beamline.download.continuesByItself
@@ -329,7 +330,8 @@ internal class GetPacksCore(
     }
 
     fun input(mode: StatesMode, debug: Boolean): Flow<StatesInput> = combine(
-        combine(catalog, installed.installed, installed.install, job) { c, set, st, j -> Quad(c, set, st, j) },
+        // the road file is read once per installed set: a change of it is published as a new set
+        combine(catalog, installed.installed.map { it to RoadFile.of(it) }, installed.install, job) { c, (set, roads), st, j -> Quad(c, set, roads, st, j) },
         combine(network, units, settings.settings, ticker) { n, u, s, t -> Quad2(n, u, s, t) },
         screen, combine(flags, fileInstall, notificationQuestion) { f, fi, q -> Triple(f, fi, q) }, ui.state,
     ) { a, b, sc, ff, c ->
@@ -340,7 +342,7 @@ internal class GetPacksCore(
             mode = mode, names = names, neighbours = shapes.states.associate { it.code to it.neighbours },
             catalog = a.c, installed = a.set, install = a.st, job = a.j, network = b.n, units = b.u,
             nowMs = nowMs, zone = ZoneId.systemDefault(), freeBytes = freeNow(), moves = handoff.moves,
-            routingSetBytes = config.routingSetBytes(), marginBytes = rules.spaceMarginBytes, selected = sc.selected, sheetPack = sc.sheetPack,
+            roads = a.roads, marginBytes = rules.spaceMarginBytes, selected = sc.selected, sheetPack = sc.sheetPack,
             sheetKind = sc.sheetKind, sheetOpen = sc.sheetOpen, includeAddresses = b.s.includeAddresses, query = sc.query,
             chooser = sc.chooser, dialog = sc.dialog, mapHint = sc.mapHint, notificationsOff = StatesPresenter.notificationsOffShown(
                 enabled = notificationsEnabled(), askable = notificationsAskable(), asked = c.notificationsAsked, questionOpen = question,
@@ -359,7 +361,7 @@ internal class GetPacksCore(
         return config.freeBytes(config.downloadsDir)
     }
 
-    private data class Quad(val c: CatalogState, val set: io.github.spysyweeb.beamline.api.data.InstalledSet, val st: InstallStatus, val j: DownloadJob?)
+    private data class Quad(val c: CatalogState, val set: InstalledSet, val roads: RoadFile, val st: InstallStatus, val j: DownloadJob?)
     private data class Quad2(val n: NetworkState, val u: UnitFormatter, val s: io.github.spysyweeb.beamline.settings.Settings, val t: Long)
 
     fun notificationsEnabled(): Boolean = androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled()

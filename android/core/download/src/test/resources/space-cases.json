@@ -1,0 +1,55 @@
+{
+  "_comment": "Made-up sizes of updates and downloads, and the free bytes each needs. JobSpaceTest (:core:download), SpaceCasesTest (:feature:states) and InstalledSpaceTest (:core:installed) read this one file, so the sheets, the downloads and the installer cannot ask for different numbers. on_phone: the road part each installed state came with, by state; job: per state the new road part and the rest of its pack; needs: before the download; needs_at_install: with every part downloaded.",
+  "margin_bytes": 200000000,
+  "manifest_bytes": 2000,
+  "cases": [
+    {
+      "name": "seven states updated together: no old roads stay",
+      "road_file": 2400000000,
+      "on_phone": {"DE": 150000000, "MD": 380000000, "NJ": 500000000, "NY": 700000000, "OH": 670000000, "PA": 900000000, "WV": 230000000},
+      "job": {"DE": {"roads": 150000000, "rest": 90000000}, "MD": {"roads": 390000000, "rest": 310000000}, "NJ": {"roads": 500000000, "rest": 420000000}, "NY": {"roads": 700000000, "rest": 680000000}, "OH": {"roads": 670000000, "rest": 570000000}, "PA": {"roads": 910000000, "rest": 660000000}, "WV": {"roads": 230000000, "rest": 240000000}},
+      "needs": 10274208304,
+      "needs_at_install": 3754194304
+    },
+    {
+      "name": "one state updated: the other states' parts are smaller than the road file",
+      "road_file": 1500000000,
+      "on_phone": {"OH": 670000000, "PA": 900000000, "WV": 230000000},
+      "job": {"PA": {"roads": 910000000, "rest": 660000000}},
+      "needs": 3584196304,
+      "needs_at_install": 2014194304
+    },
+    {
+      "name": "one state updated: the other states' parts share roads, so the road file is smaller",
+      "road_file": 1500000000,
+      "on_phone": {"OH": 670000000, "PA": 900000000, "WV": 230000000},
+      "job": {"WV": {"roads": 230000000, "rest": 240000000}},
+      "needs": 2404196304,
+      "needs_at_install": 1934194304
+    },
+    {
+      "name": "a state added: the whole road file stays",
+      "road_file": 1500000000,
+      "on_phone": {"OH": 670000000, "PA": 900000000, "WV": 230000000},
+      "job": {"NY": {"roads": 700000000, "rest": 680000000}},
+      "needs": 3784196304,
+      "needs_at_install": 2404194304
+    },
+    {
+      "name": "a state added and the others updated with it",
+      "road_file": 1500000000,
+      "on_phone": {"OH": 670000000, "PA": 900000000, "WV": 230000000},
+      "job": {"NY": {"roads": 700000000, "rest": 680000000}, "OH": {"roads": 670000000, "rest": 570000000}, "PA": {"roads": 910000000, "rest": 660000000}, "WV": {"roads": 230000000, "rest": 240000000}},
+      "needs": 7374202304,
+      "needs_at_install": 2714194304
+    },
+    {
+      "name": "the first state: there is no road file",
+      "road_file": 0,
+      "on_phone": {},
+      "job": {"PA": {"roads": 910000000, "rest": 660000000}},
+      "needs": 2684196304,
+      "needs_at_install": 1114194304
+    }
+  ]
+}

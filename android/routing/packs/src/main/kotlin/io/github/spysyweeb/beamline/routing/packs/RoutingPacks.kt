@@ -332,6 +332,18 @@ class RoutingPackManager(
         return UninstallReport(states, drop.size, theirs.size - drop.size, if (tileSet.exists()) tileSet.length() else 0, clock() - t0)
     }
 
+    /**
+     * The free bytes an [install] needs that replaces the states [replaced] and brings pack tars of [tarBytes] in all: the
+     * new tile set, written beside the old one, holds the new tiles and those of the states that stay. These count with
+     * their own tars' sizes, but never more than the whole old set (a border tile is in two tars, and in the set once). An
+     * upper bound known before the packs are there; [install] checks the exact size. Changes nothing on the device, so it
+     * may be asked while a change runs. The downloads ask for the same bytes (spaceNeeded in :core:download).
+     */
+    fun bytesForInstall(replaced: Set<String>, tarBytes: Long): Long {
+        val staying = readInstalled().filterKeys { it !in replaced }.values.sumOf { it.tarBytes }
+        return minOf(tileSet.length(), staying) + tarBytes + STAGING_RESERVE
+    }
+
     /** The new tile set is written beside the old one before the swap: it needs its whole size free. */
     private fun checkFreeSpace(tileBytes: Collection<Long>) {
         deviceDir.mkdirs()
@@ -465,7 +477,7 @@ class RoutingPackManager(
 
     companion object {
         /** Room kept free beside the new tile set for the staged manifests and device files. */
-        private const val STAGING_RESERVE = 4L shl 20
+        const val STAGING_RESERVE = 4L shl 20
 
         private fun mib(b: Long) = b / (1L shl 20)
 

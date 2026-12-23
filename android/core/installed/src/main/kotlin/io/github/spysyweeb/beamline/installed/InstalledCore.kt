@@ -546,9 +546,9 @@ internal class InstalledCore(
         return copied + manifest + mergeBytes(listOf(m))
     }
 
-    /** The routing merge's peak for [ms]: the merged set now beside every new routing part, plus the reserve and the margin once. */
+    /** The routing merge's peak for [ms], the packs of one change ([RoutingPackManager.bytesForInstall]), plus the margin once. */
     private fun mergeBytes(ms: List<PackManifest>): Long =
-        (routing.tileSet.takeIf { it.isFile }?.length() ?: 0L) + ms.sumOf { it.routing?.bytes ?: 0L } + ROUTING_RESERVE + rules.freeSpaceMarginBytes
+        routing.bytesForInstall(ms.map { it.state.lowercase() }.toSet(), ms.sumOf { it.routing?.bytes ?: 0L }) + rules.freeSpaceMarginBytes
 
     suspend fun inspect(archive: PackArchive): ArchiveInfo = withContext(io) {
         val text = try {
@@ -1261,9 +1261,6 @@ internal class InstalledCore(
 
         /** Room counted for manifest.json and install-record.json in a staging folder. */
         const val MANIFEST_RESERVE = 64L * 1024
-
-        /** What RoutingPackManager keeps free beside the new tile set (its staged manifests). */
-        const val ROUTING_RESERVE = 4L shl 20
 
         /** Names as a sentence lists them: "Ohio", "Ohio and Pennsylvania", "Ohio, Pennsylvania and New York". */
         private fun joinNames(names: List<String>): String =

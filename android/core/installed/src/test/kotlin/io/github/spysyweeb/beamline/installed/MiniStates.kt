@@ -39,6 +39,10 @@ object MiniStates {
         "pa" to State("Pennsylvania", listOf(-80.52, 39.72, -74.69, 42.52), listOf("2/000/752/000.gph", "2/000/752/001.gph", "0/002/904.gph")),
         "oh" to State("Ohio", listOf(-84.82, 38.40, -80.52, 42.33), listOf("2/000/752/000.gph", "2/000/751/999.gph", "0/002/903.gph")),
         "wv" to State("West Virginia", listOf(-82.64, 37.20, -77.72, 40.64), listOf("2/000/752/000.gph", "2/000/751/998.gph", "0/002/902.gph")),
+        "ny" to State("New York", listOf(-79.77, 40.49, -71.85, 45.02), listOf("2/000/752/000.gph", "2/000/751/997.gph", "0/002/901.gph")),
+        "nj" to State("New Jersey", listOf(-75.57, 38.92, -73.89, 41.36), listOf("2/000/752/000.gph", "2/000/751/996.gph", "0/002/900.gph")),
+        "md" to State("Maryland", listOf(-79.49, 37.88, -75.04, 39.73), listOf("2/000/752/000.gph", "2/000/751/995.gph", "0/002/899.gph")),
+        "de" to State("Delaware", listOf(-75.79, 38.45, -75.04, 39.84), listOf("2/000/752/000.gph", "2/000/751/994.gph", "0/002/898.gph")),
     )
 
     fun tile(path: String, salt: Int = 0): ByteArray {
@@ -82,7 +86,7 @@ object MiniStates {
     }
 
     /**
-     * A format-3 pack of the mini state [state] ("pa", "oh" or "wv"); [version] its pack_version, [salt]
+     * A format-3 pack of the mini state [state] (a key of [STATES]); [version] its pack_version, [salt]
      * changes the bytes (a newer build), [searchFp] / [manifestVersion] for the refusal tests;
      * [build] the routing graph build, [routingState] the state its routing.json names (and whose
      * tiles it holds), [packId] its pack_id, [replaced] part files with other bytes (by file name;

@@ -151,9 +151,6 @@ class FakeInstalled : InstalledData {
     var problems: List<String> = emptyList()
     /** pack id -> the problems inspect reports for that pack (else [problems]). */
     val problemsFor = HashMap<String, List<String>>()
-    var neededBytes = 0L
-    /** pack id -> the bytes inspect says that pack needs (else [neededBytes]). */
-    val neededFor = HashMap<String, Long>()
     var busy = false
     var failWith: String? = null
     var cancelResult = false
@@ -179,7 +176,7 @@ class FakeInstalled : InstalledData {
         return ArchiveInfo(
             packId = id, name = m["name"]!!.jsonPrimitive.content,
             state = m["state"]!!.jsonPrimitive.content, osmSnapshot = m["osm_snapshot"]!!.jsonPrimitive.content,
-            neededBytes = neededFor[id] ?: neededBytes, addressesBytes = addresses, replacesInstalled = false, freeBytes = 0,
+            neededBytes = 0, addressesBytes = addresses, replacesInstalled = false, freeBytes = 0,
             problems = problemsFor[id] ?: problems,
         )
     }

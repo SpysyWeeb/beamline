@@ -97,6 +97,17 @@ class SpaceAllTest {
         assertEquals(4_805_395_508, Space.estimateAll(choices, routingSetBytes = 1_268_858_880, onDiskBytes = 0, marginBytes = 200_000_000))
     }
 
+    /** What the sheets ask for the same two states: neither one's old roads stay, so nothing of the set on the phone is counted. */
+    @Test
+    fun theSheetsAskAbout3Point5GigabytesForThem() {
+        val ohio = state("OH", "Ohio")
+        val pennsylvania = PackChoice(state("PA", "Pennsylvania"), JobKind.UPDATE, false)
+        val both = RoadFile(2 * ROUTING, mapOf("OH" to ROUTING, "PA" to ROUTING))
+        assertEquals(3_540_730_932, spaceNeeded(listOf(PackChoice(ohio, JobKind.UPDATE, false), pennsylvania), true, both, 0, 200_000_000), "Update all")
+        val one = RoadFile(ROUTING, mapOf("PA" to ROUTING))
+        assertEquals(3_540_730_932, spaceNeeded(listOf(PackChoice(ohio, JobKind.INSTALL, false), pennsylvania), true, one, 0, 200_000_000), "Ohio added")
+    }
+
     @Test
     fun eachPackIsMeasuredWithItsOwnInspect() {
         // Ohio is half of Pennsylvania in every part, and the two inspects saw routing sets of different sizes

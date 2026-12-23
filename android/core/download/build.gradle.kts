@@ -41,6 +41,9 @@ tasks.test {
     useJUnitPlatform()
     // The data-file check compares download_rules.json with packbuilder/ (repo root = ../../..)
     systemProperty("beamline.repoRoot", rootProject.projectDir.parentFile.absolutePath)
+    // The rule files the tests read outside this module (the installer's margin among them): a change runs the tests again.
+    inputs.files("../../../packbuilder/catalog/download_rules.json", "../../app/src/main/assets/rules/packs.json")
+        .withPropertyName("rulesOutside").withPathSensitivity(PathSensitivity.NONE)
     testLogging {
         events("passed", "failed", "skipped")
     }

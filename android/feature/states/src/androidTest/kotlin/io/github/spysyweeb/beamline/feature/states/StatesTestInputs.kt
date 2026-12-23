@@ -20,6 +20,7 @@ import io.github.spysyweeb.beamline.download.JobKind
 import io.github.spysyweeb.beamline.download.JobPhase
 import io.github.spysyweeb.beamline.download.JobProgress
 import io.github.spysyweeb.beamline.download.NetworkState
+import io.github.spysyweeb.beamline.download.RoadFile
 import io.github.spysyweeb.beamline.download.TransferFile
 import io.github.spysyweeb.beamline.feature.states.map.StateShapes
 import io.github.spysyweeb.beamline.feature.states.model.SheetKind
@@ -139,8 +140,8 @@ internal object StatesTestInputs {
         mode = mode, names = shapes.states.associate { it.code to it.name }, neighbours = shapes.states.associate { it.code to it.neighbours },
         catalog = list, installed = installed, job = job, network = NetworkState(connected = true, unmetered = true),
         units = UnitFormatter(UnitRules.bundled(), UnitSystem.IMPERIAL), nowMs = NOW, zone = ZoneId.of("America/New_York"),
-        freeBytes = 9_900_000_000, moves = true, query = query, selected = selected, sheetOpen = sheetOpen,
-        changesOptionalParts = changesOptionalParts, together = together, sheetKind = sheetKind,
+        freeBytes = 9_900_000_000, moves = true, roads = RoadFile(), query = query, selected = selected,
+        sheetOpen = sheetOpen, changesOptionalParts = changesOptionalParts, together = together, sheetKind = sheetKind,
     )
 
     /** The presenter's screen for these inputs. */

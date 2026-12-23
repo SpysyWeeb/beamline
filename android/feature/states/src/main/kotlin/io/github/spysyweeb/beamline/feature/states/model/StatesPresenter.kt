@@ -17,11 +17,13 @@ import io.github.spysyweeb.beamline.download.NetworkState
 import io.github.spysyweeb.beamline.download.PackChoice
 import io.github.spysyweeb.beamline.download.PackUpdate
 import io.github.spysyweeb.beamline.download.PauseReason
+import io.github.spysyweeb.beamline.download.RoadFile
 import io.github.spysyweeb.beamline.download.Space
 import io.github.spysyweeb.beamline.download.Unusable
 import io.github.spysyweeb.beamline.download.UpdateOffer
 import io.github.spysyweeb.beamline.download.UpdateRule
 import io.github.spysyweeb.beamline.download.WaitReason
+import io.github.spysyweeb.beamline.download.spaceNeeded
 import io.github.spysyweeb.beamline.feature.states.StatesMode
 import io.github.spysyweeb.beamline.units.UnitFormatter
 import java.time.ZoneId
@@ -110,7 +112,8 @@ data class StatesInput(
     val zone: ZoneId,
     val freeBytes: Long,
     val moves: Boolean,
-    val routingSetBytes: Long = 0,
+    /** The road file on the phone: a download's need of free space depends on it. No default: without it the sheets ask for too little. */
+    val roads: RoadFile,
     val marginBytes: Long = 200_000_000,
     val selected: String? = null,
     /** The catalog entry the open sheet started with: a refresh does not change it (1.1 step 4). */
@@ -513,6 +516,9 @@ object StatesPresenter {
     /** What [choices] download in all. */
     private fun downloadOf(choices: List<PackChoice>): Long = choices.sumOf { it.pack.downloadBytes(it.includeOptional) }
 
+    /** The free space a job of [choices] needs, nothing downloaded yet: what the engine asks for when it starts. */
+    private fun needOf(choices: List<PackChoice>, input: StatesInput): Long = spaceNeeded(choices, input.moves, input.roads, 0, input.marginBytes)
+
     /** The installer's progress for a file install (1.4 "Using a file"), with the keep-open line of docs/architecture.md 4. */
     private fun fileProgress(input: StatesInput): JobUi? {
         val st = input.install as? InstallStatus.Running ?: return null
@@ -728,7 +734,7 @@ object StatesPresenter {
         val parts = Space.parts(pack, kind, include)
         val download = pack.manifest.bytes + parts.sumOf { it.transfer.bytes }
         val unpacked = pack.manifest.bytes + parts.sumOf { it.bytes }
-        val need = Space.estimate(pack, kind, include, input.moves, input.routingSetBytes, 0, input.marginBytes)
+        val need = needOf(listOf(PackChoice(pack, kind, include)), input)
         val optional = pack.parts.any { it.optional }
         val lines = mutableListOf<String>()
         val title: String
@@ -823,7 +829,7 @@ object StatesPresenter {
         val together = offer as? UpdateOffer.Together ?: return listChanged("", Texts.UPDATE_ALL)
         val choices = updateAllChoices(together.updates, input.installed)
         val download = downloadOf(choices)
-        val need = Space.estimateAll(choices, input.routingSetBytes, 0, input.marginBytes)
+        val need = needOf(choices, input)
         val lines = listOf(Texts.UPDATED_TOGETHER) +
             choices.map { Texts.updateEach(it.pack.name, it.pack.osmSnapshot, it.pack.downloadBytes(it.includeOptional)) } +
             listOf(Texts.downloadLine(download), Texts.KEEP_WORKING_ALL)
@@ -837,7 +843,7 @@ object StatesPresenter {
     private fun addWithUpdatesSheet(code: String, pack: CatalogPack, updates: List<PackUpdate>, input: StatesInput, v: CatalogView?): SheetUi {
         val choices = addChoices(pack, input.includeAddresses, updates, input.installed)
         val download = downloadOf(choices)
-        val need = Space.estimateAll(choices, input.routingSetBytes, 0, input.marginBytes)
+        val need = needOf(choices, input)
         val updated = updates.map { it.pack.name }
         val lines = listOf(
             Texts.sheetIntro(pack.name, pack.osmSnapshot),

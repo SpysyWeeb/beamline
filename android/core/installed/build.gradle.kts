@@ -50,6 +50,9 @@ tasks.test {
     maxHeapSize = "1g"
     systemProperty("beamline.r3Packs", r3Packs.get())
     systemProperty("beamline.v2Archive", v2Archive.get())
+    // InstalledSpaceTest reads the space cases of :core:download: a change of them runs the tests again.
+    inputs.file("../download/src/test/resources/space-cases.json")
+        .withPropertyName("spaceCases").withPathSensitivity(PathSensitivity.NONE)
     testLogging {
         events("passed", "failed", "skipped")
         showStandardStreams = true

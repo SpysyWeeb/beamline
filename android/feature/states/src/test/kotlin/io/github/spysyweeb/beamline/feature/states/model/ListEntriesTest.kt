@@ -10,6 +10,7 @@ import io.github.spysyweeb.beamline.download.CatalogPart
 import io.github.spysyweeb.beamline.download.CatalogState
 import io.github.spysyweeb.beamline.download.CatalogView
 import io.github.spysyweeb.beamline.download.NetworkState
+import io.github.spysyweeb.beamline.download.RoadFile
 import io.github.spysyweeb.beamline.download.TransferFile
 import io.github.spysyweeb.beamline.feature.states.StatesMode
 import io.github.spysyweeb.beamline.units.UnitFormatter
@@ -56,7 +57,7 @@ class ListEntriesTest {
             names = mapOf("PA" to "Pennsylvania", "OH" to "Ohio", "RI" to "Rhode Island", "CT" to "Connecticut", "MA" to "Massachusetts", "NY" to "New York"),
             catalog = catalog, installed = InstalledSet(scanned = true, packs = listOf(installedPa)), job = null,
             network = NetworkState(connected = true, unmetered = true), units = UnitFormatter(UnitRules.bundled(), UnitSystem.IMPERIAL),
-            nowMs = now, zone = ZoneId.of("America/New_York"), freeBytes = 24_000_000_000, moves = true, query = query,
+            nowMs = now, zone = ZoneId.of("America/New_York"), freeBytes = 24_000_000_000, moves = true, roads = RoadFile(), query = query,
         ),
     )
 

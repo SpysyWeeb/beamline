@@ -4,6 +4,7 @@ import io.github.spysyweeb.beamline.api.data.InstallStatus
 import io.github.spysyweeb.beamline.api.data.PackFolder
 import io.github.spysyweeb.beamline.packs.InstallRecord
 import io.github.spysyweeb.beamline.packs.InstallRules
+import io.github.spysyweeb.beamline.routing.packs.RoutingPackManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -116,7 +117,7 @@ class InstalledFolderTest {
         val routingPart = pa.files.getValue("routing.tar").size.toLong()
         val probe = library()
         val archiveNeed = runBlocking { probe.inspect(pa.archiveSource()) }.neededBytes
-        val folderNeed = routingPart + InstalledCore.ROUTING_RESERVE + 1_000_000L
+        val folderNeed = routingPart + RoutingPackManager.STAGING_RESERVE + 1_000_000L
         assertEquals(archiveNeed - parts - InstalledCore.MANIFEST_RESERVE, folderNeed)
         val tight = library(free = { folderNeed - 1 })
         val dir = downloads("us-pa-3")

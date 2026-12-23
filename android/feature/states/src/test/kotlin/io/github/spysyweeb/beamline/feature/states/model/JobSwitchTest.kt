@@ -5,6 +5,7 @@ import io.github.spysyweeb.beamline.download.CatalogState
 import io.github.spysyweeb.beamline.download.DownloadJob
 import io.github.spysyweeb.beamline.download.FailReason
 import io.github.spysyweeb.beamline.download.NetworkState
+import io.github.spysyweeb.beamline.download.RoadFile
 import io.github.spysyweeb.beamline.feature.states.StatesMode
 import io.github.spysyweeb.beamline.units.UnitFormatter
 import io.github.spysyweeb.beamline.units.UnitRules
@@ -86,7 +87,7 @@ class JobSwitchTest {
             mode = StatesMode.FIRST_RUN, names = mapOf("PA" to "Pennsylvania"), catalog = CatalogState.Off,
             installed = InstalledSet(scanned = true), job = null, network = NetworkState(connected = true, unmetered = true),
             units = UnitFormatter(UnitRules.bundled(), UnitSystem.IMPERIAL), nowMs = 1_794_830_400_000L,
-            zone = ZoneId.of("America/New_York"), freeBytes = 24_000_000_000, moves = true,
+            zone = ZoneId.of("America/New_York"), freeBytes = 24_000_000_000, moves = true, roads = RoadFile(),
         )
         val switched = StatesPresenter.jobUi(job(JobPhase.DOWNLOADING, newer), input.copy(switched = true))
         assertEquals("A newer Pennsylvania was published. Downloading that one.", switched.message)

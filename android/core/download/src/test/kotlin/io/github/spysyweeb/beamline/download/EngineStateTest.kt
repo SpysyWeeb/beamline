@@ -394,7 +394,6 @@ class EngineStateTest {
         val h = harness()
         h.publish(pa)
         h.installed.failWith = "Not enough space."
-        h.installed.neededBytes = 10_000_000
         val e = h.engine(backgroundScope)
         e.recover()
         e.start(h.entry(pa), JobKind.INSTALL, true, false, false)

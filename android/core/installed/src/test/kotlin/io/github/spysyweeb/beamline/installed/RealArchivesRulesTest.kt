@@ -9,6 +9,7 @@ import io.github.spysyweeb.beamline.packs.InstallRecord
 import io.github.spysyweeb.beamline.packs.InstallRules
 import io.github.spysyweeb.beamline.packs.PackManifest
 import io.github.spysyweeb.beamline.packs.Readers
+import io.github.spysyweeb.beamline.routing.packs.RoutingPackManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -118,7 +119,7 @@ class RealArchivesRulesTest {
         // the need counts every part, the new merged tile set (nothing installed: the routing part) and the margins
         val paInfo = runBlocking { lib.inspect(source(pa)) }
         val paManifest = PackManifest.parse(File(r3, "us-pa/manifest.json").readText())
-        val margin = InstallRules().freeSpaceMarginBytes + InstalledCore.ROUTING_RESERVE
+        val margin = InstallRules().freeSpaceMarginBytes + RoutingPackManager.STAGING_RESERVE
         assertEquals(paManifest.totalBytes + InstalledCore.MANIFEST_RESERVE + paManifest.routing!!.bytes + margin, paInfo.neededBytes)
         assertEquals(paManifest.addresses!!.bytes, paInfo.addressesBytes)
         assertEquals(emptyList<String>(), paInfo.problems)
@@ -153,12 +154,12 @@ class RealArchivesRulesTest {
         assertTrue(lib.result() is InstallStatus.Done)
         assertEquals(listOf("us-pa"), visible())
 
-        // with PA's merged set on the device, OH's need counts that set too (the merge writes the new set beside it)
+        // PA's roads stay beside OH's in the new set, so OH's need counts them (never more than the set on the device)
         val ohInfo = runBlocking { lib.inspect(source(oh)) }
         val ohManifest = PackManifest.parse(File(r3, "us-oh/manifest.json").readText())
         val tileSet = File(routing, "routing.tar").length()
         assertTrue(tileSet > 600_000_000L, "PA's merged tile set is on the device")
-        assertEquals(ohManifest.totalBytes + InstalledCore.MANIFEST_RESERVE + tileSet + ohManifest.routing!!.bytes + margin, ohInfo.neededBytes)
+        assertEquals(ohManifest.totalBytes + InstalledCore.MANIFEST_RESERVE + minOf(tileSet, paManifest.routing!!.bytes) + ohManifest.routing!!.bytes + margin, ohInfo.neededBytes)
         val g = lib.installed.value.generation
         free = ohInfo.neededBytes - 1
         assertTrue(lib.startInstall(source(oh), true))
