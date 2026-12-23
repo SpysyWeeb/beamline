@@ -22,6 +22,7 @@ internal files, so the frozen text stays as quoted:
 | `DownloadEngine.kt` | `EngineCore.kt`, `JobRecord.kt` | the state machine of one job of one pack (`start`) or several (`startAll`); `job.json` (`beamline-download-job/1`, in the first pack's folder) written atomically on every change of phase or reason |
 | `PackHandoff.kt` (`VirtualTar`) | `TarStream.kt` | folder hand-off (P's move install, one folder or several in one change) or the archive stand-in fed a ustar made on the fly |
 | `Space.kt`, `Job.kt` | themselves | the free-space formulas of 2.6, for one pack or several; the job's types |
+| `JobSpace.kt` | itself | what a job needs of free space (`spaceNeeded`) and the road file it depends on (`RoadFile`): one sum for the sheets and the engine |
 | `UpdateRule.kt` | itself | which states are updated alone or together, what adding a state takes, and the engine's road-build check (`waitsFor`): one rule for the States screen and the engine |
 
 `continuesByItself()` (public, `EngineCore.kt`) is the rule `GetPacks.onAppVisible` uses: PAUSED for
@@ -71,7 +72,7 @@ until `dismiss`) stays the current job until the next `start` or `startAll`.
 sh tools/round/gradle.sh g :core:download:test
 ```
 
-155 JVM tests, one or more per row of 10.1 (`EngineSeveralTest` for a job of several packs), against `TestPackServer` (test sources:
+160 JVM tests, one or more per row of 10.1 (`EngineSeveralTest` for a job of several packs), against `TestPackServer` (test sources:
 `com.sun.net.httpserver` on a free loopback port with Range, ETag, `If-Match`, `If-None-Match`,
 redirects, a request log and faults) and the real `PackHttp`, on a virtual clock, with a fake
 `InstalledData` (`Fixtures.kt`). Fixtures: `catalog-v1.json` (PA's real sizes and hashes) and

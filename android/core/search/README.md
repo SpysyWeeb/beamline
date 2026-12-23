@@ -16,7 +16,7 @@ Results and measurements: `docs/experiments/10-search-on-device.md`.
 | `hours.OpeningHours` (batch B) | rule S10: an `opening_hours` text parsed with `ch.poole:OpeningHoursParser` (MIT) and evaluated over a subset that needs no guess (weekdays, times also past midnight, `24/7`, `off`, `;` and `,`; holiday-only rules left out and said); everything else refused; the status at a local time (open, closing soon from one hour before, closed) with the next change, and the week. `OpeningHoursTest` (8) and `PoiDetailsPackTest` (the real PA pack: Sheetz near Erie, 97.1 % of the places with hours readable) |
 | `SearchResult`, `AddressInfo`, `SearchResponse` | what a result row needs: stable id, title, subtitle, category id and label, distance, coordinates, exact / interpolated / street |
 | `db.SqlDb` | read-only SQLite through `androidx.sqlite:sqlite-bundled` (the same SQLite build on the JVM and on Android) |
-| `SearchHub` (round 3) | the installed packs' search: one `SearchService` per pack per `InstalledSet` generation (old handles closed before the next call), the fingerprint check at open (`addr_key_fingerprint` against `AddrKeyFingerprint.app()`), the warm-up read (decision 6.17), rules S3-S5 through `MultiPackSearch`; `problems` (why a pack was refused) and `openGeneration` are snapshots any thread may read without waiting for a running query |
+| `SearchHub` (round 3) | the installed packs' search: one `SearchService` per pack per `InstalledSet` generation (old handles closed before the next call), opened only when a call needs the pack (chosen by its bounds) and closed `IDLE_CLOSE_MS` (2 minutes) after its last use, the fingerprint check at open (`addr_key_fingerprint` against `AddrKeyFingerprint.app()`), the warm-up read (decision 6.17), rules S3-S5 through `MultiPackSearch`; `problems` (why a pack was refused) and `openGeneration` are snapshots any thread may read without waiting for a running query |
 | `MultiPackSearch`, `PackResult`, `MultiSearchResponse` (round 3) | S3 (which packs: bounds grown by `merge.pack_margin_km`, else the nearest) and S4 (merge by score with equal `ranking_sha256`, else pack-first; duplicates within `merge.dedupe_m` keep the higher score; `merge.limit`) |
 | `AddrKeyFingerprint` (round 3) | the street-key fingerprint of docs/architecture.md 2.11 over the bundled `fingerprint_spellings.json` with this port's `AddressNormalizer` |
 | `RecentPlaces` (round 3, contract) | recents.json (`beamline-recents/1`), newest first, at most 30, same place = pack+search id or the same folded name within 50 m; atomic writes on `Dispatchers.IO` (docs/architecture.md 1.2), no thread of its own |
@@ -58,13 +58,18 @@ every use of a connection runs under one lock in `db.SqlDb`. A running query can
 drop stale answers. The engine itself cuts the text to `ranking.json` `search.max_query_chars` (256)
 code points, exactly as `query.py` does (rule S5; the conformance set has 7 "cap" queries); the
 service has no cap of its own any more. `SearchHub` serialises its calls and is meant for the
-`beamline-search` thread. Nothing in this module logs (rule PV2; `android/scripts/check_private_logs.py
+`beamline-search` thread; only the closing of unused packs comes from a background thread, under the
+same lock. The bundled rule files are parsed once and shared by all packs (`Ranking.load()`,
+`SearchTables.load()`, `StreetTables.load()`): do not change what they return. Nothing in this
+module logs (rule PV2; `android/scripts/check_private_logs.py
 scan --module core/search`).
 
 Round 3 tests (no pack needed unless noted): `QueryCapTest`, `RecentPlacesTest`, `AtomicWriteTest`,
 `saved.SavedPlacesTest` (docs/architecture-saved-places.md 10.1 items 1-16 and an unreadable file,
 with the fixtures in `src/test/resources/saved/` that `packbuilder/search/tests/test_saved_places.py`
-reads too), `saved.SavedPlacesLeakTest` (PV3 item 2), `MultiPackTest` (S3, S4, the fingerprint,
+reads too), `saved.SavedPlacesLeakTest` (PV3 item 2), `HubStatesTest` (14: which packs a call opens,
+closing after 2 minutes, a pack that cannot be opened again, one parse of the rule files),
+`MultiPackTest` (S3, S4, the fingerprint,
 generations, reads of `problems` during a call; the real-file parts need track P's
 `data/r3-packs/{pa,oh}-search.sqlite` and `data/r3-packs/us-{pa,oh}/`). The strict run of round 3
 used a reference regenerated into `data/r3-s/search-conformance` (`BEAMLINE_CONFORMANCE_DIR`): 70

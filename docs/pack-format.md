@@ -46,14 +46,18 @@ Part files sit directly in the folder (no subfolders).
   install-record.json    written by the installer only (section 5)
 <files>/routing/
   routing.tar            the ONE merged routing tile set of every installed pack
-  valhalla.json          the engine configuration (no tile_url: maps, routing and search are offline)
+  valhalla.json          the engine configuration (no tile_url: maps, routing and search are offline);
+                         written at every install and removal (deleted with the last state), and
+                         anew by a scan that finds it gone or not as this version of the app writes
+                         it (after an app update)
   device.json, packs/<state>.json   the routing manager's bookkeeping (the installed routing indexes)
 ```
 
 **The per-state `routing.tar` is not kept**: at install its tiles are merged into
 `routing/routing.tar` (tiles on a state line are stored once) and the staged copy is deleted
-(decision 6.3: about 0.63 GB less per state). Invariant: the states in the merged tile set are
-exactly the installed packs whose record says `"routing_merged": true`.
+(decision 6.3: about 0.63 GB less per state). Invariant: every state in the merged tile set is
+owned by a folder that holds the same `routing.json`. Damage to any other file of that folder does
+not cost the state its roads.
 
 Folder names starting with `.` are never packs: the installer stages into `.staging-*`, moves an
 older copy aside as `.old-*` and removes through `.removing-*`.
@@ -205,8 +209,9 @@ files, `ranking_sha256`) is over **LF-normalised** text (CRLF read as LF).
 
 **At install, once.** The manifest is read first and checked (versions, names, bounds) and the free
 space: the parts copied + 64 KiB for the manifest and the install record + the new merged routing
-tile set (as large as the one installed plus the new routing part: the merge's peak) + 4 MiB for
-the routing manager's files + `free_space_margin_mb` of the app's `assets/rules/packs.json`
+tile set (the roads of the other installed states, never more than the set installed, plus the new
+routing part: the merge's peak) + 4 MiB for the routing manager's files + `free_space_margin_mb` of
+the app's `assets/rules/packs.json`
 (200 MB). This sum is `ArchiveInfo.neededBytes` of `inspect`, which never lists free space among
 its problems (the caller compares it with `freeBytes`). From an archive, every part is copied into a
 hidden staging folder and hashed with SHA-256 **while it is copied** (one pass); from a download
@@ -235,7 +240,9 @@ failure moves the parts back and nothing changes, and from it on every pack is f
 the storage cannot apply the commit now: then the install fails with the stagings kept, and the
 next start finishes every pack. The app updates the states on a phone this way, all together,
 when their new packs are of another road build ("Update all", `docs/architecture-downloads.md`
-1.3), so moving a phone to a new build no longer means removing states and adding them again.
+1.3), so moving a phone to a new build no longer means removing states and adding them again. A
+state whose folder the app refuses ("Afterwards" below) does not hold a new build back: its roads
+leave the set when packs of another build are installed.
 
 **After a crash.** The next start finishes or undoes what was half done: a staging folder whose
 routing merge had committed is completed and renamed in (the per-state routing tar is gone by then,
@@ -248,8 +255,9 @@ is not lost; then the staging is deleted (without the marker, as from an archive
 folder, the parts are deleted with it and the downloader fetches them again). A change of several
 states has one routing commit, so after a crash either every staging of it is finished or every
 one is undone; an older copy moved aside for an update and not replaced
-goes back; a removal cut short is finished; routing states no installed pack owns leave the merged
-set, and so does a state whose manifest in `routing/packs/` cannot be read (damaged storage never
+goes back; a removal cut short is finished; routing states no folder owns (none holds their
+`routing.json`) leave the merged set, all in one rewrite, and so does a state whose manifest in
+`routing/packs/` cannot be read (damaged storage never
 stops a scan: the pack of that state shows "its routing tiles are not in the routing set: install
 the state again"). A repair that cannot be done now (too little free space to rewrite the routing
 set) is listed in `InstalledSet.issues` (folder `routing/<state>`) and tried again at the next
@@ -257,8 +265,8 @@ scan. The JVM tests stop a change at seven points (before a part moves, after st
 routing commit, between two renames, before a rename, during a removal, in a roll forward) and
 check the next start.
 
-**Removal.** The folder is renamed aside, the routing states no installed pack owns leave the
-merged set, a generation is published, then the folder is deleted. Rewriting the routing set needs
+**Removal.** The folder is renamed aside, the routing states no folder owns leave the merged set in
+one rewrite, a generation is published, then the folder is deleted. Rewriting the routing set needs
 the remaining set's size free beside it; on a full phone that may fit only once the removed folder
 is deleted, so the uninstall is tried once more then (a second generation when it worked). If it
 still does not fit, `remove` says "Ohio is removed, but its roads stay in the route planner until
@@ -287,7 +295,11 @@ unexpected exception gives a fixed sentence with at most its class name.
   and tile data inside the file; a tar's `ustar` magic; SQLite's `SQLite format 3\0` header; a
   JSON object for the routing index.
 
-A pack that fails is not used; the app shows its folder and the reason.
+A search or address file that fails switches off only the search, or only the house numbers, of that
+state: its map and roads go on, and the app says to install the state again. A pack that fails in
+any other part is not used; the app shows its folder and the reason. As long as its `routing.json`
+is whole its roads stay in the merged set, until packs of another road build are installed. At
+install every part must pass.
 
 ## 4. Versions in one table
 
@@ -299,8 +311,8 @@ A pack that fails is not used; the app shows its folder and the reason.
 | Map tile schema | `parts.map.schema`, `schema_version` | protomaps-basemap 4.15.2 | the app, if the schema or its major version differs from its built-in style |
 | Routing tiles | `parts.routing.format_version`, `valhalla_version`, `graph_build` | valhalla-tar 1, Valhalla 3.9.1, `261114-pa-oh-v3.9.1-b53087` | the app (format), the merge (Valhalla version of every tile, graph build) |
 | Routing index | `parts.routing_index.format_version` | 1 | the app |
-| Search index | `parts.search.format_version`, `addr_key_fingerprint` | 1 | the app: search unusable, map and routing kept |
-| House numbers | `parts.addresses.format_version` | 1 | the app: house numbers unusable |
+| Search index | `parts.search.format_version`, `addr_key_fingerprint` | 1 | the app: search unusable, map and routing kept (the same when the file is damaged) |
+| House numbers | `parts.addresses.format_version` | 1 | the app: house numbers unusable (the same when the file is damaged) |
 | Style (in the app) | `android/app/src/main/assets/style/bundle-version.json` | content SHA-256 of the copied bundle | not part of a pack |
 
 ## 5. install-record.json (app-written)

@@ -154,7 +154,7 @@ orchestrator): `:routing:core` (N) is compiled by P through `:routing:packs` and
 | main | Android | Compose, MapLibre, camera moves |
 | `beamline-nav` | `AppGraph` (single-thread executor as a dispatcher) | every state change of the navigation session; the follower; timers |
 | `beamline-routing` | `AppGraph` | every Valhalla call (planner, OSRM request, stop-order matrix); the engine is never used from two threads |
-| `beamline-search` | `AppGraph` | every SQLite search call; stale answers are dropped, never cancelled (the bundled SQLite cannot interrupt a query) |
+| `beamline-search` | `AppGraph` | every SQLite search call; stale answers are dropped, never cancelled (the bundled SQLite cannot interrupt a query). Only the closing of packs not used for `SearchHub.IDLE_CLOSE_MS` runs on `Dispatchers.IO`, under the hub's lock, so never during a call |
 | `Dispatchers.Default` | coroutines | the street at a point (`AppGraph.streetAt`, on `doorHub`): a dropped pin (item 31), a map pick, a save dialog's point (0.1.40 P17/P18); one lookup at a time. Saved places are never renamed by it (old points keep their coordinates), except a point saved or moved in this run of the app before its street was known, which takes the street line once it is found (0.1.44, audit F97; SP16) |
 | `Dispatchers.IO` | coroutines | pack install, copy, merge, scans, JSON stores (`saved-places.json` on its store's writer, `docs/architecture-saved-places.md` SP51); downloads (inside `DownloadService`). The one read of a small start-up file before the first frame (`settings.json`, `app-state.json`, the one-line `last-camera.txt`) stays on the main thread by design; their writes are on IO |
 
@@ -558,8 +558,8 @@ class InstalledLibrary(
 |---|---|---|---|
 | Map tiles | `:app` (I) via P's `StyleComposer.compose(style, theme, overview, packs: List<PackInfo>)` (new overload) | `PackInfo.mapFile` (`pmtiles://file://...`; an updated pack's file at an address of its own, rule 5) | Recomposed when `generation` or theme changes; the style is loaded when its text changed, and an update changes it (rule 5) |
 | Routing engine | N (`:nav:session`, `EngineHolder`) through `EngineOpener` | `RoutingSet.engineConfigFile` | Opened on first use of a generation on `beamline-routing`; closed by rule 3 |
-| Search and addresses | S (`:core:search`, `SearchHub`) via `SearchService.open` | `PackInfo.searchFile`, `addressesFile` | Opened lazily per generation on `beamline-search`; warm-up read at open (decision 6.17) |
-| Front doors (item 28) | `:app` (`AppGraph.doorHub`, a second `SearchHub` without warm-up) for N's `doorOf` | `PackInfo.searchFile` (its `poi_door` table) | Opened lazily per generation on `beamline-routing`, on the first plan to a point of interest; also read for the street at a point on `Dispatchers.Default` (1.2); closed by rule 3 |
+| Search and addresses | S (`:core:search`, `SearchHub`) via `SearchService.open` | `PackInfo.searchFile`, `addressesFile` | Per generation on `beamline-search`, only the packs a call needs, chosen by `PackInfo.bounds` before a file is opened (S3); warm-up read at open (decision 6.17); closed 2 minutes after the last use (rule 3) |
+| Front doors (item 28) | `:app` (`AppGraph.doorHub`, a second `SearchHub` without warm-up) for N's `doorOf` | `PackInfo.searchFile` (its `poi_door` table) | Opened lazily per generation on `beamline-routing`, on the first plan to a point of interest, only the packs that cover the point (for a route's lights those near it); also read for the street at a point on `Dispatchers.Default` (1.2); closed by rule 3 |
 | Credits | `:app` (the map's "© OpenStreetMap" and its "Map data" list, 5.4 item 4) and A (About's "Map data") | `PackInfo.attribution` of every installed pack | Per generation |
 
 **When a pack is added or removed while files are open.** Rules P, N and S implement:
@@ -583,8 +583,11 @@ class InstalledLibrary(
    idles. Since 0.1.43 (audit F54) the app's door hub (`AppGraph.doorHub`) lets every handle go
    (`SearchHub.release()`, on the search thread, only when the hub exists) on each new generation and
    when the app goes to the background with no trip, and the search screen's hub does the same on a
-   new generation (`PackSearcher.installedChanged`); they reopen lazily. A pack that failed to open or
-   to search is asked again after `SearchHub.OPEN_RETRY_MS` (30 s), not refused for the generation.
+   new generation (`PackSearcher.installedChanged`); they reopen lazily. Both hubs also close a pack
+   not used for `SearchHub.IDLE_CLOSE_MS` (2 minutes); the next call that needs it opens it again. A
+   pack that failed to open or to search is asked again after `SearchHub.OPEN_RETRY_MS` (30 s), not
+   refused for the generation. One that was open before and cannot be opened again counts as "could
+   not be read" until that retry, then as one that could not be opened.
 4. While the session is GUIDING, REROUTING or ARRIVED it holds `holdChanges("Not while guiding")`:
    installs and removals are refused with that text, so the routing set cannot change under a
    trip. `holdChanges` returns null while an install or removal is already running; the session
@@ -3006,8 +3009,10 @@ object BeamlineColors {
   (`{"installed_utc","verified":"sha256","source":"archive","skipped_parts":[],"routing_merged":true}`;
   `source` is `download` for a pack installed from a download folder).
   **The per-state `routing.tar` is not kept**: its tiles live in the one merged tile set
-  `routing/routing.tar` beside `packs/` (decision 6.3). Invariant P keeps: the states in the merged
-  tile set are exactly the installed packs whose record says `routing_merged`.
+  `routing/routing.tar` beside `packs/` (decision 6.3). Invariant P keeps: every state in the merged
+  tile set is owned by a pack folder (or a staged install kept for its roll forward) that holds the
+  same road list (`routing.json`), whatever else in that folder is damaged. A state no folder owns
+  leaves the set.
 - Format identifiers: the existing ones keep what the rename committed (`beamline-...`); formats
   new in this round: `beamline-units/1`, `beamline-guidance/1`, `beamline-camera/1`,
   `beamline-search-app/1`, `beamline-trip/1`, `beamline-recents/1`, `beamline-route-presets/2`, and
@@ -4098,17 +4103,20 @@ Every rule id below needs at least one JVM test in `:nav:session` (N's definitio
   "No places found" after typed words adds "Check the spelling, or try fewer words."; in GO_TO it offers
   "Add a state" (0.1.40, P47).
 - **S3** Packs asked: every pack with a usable search part whose bounds grown by
-  `merge.pack_margin_km` (50 km) contain the ranking position; with none, the pack nearest to it.
+  `merge.pack_margin_km` (50 km) contain the ranking position; with none, the pack nearest to it;
+  without a position every pack. The packs are chosen by their bounds first and only those are
+  opened; when none of them can be used, the rule is asked again on the rest.
   Audit F9 (0.1.43): each asked pack answers on its own; one that fails (a broken or replaced file)
   is left out of that answer, its handle closed, and refused until it is tried again after 30 s
   (`SearchHub.OPEN_RETRY_MS`, also for a pack that failed to open; F54), so the other pack's rows
   still show; only when every asked pack failed the search says "Search could not read the map data.
   Try again." (not "No places found"), and the next keystroke or Enter searches again.
-  A pack refused for the generation (another address normaliser, no fingerprint, a search part marked
-  unusable) is named on the search screen when no other line claims it: "Search can't use the
-  Pennsylvania map. Update it on the States screen." (two or more: "Search can't use 2 installed maps.
-  Update them on the States screen."; after no places, "No places found. " before it) (0.1.44, audit
-  F57); a pack that only failed to open or read for now stays unnamed while another answers.
+  A pack refused for the generation (another address normaliser, no fingerprint, a search part the
+  installed list marks unusable, which is never opened) is named on the search screen when no other
+  line claims it: "Search can't use the Pennsylvania map. Update it on the States screen." (two or
+  more: "Search can't use 2 installed maps. Update them on the States screen."; after no places, "No
+  places found. " before it) (0.1.44, audit F57); a pack that only failed to open or read for now
+  stays unnamed while another answers.
 - **S4** Merge: if all asked packs have the same `searchRankingSha256`, results are merged by
   score; otherwise the pack containing the position first, then the others. Duplicates (same kind,
   same folded title, within `merge.dedupe_m` = 100 m) keep the higher score. Limit `merge.limit` (10).
@@ -4960,11 +4968,13 @@ hash every part into `.staging-*` (skipping `addresses` when asked) → cheap ch
 `RoutingPackManager.install` from the staged tar with `verifyTarHash = false` → delete the staged
 tar → rename into place → publish a generation. Removal: refused while held → rename aside →
 routing uninstall → publish → delete. `holdChanges` returns null while an install or removal runs.
-`cleanUp` restores the invariant of 2.11 (orphan routing states uninstalled, half-removed folders
-finished). `StyleComposer.compose(..., packs: List<PackInfo>)` and the credit line from the loaded
-packs' `attribution`. `packbuilder/pack/assemble.py` (standard library only) building `us-pa` and
-`us-oh` v3 archives from one OSM snapshot: map z14 (profile patch 2), routing (graph build
-261114-pa-oh), search PA and OH, addresses PA and OH (slim), each part with its attribution.
+`cleanUp` restores the invariant of 2.11 (routing states no folder owns uninstalled in one rewrite,
+half-removed folders finished) and writes the route engine's settings file (`valhalla.json`) anew
+when it is not the one this version of the app writes, or is gone. `StyleComposer.compose(...,
+packs: List<PackInfo>)` and the credit line from the loaded packs' `attribution`.
+`packbuilder/pack/assemble.py` (standard library only) building `us-pa` and `us-oh` v3 archives from
+one OSM snapshot: map z14 (profile patch 2), routing (graph build 261114-pa-oh), search PA and OH,
+addresses PA and OH (slim), each part with its attribution.
 Builders: fingerprints, `ranking_sha256`, LF-normalised hashes, locality indexes in the address
 file. The public-domain overview synced into the app; style follow-ups (interstates and state lines
 legible at z3-5, the credit), `count_pois.py` re-run on the z14 packs, `sync_assets.py check` in

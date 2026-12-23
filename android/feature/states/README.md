@@ -71,7 +71,7 @@ sh tools/round/gradle.sh g :feature:states:testDebugUnitTest
 sh tools/round/gradle.sh g :feature:states:connectedDebugAndroidTest     # emulator beamline_g up (sh tools/round/emulator.sh g start)
 ```
 
-JVM tests of 10.2 (115): `StateShapesTest` (the real asset, the taps at a 393 dp card, the inside
+JVM tests of 10.2 (121): `StateShapesTest` (the real asset, the taps at a 393 dp card, the inside
 rule and each of its differences from 6.8), `StatesPresenterTest` (the texts of section 1 by
 status, phase and reason; sheets, the window of a state on this phone; the search, its X "Clear
 text" and "No state matches"; destructive actions; the chip, its end and its count from three
@@ -80,7 +80,8 @@ states; notifications; the file route),
 row's Update opens, a state kept back, a state added with updates or not this week, a job of
 several states in every phase, wait, pause and failure, the ready banners and what each kind of job
 ends with, the map chip, its end and its count from three states; one state as before),
-`StartChoiceTest` (what a sheet's button starts and the engine call it makes), `ListEntriesTest`
+`StartChoiceTest` (what a sheet's button starts and the engine call it makes), `SpaceCasesTest` (the
+sheets' free space against the cases shared with the engine and the installer), `ListEntriesTest`
 (the list's order and the job card's place),
 `MapBoundsTest` (the clamp and the zoom about a point), `ScreenStateTest` (a search that hides the
 selection clears it, the sheet of all, the ready banner written whole), `FirstRunTest`
@@ -134,17 +135,20 @@ The other device checks of 10.3 run in `:demo:states`.
   under "On this phone", before its rows, says "New map data for 2 states · 1.1 GB download" with
   Update all (not while a job is unfinished or search text is typed). Update all opens the sheet of
   all: one line per state, the total, the space for the whole job, Update all and Not now; it starts
-  ONE job, each state keeping house numbers as it has them. A row's Update opens that sheet when the
-  states can only go together (another road build, or a list that names none), and the state's own
-  Update sheet when the newer packs are of the phone's road build. When a state has no pack of the
-  others' build yet, the card says "The update is waiting for Ohio." with its reason, no row offers
-  Update, and the held state's window says so. Adding a state whose road build is ahead of the
-  phone's takes the updates of every state on the phone in the same job ("Add Ohio and update
-  Pennsylvania"); when it cannot, the state's sheet says "Ohio can't be added this week." with Close
-  only. A sheet whose offer went away while it was open keeps its title ("Update all", "Update
-  Pennsylvania") over "The list of states changed. Check the list again." with Close. A job of several states names them all (from
-  four on "4 states") on its card, rows, notification and cancel question; the map chip, one short
-  line, counts from three on ("Downloading 3 states · 34 %"; its description still names the three),
-  and its percent stays whole when the names are shortened; after Update all
-  the banner is "Ohio and Pennsylvania are ready." with OK only; a state added with updates ends as
-  a state added alone ("Ohio is ready." with Show on map, and its notification).
+  ONE job, each state keeping house numbers as it has them (a damaged file comes back). A row's
+  Update opens that sheet when the states can only go together (another road build, or a list that
+  names none), and the state's own Update sheet when the newer packs are of the phone's road build.
+  When a state has no pack of the others' build yet, the card says "The update is waiting for Ohio."
+  with its reason, no row offers Update, and the held state's window says so. Adding a state whose
+  road build is ahead of the phone's takes the updates of every state on the phone in the same job
+  ("Add Ohio and update Pennsylvania"); when it cannot, the state's sheet says "Ohio can't be added
+  this week." with Close only. A sheet whose offer went away while it was open keeps its title
+  ("Update all", "Update Pennsylvania") over "The list of states changed. Check the list again."
+  with Close. A job of several states names them all (from four on "4 states") on its card, rows,
+  notification and cancel question; the map chip, one short line, counts from three on ("Downloading
+  3 states · 34 %"; its description still names the three), and its percent stays whole when the
+  names are shortened; after Update all the banner is "Ohio and Pennsylvania are ready." with OK
+  only; a state added with updates ends as a state added alone ("Ohio is ready." with Show on map,
+  and its notification).
+- A state whose folder the installer refuses is listed under "On this phone" with the installer's
+  reason and Remove, also while no list of states is known.

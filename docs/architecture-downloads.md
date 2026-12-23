@@ -141,7 +141,7 @@ below are Pennsylvania's: 548 MB measured (appendix A) plus a placeholder of 31 
    - **Offline** (possible only with a cached list): "You're offline. The download starts when
      you're connected." and **[Download when online]**.
    - **Not enough space** (the estimate of 2.6 is above the free space): the "On this phone" line
-     becomes "Needs about 1.9 GB free. This phone has 0.8 GB free." and the button **[Free up
+     becomes "Needs about 2.0 GB free. This phone has 0.8 GB free." and the button **[Free up
      space]** (opens the system storage screen, `ACTION_MANAGE_STORAGE` with
      `EXTRA_REQUESTED_BYTES`); [Cancel]. Free up space asks Android for the whole need, the total its
      documentation asks for (not need less free); no such page: the storage settings; neither: the line
@@ -227,7 +227,8 @@ opened from Settings → States, from the map's chip (1.5), from search's `OpenS
   Nov 14, 2026 · 1.1 GB" (the heading says "On this phone") / "Built Nov 15, 2026" (since 0.1.16: the date in the pack's `pack_version`, so a
   rebuilt pack of the same OpenStreetMap day is told apart; absent for a pack without one; also in the
   map sheet of an installed state) / "House numbers: included" or "House numbers: not included" (from
-  `PackInfo.addressesFile`; the second line is absent for a pack that has no house-number part),
+  `PackInfo.addressesFile`; the second line is absent for a pack that has no house-number part, or
+  whose house-number file is damaged),
   the house-number action beside the house-number line, and text button **Remove** at the end of
   the row in red. A tap on the row (or on the state on the map) opens its sheet: "On this
   phone · data from Nov 14, 2026 · 1.1 GB", the row's other lines, "Up to date. List checked Nov 26,
@@ -240,6 +241,10 @@ opened from Settings → States, from the map's chip (1.5), from search's `OpenS
   progress, not a job that was there when the screen opened, not a turn of the phone, not a change of
   the job while the driver scrolls or searches. Packs copied in
   other ways keep today's "copied outside the app, not checked" note.
+  A state whose folder the installer refuses (a damaged map, manifest or install record: it is among
+  `InstalledSet.issues`, not the packs) has a row here too, also while no list of states is known:
+  its name, the installer's reason and **Remove**. Its download stays under "Add a state", and a tap
+  on the row opens the sheet of a state to add.
   Under the heading, before the rows, a **card** when the states on the phone are updated together
   (1.3, "Several states together"): "New map data for 2 states · 1.1 GB download" with the button
   **Update all**, or, when one state's new map data is not out yet, "The update is waiting for
@@ -270,7 +275,9 @@ row: a failed update's row is a normal installed row again, and a state whose fi
 shows as available in the list and on the map, while the failure's card stays until OK (0.1.44,
 audit F70). If the installer
 still refuses, the banner says "Couldn't remove Pennsylvania. Nothing was changed." with
-**[Details]** (the installer's own words, on screen only: never logged, rule N3).
+**[Details]** (the installer's own words, on screen only: never logged, rule N3). A state whose
+folder is refused is removed the same way (its dialog names no size); a download of it does not
+disable its Remove.
 
 **House numbers after install** (decision 6.53). For a state without them:
 
@@ -307,13 +314,15 @@ map it stays coloured as installed. Update → sheet:
 > [x] House numbers — Adds 31 MB.
 > **[Update]**  [Not now]
 
-The house-number box starts as the installed pack has it (ticked when `addressesFile != null`),
+The house-number box starts as the installed pack has it (ticked when `addressesFile != null`, and
+when that file is damaged: the driver did not leave it out, so the update brings it back),
 with the part's "Sources" line under it, and it is this update's alone: it does not write
 `Settings.includeAddresses`, and the sheet's size follows it (0.1.44, audit F70). The credit line, the privacy line and the mobile-data,
-offline and not-enough-space lines of 1.1 step 4 apply as they are; the space estimate counts the
-old pack, which stays on the phone until the new one is in place (2.6). The flow is the download
-flow; the installer replaces the old pack atomically (`docs/architecture.md` 2.2 rule 1). Nothing announces
-updates outside the States screen: the app never fetches the list on its own (rule N4).
+offline and not-enough-space lines of 1.1 step 4 apply as they are; the space asked for is what the
+update needs beside the old pack, which stays on the phone until the new one is in place (2.6). The
+flow is the download flow; the installer replaces the old pack atomically (`docs/architecture.md`
+2.2 rule 1). Nothing announces updates outside the States screen: the app never fetches the list on
+its own (rule N4).
 
 **Several states together.** The routing set on a phone holds packs of one road build only (the
 `graph_build` of a pack's routing part, 2.3), so a state of a new weekly build cannot be installed
@@ -344,17 +353,18 @@ figures are examples.
   > Pennsylvania · data from Dec 1, 2026 · 560 MB
   > Download: 1.1 GB
   > Your states keep working until the update is installed.
-  > Needs about 4.8 GB free. Free now: 24 GB.
+  > Needs about 3.5 GB free. Free now: 24 GB.
   > **[Update all]**  [Not now]
   > Map data © OpenStreetMap contributors, available under the Open Database License.
   > Downloading tells the download server your IP address and which states you chose. Nothing else is sent.
 
   From four states on the title is "Update 4 states" and the sheet lists every state on its own
   line and scrolls. There is no house-number box: each state keeps house numbers as it has them
-  (they are added per state afterwards with "Add house numbers", 1.2). The mobile-data, offline and
+  (they are added per state afterwards with "Add house numbers", 1.2), and a damaged house-number
+  file comes back with the update. The mobile-data, offline and
   not-enough-space lines of 1.1 step 4 apply with the job's total ("You're on mobile data. This
   download uses 1.1 GB of your data plan." with **[Download on Wi-Fi only]** [Use mobile data];
-  "Needs about 4.8 GB free. This phone has 2.1 GB free." with [Free up space] [Cancel]); the
+  "Needs about 3.5 GB free. This phone has 2.1 GB free." with [Free up space] [Cancel]); the
   space figure is that of the whole job (2.6). **Update all** starts ONE job of all those states.
 - **A row's Update while such a card shows:** when the new packs are of another road build than
   the phone's, or the list does not name the build, it opens the same sheet of all the states (one
@@ -380,7 +390,7 @@ figures are examples.
   > Pennsylvania on this phone has older road data, so it is updated in the same step.
   > Download: 1.1 GB
   > Your Pennsylvania keeps working until the update is installed.
-  > Needs about 4.8 GB free. Free now: 24 GB.
+  > Needs about 3.5 GB free. Free now: 24 GB.
   > [x] **House numbers for Ohio** — Find addresses like "4319 Peach St". Adds 31 MB.
   > **[Download]**  [Cancel]
   > (the credit line and the privacy line of the sheet of all)
@@ -389,7 +399,7 @@ figures are examples.
   so they are updated in the same step." and "Your states keep working until the update is
   installed."; from four: "The 4 states on this phone have older road data, so they are updated in
   the same step." The box is the new state's (it starts as `Settings.includeAddresses`, as in 1.1);
-  the updated states keep house numbers as they have them. **Download** starts ONE job: the new state
+  the updated states keep house numbers as in the sheet of all. **Download** starts ONE job: the new state
   first, then the updates.
 - **A new state that cannot go with the phone's states this week** (its pack is of an older road
   build than the phone's, or a state on the phone has no pack of the new state's build): its sheet
@@ -426,7 +436,9 @@ and [OK], and its notification).
 
 In the two tables below, "the phone's build" is the road build of the phone's routing set (every
 state on the phone is of it), "the new build" is the build of the newest newer entry that names
-one (the entry with the highest `pack_version`), and "the new state" is a state being added.
+one (the entry with the highest `pack_version`), and "the new state" is a state being added. A
+state whose folder the installer refuses (1.2) is not one of "the states on the phone": it holds
+nothing back, and its roads leave the routing set when states of another road build are installed.
 
 What is offered for the states on a phone:
 
@@ -473,8 +485,8 @@ never be installed, or when the user cancels.
 | One entry is newer than the app (manifest version, part encoding) | Listed under "Needs a newer Beamline" (no row line; TalkBack reads "Needs a newer version of Beamline" as the row's state); sheet "This download needs a newer version of Beamline." [Use a file instead] [Close] (both text buttons) | No download offered |
 | One entry is older than the app reads, or broken | Listed under "Not available yet" | No download offered (2.3 rule 3) |
 | The tapped state has no pack | Sheet: "There's no download for Rhode Island yet." and, when neighbours have one, "Nearby states you can download: Connecticut, Massachusetts.", then "You can also install a state file (.tar) copied to this phone." [Use a file instead] [Close] (both text buttons) | Nothing; no "notify me" (it would need to send something about the user) |
-| Not enough space, before starting | Sheet as in 1.1 step 4 ("Needs about 1.9 GB free…", [Free up space]) | Download not offered until the estimate fits |
-| Not enough space, found at CHECKING or during the download | Progress view: **Not enough space** / "Pennsylvania needs 1.9 GB free. This phone has 0.8 GB free." [Free up space] [Continue] [Cancel]; notification "Download paused" / "Not enough space. Open Beamline to see what's needed." | PAUSED(NO_SPACE); files kept; Continue checks again |
+| Not enough space, before starting | Sheet as in 1.1 step 4 ("Needs about 2.0 GB free…", [Free up space]) | Download not offered until the estimate fits |
+| Not enough space, found at CHECKING or during the download | Progress view: **Not enough space** / "Pennsylvania needs 2.0 GB free. This phone has 0.8 GB free." [Free up space] [Continue] [Cancel]; notification "Download paused" / "Not enough space. Open Beamline to see what's needed." | PAUSED(NO_SPACE); files kept; Continue checks again |
 | Mobile data only | Sheet choice of 1.1 step 4. If Wi-Fi is lost mid-download: **Waiting for Wi-Fi** / "238 MB of 579 MB. The download goes on when you're on Wi-Fi." [Use mobile data] [Cancel]; same in the notification (action Use mobile data) | WAITING(NOT_UNMETERED); goes on by itself on an unmetered network, or at once after "Use mobile data"; after 6 h of waiting, PAUSED(SYSTEM_STOPPED) with files kept and the "Download paused" notification |
 | Network lost half way | **Waiting for a connection** / "238 MB of 579 MB. The download goes on when you're online." | WAITING(NO_NETWORK), no request made; after 6 h of waiting, PAUSED(SYSTEM_STOPPED) with files kept and the notification "Download paused" / "Open Beamline to continue." |
 | Short errors while connected | **Connection lost** / "Trying again in a moment." | WAITING(RETRYING) with back-off 2, 5, 10, 30, 60, 60… s, reset after any byte gained |
@@ -492,7 +504,7 @@ never be installed, or when the user cancels.
 | A list that does not name the road builds (an older list): Update all, or one Update, when the packs' own files show different road builds | The progress view shows "Getting ready…", then within seconds: **The update is waiting for Ohio** / "States on this phone are updated together, and new map data for Ohio isn't out yet." [Check again] [OK] (a job without a name to show: **The update has to wait** / "States on this phone are updated together, and new map data isn't out yet for all of them."); notification with that title and "Open Beamline to see what happened."; map chip: that title. After OK the offer is there again. When the builds agree, the job goes on | At CHECKING every pack's `manifest.json` (a few KB) is fetched and the road builds compared (`UpdateRule.waitsFor`) before any part: FAILED(OTHER_ROAD_BUILD) with the names in `DownloadJob.waitsFor`; only manifests were downloaded |
 | A list that does not name the road builds: adding a state whose pack turns out to be of another road build | The sheet and download of 1.1; then **Ohio can't be added this week** / "Its road data is a different version from the one on this phone, and the two can't be mixed. Check the list again in a few days." [Check again] [OK]; map chip: that title. With such a list a new state that is ahead of the phone's states gets this card too: the job holds one state and cannot move the others. From the first list that names the build, 1.3's "Add Ohio and update Pennsylvania" applies | As the row above: found from the manifest at CHECKING, before any part |
 | A job of several states: a newer list arrives between the download and the install | Nothing: the job installs the packs it downloaded (they are of one road build); afterwards the screen shows what the new list offers. If a file of the job is gone from the server (404 or 410) while a newer build is listed: **Download failed** / "The list of states changed. Check the list again." [Check again] [OK] | A job keeps the entries it started with. A job of several does not switch builds: FAILED(NO_LONGER_OFFERED), files deleted; the driver taps Update all again (a job of one state switches as in the 404 row above) |
-| A job of several states: not enough space, found at CHECKING or during the download | **Not enough space** / "Ohio and Pennsylvania need 4.8 GB free. This phone has 2.1 GB free." [Free up space] [Continue] [Cancel] | PAUSED(NO_SPACE), files kept; found at CHECKING before any part is fetched; the figure is the whole job's (2.6) |
+| A job of several states: not enough space, found at CHECKING or during the download | **Not enough space** / "Ohio and Pennsylvania need 3.5 GB free. This phone has 2.1 GB free." [Free up space] [Continue] [Cancel] | PAUSED(NO_SPACE), files kept; found at CHECKING before any part is fetched; the figure is the whole job's (2.6) |
 | A job of several states is downloaded during a trip, or while another install runs | **Ohio and Pennsylvania are downloaded** / "They will be installed when your trip ends." (another install: "They will be installed when the other install has finished."); the old maps guide to the end. Starting a trip while the install runs: "A state is being installed. Start again when it has finished." | WAITING(TRIP_IN_PROGRESS) or WAITING(INSTALLER_BUSY); installed in one change when the trip ends (in-process) or at the next app start |
 | A job of several states: the process ended during the download, between the last download and the install, or during the install | On the next start "Continuing the download…", then the progress view, or **Installing Ohio and Pennsylvania** again. No byte that was on the phone is downloaded again. A second end without progress: **Download paused** / "Beamline closed twice while working on Ohio and Pennsylvania." [Continue] [Cancel]. After an end during the install every state of the job is either still on its old pack (and the install runs again) or on its new pack (and the banner of 1.3 shows); never packs of two road builds | `recover` keeps the folders of every state of the job (the record names them, 6.5). The installer's first scan has already undone a half-done install and moved its files back into the job's folders, or finished a committed one (6.6 item 6), so the parts are found verified and nothing is requested; the count of ends works as for one state |
 | The installer refuses the packs of a job of several states, or the list and the server disagree | **Ohio and Pennsylvania can't be installed** / "Nothing was changed on this phone." [Details] [OK]; list mismatch: **Download failed** / "The list of states and the download server disagree about Ohio and Pennsylvania. Check the list again later." [Check again] [OK]; map chip "Ohio and Pennsylvania weren't installed" | FAILED(REJECTED) deletes the downloaded files of every state of the job, as for one state, unless the reason is space (PAUSED(NO_SPACE), files kept). From the routing commit on the installer answers Done (6.6 item 6), so this card comes only while every state of the job is still on its old pack, with one exception: a commit on disk that the storage cannot apply now ends the install Failed with the stagings kept; the job then ends as this refused install (the card above, its download folders deleted; the parts are in the stagings by then), and the next start of the app finishes the install from what the installer kept |
@@ -826,24 +838,26 @@ def fetch(url, dest, size, sha256, etag=None):
 
 `Space` in `:core:download` (code in 6.3). Let R = the unpacked pack (manifest plus the parts the
 job fetches), G = the largest gzip transfer file among them, D = bytes already in the job folder,
-M = `space_margin_bytes` (200 MB, as P's `free_space_margin_mb`), S = the merged routing tile set
-already on the phone (`GetPacksConfig.routingSetBytes`: I gives the size of the files in
-`InstalledLibrary`'s routing folder; 0 when no state is installed). Bytes still needed from now to
-the end of the install = (R − D) + max(G + M, I), where I is what the installer needs beyond the
-parts:
+M = `space_margin_bytes` (200 MB, as P's `free_space_margin_mb`), S = the roads that stay: those of
+the states in the merged routing tile set that the job does not replace, counted as the smaller of
+their road parts together and the whole set (`RoadFile`, read from the installer's routing folder;
+0 when no state is installed), plus 4 MiB for the road lists written beside the new set. Bytes still
+needed from now to the end of the install = (R − D) + max(G + M, I), where I is what the installer
+needs beyond the parts:
 
-- before the manifest is fetched (the sheets' estimate): the installer writes a new merged tile set
-  (`routing.tar.new`, `docs/architecture.md` 2.2 rule 1) beside the old one, as large as the old one plus the
-  new routing part, so moves: S + routing part + M; copies (stand-in): R + S + routing part + M. For
-  an update the old pack and its tiles stay until the switch, so the same formula holds (an upper
-  bound: the replaced state's tiles leave the new set). Adding house numbers to an installed state
-  (kind ADD_OPTIONAL): R is that part only and I = M;
-- at CHECKING, from the installer's own figure (`inspect` → `ArchiveInfo.neededBytes`, which
-  includes the routing merge's peak, minus `addressesBytes` when skipped): moves: `neededBytes − R`;
-  copies: `neededBytes`.
+- the installer writes a new merged tile set (`routing.tar.new`, `docs/architecture.md` 2.2 rule 1)
+  beside the old one, with the roads that stay and the new routing part, so moves: S + routing
+  part + M; copies (stand-in): R + S + routing part + M. For an update the old pack and the old set
+  stay until the switch, but they are on the phone already and take no free space; the replaced
+  state's old roads are not in the new set and are not counted. Adding house numbers to an
+  installed state (kind ADD_OPTIONAL): R is that part only and I = M;
+- the sheets and the engine (at CHECKING and later) use this one sum, `spaceNeeded` in
+  `JobSpace.kt`; at a sheet D = 0. The installer checks the same rule itself before it moves a part
+  (`RoutingPackManager.bytesForInstall`, plus M); the cases of `space-cases.json`, read by the tests
+  of all three, hold them to the same bytes.
 
-With Pennsylvania installed, the estimate for a second state includes S = 634 MB (PA's merged
-tile set); leaving S out would let the sheet say "fits" and CHECKING then pause at once.
+With Pennsylvania installed, the need for a second state includes S = 638.6 MB (PA's roads and the
+4.2 MB for the lists); leaving S out would let the sheet say "fits" and the installer then refuse.
 
 The free space is `GetPacksConfig.freeBytes(downloadsDir)`, the same function the integrator gives
 `InstalledLibrary`: **`File.usableSpace`** (the installer's default in `docs/architecture.md` 2.2), the bytes
@@ -851,24 +865,22 @@ a write can use now. Not `StorageManager.getAllocatableBytes`: it counts cached 
 deletes only when the app calls `allocateBytes` (verified, StorageManager reference), so comparing
 with it and then writing could end in ENOSPC while the screen said there was room. The user frees
 cache space through **[Free up space]** (`ACTION_MANAGE_STORAGE` with `EXTRA_REQUESTED_BYTES`). The
-check runs at the sheet (estimate), at CHECKING (exact, before any part is fetched) and on Continue.
-A write failing with ENOSPC pauses the job (PAUSED(NO_SPACE)), and the figures shown are the exact
+same check runs at the sheet, at CHECKING (before any part is fetched) and on Continue.
+A write failing with ENOSPC pauses the job (PAUSED(NO_SPACE)), and the figures shown are the
 need and `usableSpace` at that moment.
 
-**A job of several states** (1.3; `Space.estimateAll` at the sheet, `Space.exactAll` at CHECKING,
-6.3). Its parts are always moved (a job of several needs the folder install). R is the sum of every
-state's unpacked pack, G the largest gzip file among them, D the verified bytes of the states not
-installed yet; the installer writes ONE new routing set, as large as the set on the phone plus
-every new routing part, and its reserves and margin count once. Two states of Pennsylvania's size
-without house numbers, the set on the phone as large as their two routing parts: R = 2,067.7 MB;
-I = 1,268.9 (the set) + 1,268.9 (the new routing parts) + 200 = 2,737.7 MB; need = **4.81 GB**
-("Needs about 4.8 GB free"; a test pins the figure). Each state's house numbers, when the phone
-has them, add their unpacked size to R; Update all keeps each state's house numbers as they are,
-so a phone that has them sees a larger figure. The figure is an upper bound: it counts the old
-routing set although an update of every state replaces it, so it asks for about that set's size
-more than is used (1.3 GB of the 4.8 GB here), and a phone short by less than that is told to free
-space it would not have needed. The sheet, CHECKING and the installer's own check of several folders (6.6
-item 6) use the same bound, so they never disagree.
+**A job of several states** (1.3; `spaceNeeded` at the sheet and at CHECKING). Its parts are always
+moved (a job of several needs the folder install). R is the sum of every state's unpacked pack, G
+the largest gzip file among them, D the verified bytes of the states not installed yet; the
+installer writes ONE new routing set, with the roads that stay and every new routing part, and its
+reserves and margin count once. Two states of Pennsylvania's size without house numbers, the only
+states on the phone, both updated: R = 2,067.7 MB; I = 1,268.9 (the new routing parts) + 4.2 + 200 =
+1,473.1 MB; need = **3.54 GB** ("Needs about 3.5 GB free"; a test pins the figure). Each state's
+house numbers, when the update brings them, add their unpacked size to R; Update all keeps each
+state's house numbers as they are (a damaged file comes back), so a phone that has them sees a
+larger figure. The figure is an upper bound: neighbours share roads, which count in each state's
+routing part and are in the set once. The sheet, CHECKING and the installer's own check of several
+folders (6.6 item 6) use the same rule, so they do not disagree.
 
 ## 3. Integrity and safety
 
@@ -1025,7 +1037,7 @@ sends) with its own hosts, request and switch, as the table says and its KDoc sp
   never stored or logged. App logs name a request by its catalog-relative path only (a pack folder
   and a file name), never the host, a query or a redirect target. A log line holds only such paths,
   pack ids, enum names, sizes and other numbers: never an exception's message, a server's answer or
-  the installer's words (those are shown under Details only); an exception is logged by its class
+  the installer's words (those are shown on the screen only); an exception is logged by its class
   name. A line that prints such a value carries the `// log-ok:` mark of rule PV2 of
   `docs/architecture-saved-places.md`, the logging rule of every module.
 - **N4 — when.** `OsmHttp`: only after the user's Send, Upload, Sign in or Sign out (and the
@@ -2187,11 +2199,11 @@ object Space {
 ```
 
 Worked example (PA, house numbers left out because their size is unknown, moves): R = 1,033.8 MB,
-G = 240.4 MB, M = 200 MB. First state on the phone (S = 0): estimate I = 634.4 + 200 = 834.4 MB;
-need = 1,033.8 + max(440.4, 834.4) = **1.87 GB** free before starting ("Needs about 1.9 GB
-free"). With the stand-in (copies) it would be 1,033.8 + 1,033.8 + 634.4 + 200 = 2.90 GB. The same
-pack added when a merged tile set of 634.4 MB is already on the phone: I = 634.4 + 634.4 + 200 =
-1,468.9 MB, need = **2.50 GB**.
+G = 240.4 MB, M = 200 MB. First state on the phone (no roads stay, S = 4.2 MB): I = 4.2 + 634.4 +
+200 = 838.6 MB; need = 1,033.8 + max(440.4, 838.6) = **1.87 GB** free before starting ("Needs about
+1.9 GB free"). With the stand-in (copies) it would be 1,033.8 + 1,033.8 + 4.2 + 634.4 + 200 =
+2.91 GB. The same pack added when another state's roads of 634.4 MB are already on the phone:
+I = 634.4 + 4.2 + 634.4 + 200 = 1,473.1 MB, need = **2.51 GB**.
 
 ```kotlin
 // FILE: core/download/src/main/kotlin/io/github/spysyweeb/beamline/download/UpdateRule.kt
@@ -2343,14 +2355,14 @@ before:
    (404/410 as in 3; a certificate-date failure → PAUSED(CLOCK)); check it against the catalog and
    that its `pack_id` is not installed for another state (FAILED LIST_MISMATCH on a difference);
    `handoff.inspect` (FAILED NEEDS_NEWER_APP when the problems name a newer version, FAILED
-   REJECTED for other problems); `Space.exact` against `freeBytes(root)` (PAUSED NO_SPACE when
+   REJECTED for other problems); `spaceNeeded` against `freeBytes(root)` (PAUSED NO_SPACE when
    short) → DOWNLOADING. For a job of several packs this is done for EVERY pack, in order (each
    manifest fetched and checked, rule 4 with the road build included); then the **build check**
    (also for a job of one pack of kind INSTALL or UPDATE): `UpdateRule.waitsFor` over the packs'
    road builds (the manifest's `parts.routing.graph_build`, else the entry's), the build of the
    phone's routing set and the installed states the job does not replace; a non-empty answer →
    FAILED(OTHER_ROAD_BUILD) with those names in `waits_for`. Then `inspect` per pack and ONE space
-   check for the whole job (`Space.exactAll`). No part is requested before all of this passed.
+   check for the whole job (`spaceNeeded`). No part is requested before all of this passed.
 3. DOWNLOADING: per part as in 2.4. Metered network without `allowMetered` → WAITING(NOT_UNMETERED);
    no network → WAITING(NO_NETWORK); an IOException, a timeout or a 5xx/429 → WAITING(RETRYING)
    with the next back-off step (reset after any byte gained); `max_attempts_without_progress`
@@ -2377,7 +2389,7 @@ before:
    Done → DONE (the job's folders deleted, `installed.dismissInstallResult()` called, a "show on map"
    request recorded when `firstRun`); Failed → FAILED(REJECTED) with its message as `detail` (the
    downloaded files of every pack of the job deleted), or
-   PAUSED(NO_SPACE) with files kept when `freeBytes` is below the exact need; Cancelled →
+   PAUSED(NO_SPACE) with files kept when `freeBytes` is below the need; Cancelled →
    PAUSED(USER). The installer answers Done from the routing commit on (6.6 item 6), so Failed
    means that no pack of the job was installed, except after a commit on disk that the storage
    cannot apply now: the installer keeps its stagings and the next start of the app finishes every
@@ -2579,7 +2591,8 @@ included, without reaching the archive install.)
    to the same half).
    - Before anything moves: `cleanUp` (which runs the route planner's own repair first); every
      folder's manifest checked; a state or pack id named twice refused; ONE space check: the
-     routing set now, plus every routing part, plus the routing reserve and the margin once.
+     roads of the states that stay (2.6), plus every routing part, plus the routing reserve and the
+     margin once.
    - No install starts while a change of the routing set is still pending (asked after `cleanUp`
      and again just before the merge call): the install ends Failed with the storage's sentence
      ("Reading Ohio and Pennsylvania or writing into the app's storage failed. Try again."), at the
@@ -2611,7 +2624,8 @@ included, without reaching the archive install.)
    - After a crash the next `cleanUp` decides the same way from the disk: one routing commit covers
      every pack of the change, so either every staging is committed and finished before the first
      view is published, or none is and each is undone, its parts going back to the download folders
-     (item 2's marker rule). Never packs of two road builds in the routing set.
+     (item 2's marker rule). Never packs of two road builds in the routing set: the roads of a state
+     whose folder is refused leave it in the same merge when they are of another build.
    - The installer's sentences for several packs (a driver reads them only under Details) name the
      packs of the call as one sentence lists names: "Ohio and Pennsylvania need 1280 MB of free
      space, the phone has 120 MB"; "Ohio and Pennsylvania were built from another version of the
@@ -2645,10 +2659,10 @@ offered: every newer pack alone, and a new state alone (1.3).
 
 G's internal design (not frozen; G may change it): `StatesPresenter.present(StatesInput):
 StatesUi` is a pure function of the shapes' names, `CatalogState`, `InstalledSet`, `InstallStatus`,
-`DownloadJob?`, `NetworkState`, the selection, the house-number choice, free space, `moves`, the
-search text, the clock and the zone; it makes every text of section 1, the map chip's text, and
-the per-state status (`INSTALLED`, `UPDATE_AVAILABLE`, `IN_PROGRESS`, `AVAILABLE`,
-`NOT_AVAILABLE`, `NEEDS_NEWER_APP`, `LOADING`, `UNKNOWN`). A sketch of its types (not a
+`DownloadJob?`, `NetworkState`, the selection, the house-number choice, free space, the road file
+(`RoadFile`, 2.6), `moves`, the search text, the clock and the zone; it makes every text of section
+1, the map chip's text, and the per-state status (`INSTALLED`, `UPDATE_AVAILABLE`, `IN_PROGRESS`,
+`AVAILABLE`, `NOT_AVAILABLE`, `NEEDS_NEWER_APP`, `LOADING`, `UNKNOWN`). A sketch of its types (not a
 contract, not compiled): `StateRowUi(code, name,
 status, line, builtLine, houseNumbersLine, houseNumbersAction, stateDescription, progress, packId)`,
 `SheetUi(code, title, lines, houseNumbers, sourcesLine, connectionLine, primary, secondary,
@@ -3413,7 +3427,7 @@ and a fake `InstalledData` that records calls and reads the virtual tar.
 | Clock | `PackHttp` throws `ClockProblem` (built exception chains holding `CertificateNotYetValidException` and `CertificateExpiredException`): PAUSED(CLOCK) at once, no retry loop |
 | List mismatch | A manifest whose `osm_snapshot` differs from the catalog's: FAILED(LIST_MISMATCH) with only the catalog and the manifest in the request log |
 | gzip part | Inflated output equals the raw part; the transfer file is deleted; peak space in the folder ≤ R + G; `pause()` while inflating stops within one buffer, the half part file is gone, the transfer file kept, `resume()` inflates it without a request |
-| Out of space | `freeBytes` below `Space.exact`: PAUSED(NO_SPACE) after CHECKING with the request log showing only the catalog and the manifest; an injected ENOSPC during a write: PAUSED(NO_SPACE), files kept, Continue resumes |
+| Out of space | `freeBytes` below `spaceNeeded`: PAUSED(NO_SPACE) after CHECKING with the request log showing only the catalog and the manifest; an injected ENOSPC during a write: PAUSED(NO_SPACE), files kept, Continue resumes |
 | Process death | Run to 40 %, cancel the coroutine, new engine on the same folder, `recover()` → PAUSED(APP_ENDED), `resume()` → the next request starts at the bytes on disk; two deaths without `sync_every_bytes` gained → PAUSED(KEEPS_STOPPING), not continued by `onAppVisible`; a death after 100 MB more resets the count |
 | Already installed | The fake installer already has the job's pack at its version with every chosen part: `recover()` and CHECKING end the job as DONE, folder deleted, no request |
 | Network states | `NetworkState.NONE` → WAITING(NO_NETWORK), no request made; metered without consent → WAITING(NOT_UNMETERED); `allowMetered()` → requests start; connected again → continues; WAITING(NO_NETWORK) and WAITING(NOT_UNMETERED) each end in PAUSED(SYSTEM_STOPPED) after 360 virtual minutes |
@@ -3422,8 +3436,9 @@ and a fake `InstalledData` that records calls and reads the virtual tar.
 | Add house numbers | ADD_OPTIONAL with `changesOptionalParts`: the request log shows only the catalog, the manifest and the addresses part; the fake gets `startAddOptionalParts` with a folder holding exactly those two files; without `changesOptionalParts`, or with another installed `pack_version`, `start` → NOT_SUPPORTED |
 | Switch on 404 | A part answers 404 and the re-fetched list has a newer build: the new job has the same kind, `include_optional`, `allow_metered` and `first_run`; the old folder is gone |
 | Unknown format | Manifest `manifest_version` above the maximum or `inspect` problems → FAILED(NEEDS_NEWER_APP) / FAILED(REJECTED) before any part request |
-| Space formulas | A pack with exactly PA's three parts (no manifest bytes, nothing on disk, margin 200,000,000): `estimate` = 1,868,268,314 when moving and 2,902,107,188 when copying with no routing set on the phone; 2,502,697,754 when moving with a routing set of 634,429,440 bytes (6.3's worked example) |
-| Space of several packs (`SpaceAllTest`) | For one pack `estimateAll` and `exactAll` equal `estimate` and `exact` of a moving hand-off (with and without a routing part); two packs count the installer's share once; two states of PA's size need 4,805,395,508 bytes (2.6); each pack is measured with its own `inspect`; an optional part counts only for the pack that chose it |
+| Space formulas | A pack with exactly PA's three parts (no manifest bytes, nothing on disk, margin 200,000,000): `estimate` = 1,868,268,314 when moving and 2,902,107,188 when copying with no routing set on the phone; 2,502,697,754 when moving with a routing set of 634,429,440 bytes (the formulas alone; `spaceNeeded` adds the 4 MiB of 2.6) |
+| Space of several packs (`SpaceAllTest`) | For one pack `estimateAll` and `exactAll` equal `estimate` and `exact` of a moving hand-off (with and without a routing part); two packs count the installer's share once; two states of PA's size need 4,805,395,508 bytes with a whole set of their size counted, and 3,540,730,932 as the sheets ask (2.6); each pack is measured with its own `inspect`; an optional part counts only for the pack that chose it |
+| Free space of a job (`JobSpaceTest`, `SpaceCasesTest`, `InstalledSpaceTest`) | The engine, the sheets and the installer give the numbers of `space-cases.json`; an update that starts with exactly those bytes never uses the margin |
 | The offer rule (`UpdateRuleTest`) | Every row of the two tables of 1.3 gives the table's answer; the names sorted; a state outside the routing set; a phone state missing from the list; `waitsFor` with one pack and with none |
 | Catalog `graph_build` | Absent → null; a non-blank string of at most 128 characters → the value; blank, too long or not a string → that entry BROKEN, the others usable |
 | Job record (`JobRecordTest`) | A record of 0.1.44 (no `others`, no `waits_for`) reads as a job of one pack; a record of one pack written now carries the two empty keys and reads back the same; the entry keeps its road build |
@@ -3442,18 +3457,18 @@ format, `UnitFormatter`-made durations; the cases of
 1.4 "Other transitions" that the presenter decides (another state's sheet during a job, Remove
 disabled during a job, the sheet while LOADING, the None hint); `showFirstRunPicker` false before
 the scan and false when the scan finds a pack in `issues`, true again after a first-run Cancel;
-the installer's words only under Details. States updated together (`UpdateAllTest`, 1.3): one
-state with an update looks as before; two states get the card; the sheet of all on every
-connection; a sheet whose offer went away; what a row's Update opens; a state kept back holds the
-update, and the waiting sentences name every state; three and four states; adding a state with
-the updates it needs (also offline, short of space and without house numbers), one that can't be
-added this week, and one added alone as before; a job of two while it downloads, in every phase,
-and what is greyed beside it; the cancel questions; the ready banners and the end of each kind of
-job; a job that ends on the road build; the map chip reads the offer as the screen does; when the
-cards show. `StartChoiceTest`: what each sheet's button starts (Update all with each state's own
-house numbers, nothing without an offer of all, a state added with updates, alone, or not this
-week, an Update sheet, house numbers added) and the engine call it makes. `ScreenStateTest`: the
-sheet of all, and the ready banner written whole.
+the installer's words about a refused install only under Details. States updated together
+(`UpdateAllTest`, 1.3): one state with an update looks as before; two states get the card; the sheet
+of all on every connection; a sheet whose offer went away; what a row's Update opens; a state kept
+back holds the update, and the waiting sentences name every state; three and four states; adding a
+state with the updates it needs (also offline, short of space and without house numbers), one that
+can't be added this week, and one added alone as before; a job of two while it downloads, in every
+phase, and what is greyed beside it; the cancel questions; the ready banners and the end of each
+kind of job; a job that ends on the road build; the map chip reads the offer as the screen does;
+when the cards show. `StartChoiceTest`: what each sheet's button starts (Update all with each
+state's own house numbers, nothing without an offer of all, a state added with updates, alone, or
+not this week, an Update sheet, house numbers added) and the engine call it makes.
+`ScreenStateTest`: the sheet of all, and the ready banner written whole.
 
 ### 10.3 G's device checks (`:demo:states` on `beamline_g`, dev server from `data/r3-g/site`)
 
@@ -3496,7 +3511,7 @@ journeys); how the journeys run there is said after the table.
 | 4 | Network off (`adb shell svc wifi disable`, `svc data disable`; on the phone: airplane mode) | Search "sheetz" near Erie returns results; directions from Erie to Downs Dr plan and a simulated drive guides (`docs/architecture.md` section 8, rows 0-1 at least); no failure anywhere from the missing network |
 | 5 | Interrupted download: `serve_packs.py --cut-after 100000000`, and separately Wi-Fi off for 60 s mid-download, the server stopped for 10 minutes mid-download, and the phone restarted mid-download | Each finishes (the stopped server after "Couldn't reach the download server" and Continue, or reopening the app); the server log shows `Range` requests starting at the bytes already on the phone, never a second full transfer of a finished part; after the restart the app opens on the first-run screen's progress view with "Continuing the download…" |
 | 6 | Mobile data only (phone: Wi-Fi off, data on) | The sheet offers "Download on Wi-Fi only" and "Use mobile data"; "Download on Wi-Fi only" waits ("Waiting for Wi-Fi") and goes on by itself when Wi-Fi returns |
-| 7 | Not enough space (emulator with a small data partition, or a filler file) | "Not enough space" with figures; nothing larger than the manifest requested (server log); with PA installed, the Ohio sheet's estimate includes PA's merged tile set |
+| 7 | Not enough space (emulator with a small data partition, or a filler file) | "Not enough space" with figures; nothing larger than the manifest requested (server log); with PA installed, the Ohio sheet's figure includes PA's roads |
 | 8 | Update: rebuild PA with a later `pack_version`, `build_catalog.py`, reopen States, Check again | "Update available"; Update installs; PA works throughout; About shows the new data date |
 | 9 | Remove Ohio; remove during a simulated trip | Removed; during the trip Remove is disabled with "You can't remove a state during a trip." |
 | 10 | Network rule on the device (4.2 item 5) | For the app's UID, `dumpsys netstats detail` after rows 1-9 minus before: the bytes on tag `0x0` exceed those on tag `0xb1a` by at most 16 KB each way; on the emulator, the `-tcpdump` capture of rows 1-4 has no destination beyond the dev server, DNS and the idle baseline; no "Untagged socket" StrictMode line in logcat |
