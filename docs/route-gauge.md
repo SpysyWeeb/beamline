@@ -3,10 +3,11 @@
 Two gauges and a count plan trips with the project's Python planner on real road data: the routes gauge, below, and the
 ends gauge and the count of lights, each in its own section at the end.
 
-The route sheet shows one card per route. "Fastest" is the quickest route of the set the planner asked, "Simpler" is
-a card of its own only when it has fewer real turns, and one card carries both names otherwise. The gauge counts
-how often those names are true. It plans a list of trips with the project's Python planner
-(`packbuilder/routing/route_lib.py`) on real road data and builds the cards with the planner's own rule for the sheet.
+The route sheet shows one card per route. "Fastest" is the quickest route of the set the planner asked (with Avoid
+highways or Avoid tolls on, the quickest that keeps to a bound for the avoided road), "Simpler" is a card of its own
+only when it has fewer real turns, and one card carries both names otherwise. The gauge counts how often those names are
+true. It plans a list of trips with the project's Python planner (`packbuilder/routing/route_lib.py`) on real road data
+and builds the cards with the planner's own rule for the sheet.
 
 Code: `tools/gauge/route_gauge.py`. The public list of trips: `tools/gauge/public_trips.json`. Tests:
 `tools/gauge/route_tests/test_route_gauge.py`.
@@ -46,15 +47,22 @@ too. The address gauge's own tests (`tools/gauge/tests`) are apart from them and
 ## What it builds
 
 **The cards.** The planner's own rule for the route sheet (`route_lib.run_sheet`): the end is decided once, Simpler's
-requests are asked once to that end, Fastest is the quickest of those routes, and Simpler is a card of its own only
-when it has fewer real turns; otherwise one card carries both names. For the counts, two routes are the same when
-their lengths are within 1 m, their times within 0.5 s and their shapes have the same number of points. A destination
-of the public list is planned as a point of interest (it may end in the place's own lot); the list holds no address
-line and no front door, so the end can differ from the one the app picks for a search result.
+requests are asked once to that end, Fastest is the quickest of those routes (with an option: the quickest that uses no
+more of the avoided road than its limit or than the trip's own route), and Simpler is a card of its own only when it has
+fewer real turns; otherwise one card carries both names. For the counts, two routes are the same when their lengths are
+within 1 m, their times within 0.5 s and their shapes have the same number of points. A destination of the public list
+is planned as a point of interest (it may end in the place's own lot); the list holds no address line and no front door,
+so the end can differ from the one the app picks for a search result.
 
 **The set** is every route the planner sees for the sheet: the routes of all of Simpler's requests, alternates
-included, with the same options and to the same end. When Fastest is a fallback route (an option left no way, or too
-much of the avoided road), the set is Simpler's fallback requests.
+included, with the same options and to the same end. When an option left no way, or the quickest of these routes uses
+too much of the avoided road (more than the option's `fallback_when` in presets.json), the routes of Simpler's fallback
+requests are in the set too.
+
+**The allowed routes** are those of the set that use, of each avoided road, no more than its limit in presets.json or than
+the route of a plan with Fastest alone, whichever is more, within 1 m. Without an option every route is allowed. The
+planner takes its bound from the first of Simpler's requests, which asks for alternates too; the engine can, rarely,
+answer that one by another route than Fastest's own request, and then the gauge's bound is not the planner's.
 
 **Shown minutes** are the whole minutes the app writes on the card: rounded to the nearest minute, from half a minute
 up. **Instructions** are every step of the guidance but the start and the arrival. **Real turns** are the
@@ -67,19 +75,22 @@ instructions that are a right or left turn, a sharp turn, a U-turn or a roundabo
 | `planned`, `failed` | the list | trips with at least one card; trips without a route |
 | `one_card`, `two_cards` | planned trips | how many cards the sheet shows |
 | A | trips with a card named Fastest | that card shows more minutes than another card |
-| B | trips with a card named Fastest | its route is not the quickest of the set |
+| B | trips with a card named Fastest | its route is not the quickest of the allowed routes: a quicker one exists that the card could have been |
 | C | trips with a Fastest card and a Simpler card | Simpler does not have fewer instructions than Fastest (it can still save a real turn) |
 | D | the same | Simpler has more real turns than Fastest |
 | `E_instruction` | the same | Simpler saves exactly one instruction |
 | `E_turn` | the same | Simpler saves exactly one real turn |
-| `behind_quickest_s` | trips with a card named Fastest | seconds between its route and the quickest of the set: the middle, the middle of the B trips, the largest |
+| `behind_quickest_s` | trips with a card named Fastest | seconds between its route and the quickest allowed one: the middle, the middle of the B trips, the largest |
+| `left_out` | trips with a card named Fastest | how often a quicker route of the set was left out because it uses too much of an avoided road: quicker by 1 minute or more (`minute`), by 5 or more (`five_minutes`), and the largest difference in seconds (`largest_s`) |
 | `plan_ms` | planned trips | time to plan all the cards of a trip on the PC: the middle and the worst tenth |
 
-A, B and D are faults of the names; E says how little a second card can offer. With the present rule A, B and D
-must be 0: another number means that the planner no longer follows it. C is no fault: the planner counts real turns, so
-a Simpler card with fewer turns can have as many instructions as Fastest or more (a keep, an exit or a new road name is
-an instruction and no turn), and C says how often that is so. Every share is written with its count and the number of
-trips it is a share of.
+A, B and D are faults of the names; E says how little a second card can offer. With the present rule A, B and D must be
+0: another number means that the planner no longer follows it, or, for B with an option, that the two bounds differ on
+that trip ("The allowed routes" above). C is no fault: the planner counts real turns, so a Simpler card with fewer turns
+can have as many instructions as Fastest or more (a keep, an exit or a new road name is an instruction and no turn), and
+C says how often that is so. `left_out` is no fault either: it is the time the bound costs, as on a trip that starts or
+ends on the avoided road. It is not all that the option costs, for the set holds only routes asked with the option on.
+Without an option it is 0. Every share is written with its count and the number of trips it is a share of.
 
 ## The public list
 
@@ -95,7 +106,7 @@ airside building has no public road to it.
 - A drive: the times are the engine's own, without traffic, and nothing says how a route feels at the wheel.
 - The app's own planner: the gauge runs the Python one. The reference tests of `android/routing/core` hold the two
   equal.
-- A route that no request asks for: B compares with the set, not with every possible route.
+- A route that no request asks for: B compares with the allowed routes of the set, not with every possible route.
 
 ## The ends gauge
 
@@ -219,7 +230,8 @@ lights here. Both steps write only under the repository's git-ignored `data/` fo
 ### The three ways and the map
 
 - **engine**: the engine's marks along the route's own edges, on a junction or on the road before one, asked as the app
-  asks them (`trace_attributes`, `edge_walk`).
+  asks them (`trace_attributes`, `edge_walk`): a leg of more than 150 km in pieces, and a piece that begins at a cut is
+  read by the places in the answer's own shape, for its numbers can run ahead of the route's.
 - **engine_junctions**: of those, the marks on a junction only.
 - **app**: what the app shows: the engine's marks and the search file's lights joined to them. It is a Python copy of
   `RouteLights.build` with the same names for its numbers; a change there is to be made here too.
@@ -251,8 +263,3 @@ by a mark on the road only (`road_mark`), or by the search file only (`pack`).
 - Which way a light faces: a light of the map that is tagged for the other direction counts too, and the engine leaves it
   out.
 - A light the map does not have.
-- The right place of every light on a route longer than 150 km. Such a route is walked in pieces, and in a piece that
-  begins in the middle of a road the engine's index can be one point, seldom two, farther on than the route's own. The app
-  reads the index as it is, and so does the count. So on long routes a part of `not_in_map` is lights set too far on, a few
-  lights of the map are not `found`, and `app` counts some lights twice: at the wrong place by the engine's mark, at the
-  right one by the search file.

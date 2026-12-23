@@ -75,7 +75,8 @@ a test fails when it differs).
   `LaneWarningTest`: a fork where the engine gives no instruction, from recorded answers.
 - Traffic lights (rule B10): `RouteLights.build(geo, signals, trace)`: the engine's lights on the route's line and
   (item 36) the installed packs' lights within 20 m of a junction of the route or 3 m of its line, on plain road,
-  where the engine has none within 30 m. `signals` is the session's `signalsIn` (`SearchHub.signalsIn` in the app;
+  where the engine has none within 30 m. A leg of more than 150 km is walked in stretches; one that begins at a cut
+  is read by the places in the answer's own shape (`endPoints`, which `LaneWarnings.forkOf` uses too). `signals` is the session's `signalsIn` (`SearchHub.signalsIn` in the app;
   null in the tests of the rules before, which then ask the engine for the lights alone).
 - The steps preview in the banner's words (audit F40, play test P34, 0.1.40): every card names each arrival's
   stop ("Arrive on the left at Erie Zoo"; a dropped pin, and a point named by its coordinates or its street line
@@ -87,8 +88,8 @@ a test fails when it differs).
 - Adding a stop on the map (item 51, rule C8): `Detours(id, places)` answers `TripState.detours` (two matrices per
   10 places from J, where the stop joins, to the places and to R, the route's point 10 km past the farthest place
   or the destination; each call its own job on the routing thread); `PreviewStop(place)` answers
-  `TripState.stopPreview` (one plan of the trip's type with the place inserted as C1). Neither changes the trip,
-  counts as R4's next intent or sets `replanning`; a change of the stops, start, type, options or chosen route
+  `TripState.stopPreview` (the place inserted as C1: while guiding one plan of the trip's type, before guidance the
+  card of that type from the route sheet's plan). Neither changes the trip, counts as R4's next intent or sets `replanning`; a change of the stops, start, type, options or chosen route
   (also a change while guiding that fails and goes back, C3), arrival and the trip's end drop both (`dropStopWork`).
 - Outside the installed maps while guided (O8, play test P5): the problem has no Retry (the session asks again
   on the first covered fix) and says so. A simulated drive is saved as one and offered again as one (P27,
@@ -131,7 +132,7 @@ test and is listed in `data/gradle/<key>/build/nav/session/missing-requests.json
 | `PlanningAndResumeTest` | P1-P5, R1-R3 (R2 also with a wall clock that stepped back; a simulated drive offered and resumed as one, P27), `trip.json` with saved places |
 | `SimulationScriptsTest` | the named scripts (`wrongturn`, `gaps`, `tunnel`, `jitter`, `drift`) and the OSRM step check (2 and 3 legs: one step per maneuver, same kind, length and place) |
 | `RobustnessTest` | a follower that fails on one fix, a follower that cannot be made, an unknown simulation script, an unwritable `trip.json`, `close()` (also while Start or Resume waits for the engine: the hold is given back) |
-| `RouteLightsTest` | B10 and item 22: lights, "At the light", the lot turn, the road driven; the steps preview in the banner's words (F40) and each arrival's stop name (P34) |
+| `RouteLightsTest` | B10 and item 22: lights, also those of a leg of more than 150 km, "At the light", the lot turn, the road driven; the steps preview in the banner's words (F40) and each arrival's stop name (P34) |
 | `StopTiesTest` | how a place is tied to the road (2.11; a point with its "Near ..." street line stays a map point, P18) |
 | `StateChangesTest` | 2.3: one state change for the fix that confirms off route, for the arrival fix (the `Arrived` event after it) and for the Reroute intent, seen by an unconfined collector |
 | `GuidanceRulesTest` | `guidance.json` values, refusals, the copy equal to its source |

@@ -197,7 +197,8 @@ for those modules and remove the stand-ins afterwards. `test_routing.py` needs t
   `least_time` names the offered type that is the quickest route of that set
   (Fastest). The end of each stop is decided once, with the `least_time`
   type and the driver's options, and the pool is asked once, to those ends.
-  Fastest is the quickest route of the set. Simpler is the route with the
+  Fastest is the quickest route of the set (with an option: the quickest
+  within the bound below). Simpler is the route with the
   fewest real turns among those within its type's time limit (equal ones:
   the quicker, then the first asked), and it is a card of its own only when
   it has fewer real turns than Fastest; otherwise one card carries both
@@ -206,11 +207,21 @@ for those modules and remove the stand-ins afterwards. `test_routing.py` needs t
   entering a roundabout: `route_lib.REAL_TURN_TYPES`), `min_maneuvers` every
   guidance instruction but the start and the arrival. When no request of
   the pool finds a route, or when its quickest route uses more of an avoided
-  road than `fallback_when` allows and the fallback pool's quickest uses
-  less, both cards come from the fallback pool. Simpler never uses more of an avoided
-  road that has such a limit than the limit or than Fastest, whichever is
-  more. `route_lib.validate_preset_file` requires the block, and refuses an
-  offered type that is neither of the two.
+  road than `fallback_when` allows, the fallback pool is asked too and the
+  set is the routes of both. Of each avoided road Fastest uses no more than
+  the road's limit or than the trip's own route, whichever is more, and
+  Simpler no more than the limit or than Fastest (each within 1 m). The
+  own route is the main route of the pool's first request, as the
+  `least_time` type alone gives it, or of the fallback pool's when the pool
+  finds none, or when the fallback pool is asked, the first one is over a
+  `fallback_when` limit and the fallback pool's uses less. The limit is the
+  option's `fallback_when`, or `avoid_limits` (km; `toll_km_over`: 0) for a
+  road without one; going over an `avoid_limits` value asks no other
+  request. So a trip that starts, stops or ends on an avoided road gets no
+  card with a route over that bound, even when such a route is quicker.
+  `route_lib.validate_preset_file` requires the block, and refuses an
+  offered type that is neither of the two and an option whose road has no
+  limit.
 - `device_config.json`: engine settings for the device (matrix limits, no
   admin/timezone databases, single thread).
 - `trips.json`: test places, the 21 fixed trips, the six border-crossing test

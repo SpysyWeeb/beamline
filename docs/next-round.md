@@ -346,7 +346,8 @@ not break across two lines in the banner; the results view shows at most the 20 
     and what happens to a stored "Shortest" choice (it becomes Fastest).
     *The owner's answers (2026-11-18 evening):* Simpler may be up to 10 % longer than Fastest and
     never more than 10 minutes longer; turns are still counted as every guidance instruction (as
-    today). A stored "Shortest" becomes Fastest (the lead's default).
+    today). A stored "Shortest" becomes Fastest (the lead's default). *Changed on 2026-12-22, by the
+    owner's decision:* Simpler counts real turns (left, right, sharp, U-turn, entering a roundabout).
 
 14. **Named beaches and similar places are not searchable** (owner, 2026-11-18). "Beach 10" finds
     nothing, though the Pennsylvania data has `Beach 10 - Budny` and the other Presque Isle beaches
@@ -869,7 +870,8 @@ not break across two lines in the banner; the results view shows at most the 20 
     canvas ("Sheets", "Sheets, revised"), two rounds of three and two Sonnet critiques. One big release.
     *Owner's decisions:* full sheets stay usable while moving, no passenger button; the steps preview
     in the full directions window; Directions shows the drive time (the fastest route's, plain
-    "Directions" when none); a map tap closes the place window; no vibration on snap.
+    "Directions" when none; since 2026-12-22 that of the card that will stand selected); a map tap
+    closes the place window; no vibration on snap.
     *Behaviour:* three heights (peek, half, full) from content (equal heights collapse into one stop);
     the handle row and header (48 dp or more) drag, a tap on them steps up one height; content drags
     the sheet only at its scroll top; a fling picks the target; it always settles on a height. Place
@@ -1681,6 +1683,25 @@ not break across two lines in the banner; the results view shows at most the 20 
     *Open before building:* where the row stands among recent searches and places; whether it shows
     how many places there are and how far the nearest is; whether each row gets an arrow that only
     writes its words into the box; which chain leads when two names begin alike.
+
+63. **The two route cards keep what their names promise** (found by a check of planned trips; the
+    owner's decision on what Simpler counts, 2026-12-22). Until 0.1.45 each card was planned alone,
+    so the card named Fastest could be slower than the other, and Simpler could have more turns. On
+    129 trips between public places of Pennsylvania and Ohio the Fastest card showed more minutes than
+    the other on 4 (with Avoid highways on 14), and a quicker route that the planner had seen was not
+    on the Fastest card on 24 (37).
+    *Built, not released:* one plan gives both cards and they appear together (`docs/architecture.md`
+    2.11 "The route sheet", rule P2); Simpler counts real turns and is a card of its own only when it
+    saves at least one; on a trip that starts, stops or ends on a road the driver avoids, no card uses
+    more of that road than the trip's own avoid route does or the road's limit allows, even when a
+    quicker one would; the time on Directions is that of the card that will stand selected, and the
+    look at a stop before the drive compares like with like; on legs over 150 km the traffic lights
+    after the first 150 km stand at their own junctions (before, on 4 of 40 long public trips, 18 of
+    40 with Avoid highways, some stood too far on or twice, and "At the light" was missing or wrong at
+    some turns). The routes gauge counts the names (`docs/route-gauge.md`).
+    *Left as it is:* a new route during the drive is planned with the trip's type alone, so it can be
+    slower than the card's.
+    *Not checked yet:* a real phone (the time until the cards show, a long trip).
 
 ## Later (not the next round)
 

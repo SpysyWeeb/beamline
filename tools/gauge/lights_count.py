@@ -133,9 +133,9 @@ class Line:
 
 
 class EdgeEnd(NamedTuple):
-    """One edge of a walk (Kotlin: RouteLights.EdgeEnd): the index in the request's shape where it ends, the engine's
-    marks there on the junction ([node]) and on the road before it ([road]), whether another road can be driven there,
-    whether it is plain road; its way in the map; and the point where it ends, when the answer has its shape."""
+    """One edge of a walk (Kotlin: RouteLights.EdgeEnd): the shape index (as the answer numbers it) where it ends, the
+    engine's marks there on the junction ([node]) and on the road before it ([road]), whether another road can be driven
+    there, whether it is plain road; its way in the map; and the point where it ends, when the answer has its shape."""
     index: int
     node: bool
     road: bool

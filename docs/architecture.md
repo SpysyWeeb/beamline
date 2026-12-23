@@ -1360,8 +1360,9 @@ N's other public pieces (names fixed here, signatures and bodies N's):
   of the same id (not Simpler: other limits since batch D, real turns now), and
   `compose("fastest", setOf("avoid_highways"))` equals format 1's `avoid_highways`),
   `RoutePlanner.plan(request: RouteRequest, preset: Preset): PlanResult`,
-  `RoutePlanner.planSheet(request: RouteRequest, optionIds: Set<String>): SheetResult` (the route
-  sheet's cards, 2.11).
+  `RoutePlanner.planSheet(request: RouteRequest, optionIds: Set<String>, goOn: () -> Boolean = { true }): SheetResult`
+  (the route sheet's cards, 2.11; `goOn` is read before each engine call, false ends the plan there
+  with a `CancellationException`).
   `PresetSet.FORMAT` becomes `beamline-route-presets/2`.
 - `:nav:session`: `RouteSimulator` (a `PositionSource` driven by a `Simulation` along the guided
   route, provider `"simulated"`), the named scripts of `Simulation.scriptName` (`default`,
@@ -3032,7 +3033,7 @@ Kotlin planner change together):
   "requires_config": {"service_limits.allow_hard_exclusions": true, "service_limits.max_alternates": 2},
   "checks": {"warn_if_endpoint_gap_m_over": 1000},
   "default": {"route_type": "fastest", "options": []},
-  "sheet": {"set_of": "simpler", "least_time": "fastest"},
+  "sheet": {"set_of": "simpler", "least_time": "fastest", "avoid_limits": {"toll_km_over": 0}},
   "route_types": [
     {"id": "fastest",  "label": "Fastest",  "offered": true,  "costing": "auto", "costing_options": {}},
     {"id": "simpler",  "label": "Simpler",  "offered": true,  "costing": "auto", "select": "min_turns",
@@ -3068,15 +3069,17 @@ docs/next-round.md item 13): one request per candidate, the first also asking fo
 turns (right, left, sharp right or left, U-turn, entering a roundabout: maneuver types 10 to 15 and
 26, `ManeuverType.isRealTurn`, `Route.realTurnCount`, `route_lib.real_turn_count`; ties: the
 quicker, then the first). A slight turn, a ramp, an exit, a keep, a merge, a continue and a new road
-name are guidance instructions and no turns. The select rule `min_maneuvers` counts every guidance
-instruction (every maneuver but the start and the arrival, `Route.turnCount`) and stays valid; it was
-Simpler's until 2026-12-21. The fourth candidate (`use_highways` 1.0 with `maneuver_penalty` 60)
+name are guidance instructions and no turns. Counting real turns is the owner's decision of
+2026-12-22; it replaces the earlier answers (2026-11-18, docs/next-round.md item 13, and 2026-11-19)
+that every guidance instruction counts. The select rule `min_maneuvers`, which counts so (every
+maneuver but the start and the arrival, `Route.turnCount`), stays valid; no route type of
+presets.json uses it since. The fourth candidate (`use_highways` 1.0 with `maneuver_penalty` 60)
 keeps to major roads: from downtown Erie to Center School, Center Township (north of Butler) it
 brings I-79 exit 99 and US 422 into the pool, which no other candidate gave. Four engine calls per
 plan. Since batch E2 the pool routes to the ends the plan decided once with Fastest ("Every request"
-7) and asks no tie check or side request of its own (batch D asked both for the picked route; when the picked route
-is an alternate of its request, `ChosenRoute.routeIndex` not 0, a check request keeps the same
-`alternates` and takes the route *the same way* as the picked one: `route_lib.same_way`,
+7) and asks no tie check or side request of its own (batch D asked both for the picked route; when
+the picked route is an alternate of its request, `ChosenRoute.routeIndex` not 0, a check request
+keeps the same `alternates` and takes the route *the same way* as the picked one: `route_lib.same_way`,
 `RoutePlanner.sameWay`, the route whose shape starts with the longest run of the picked route's
 shape points, at least half of its length; none such: the check counts as asked and the picked
 route stays).
@@ -3088,22 +3091,43 @@ never slower than the other. The ends of the stops, and the ways into their lots
 with the plain Fastest request and the chosen options ("Every request" 6 and 7; "the plan's Fastest"
 in those rules is that request, not the card). Then Simpler's pool is asked once, to those ends: the
 set (four requests; the first asks for two alternates when the trip has no stop on the way). Fastest
-is its quickest route (ties: fewer real turns, then the first). Simpler is the route with the fewest
-real turns among those within Simpler's limit of Fastest (10 %, at most 600 s; ties: the quicker, then
-the first), and it is a card of its own only when it has fewer real turns than Fastest; else there is
-one card with both names. The count is that of the type's select rule (`route_lib.pool_count`,
-`RoutePlanner.poolCount`). Options: when no request of the pool finds a route, the pool with the
-fallback options is the set, and each card carries the no-route warning ("Composition" 6). When
-Fastest uses more of an avoided road than `fallback_when` allows and the quickest route of the
-fallback pool uses less, the fallback pool is the set, without a warning. Simpler never uses more of
-such a road than that limit or than Fastest, whichever is more (within 1 m). A card that is the main
+is its quickest route (ties: fewer real turns, then the first); with an option, the quickest within
+the bound below. Simpler is the route with the fewest real turns among those within Simpler's limit of
+Fastest (10 %, at most 600 s; ties: the quicker, then the first), and it is a card of its own only
+when it has fewer real turns than Fastest; else there is one card with both names. The count is that
+of the type's select rule (`route_lib.pool_count`, `RoutePlanner.poolCount`). A card that is the main
 route of its request is guided with that request without `alternates`; an alternate keeps its request
 and its index. When the set stays empty the sheet has no card and one problem (P4). Both planners
-refuse a presets.json without the block, or with an offered type that is neither of the two. Only the
-sheet is planned so: a new route during the drive, a resumed trip, a change of the stops, the type or
-the options during guidance, the preview of a stop and the time on the Directions button still plan
-one route type alone (`RoutePlanner.plan`). The time on Directions can therefore be longer than the
-Fastest card's.
+refuse a presets.json without the block, with an offered type that is neither of the two, or with an
+option whose road has neither a `fallback_when` limit nor one in `sheet.avoid_limits`.
+
+*The sheet with an option.* When no request of the pool finds a route, the pool with the fallback
+options is the set, and each card carries the no-route warning ("Composition" 6). When the pool's
+quickest route uses more of an avoided road than `fallback_when` allows, the fallback pool is asked
+too and the set is the routes of both; no card carries that warning then, only its note "Highways" or
+"Tolls" as usual. A route both pools give counts once in the set's size, but each answer's own turns
+and kilometres of the avoided road are read when the cards are picked (the engine may tell one line in
+other words). A trip that starts, stops or ends on an avoided road can only be given routes that use
+it, so each card has a bound for each avoided road: Fastest uses no more of it than the road's limit
+or than the trip's own route, whichever is more, and Simpler no more than the limit or than Fastest,
+whichever is more (each within 1 m). The limit is the option's `fallback_when` (0.5 km of motorway),
+or `sheet.avoid_limits` for a road without one (0 km of toll road; going over it asks no fallback
+pool). The trip's own route is the main route of the pool's first request, the one the Fastest type
+alone gives; or that of the fallback pool, when the pool finds no route, or when the fallback pool is
+asked, the first one's own is over a `fallback_when` limit and the fallback pool's uses less of that
+road. (In rare cases the engine answers the pool's first request, which asks for alternates too, by
+another main route than the Fastest type's own request.) A quicker route over the bound is on no card.
+
+*Who asks this plan.* The sheet; the time on the Directions button; and, before guidance, the look at
+a stop (C8). The last two read the card of one type from it (`SessionCore.cardOf`, which the sheet's
+own cards use too): Directions the type a trip would start with (P4), the look the trip's. So the
+button shows the time of the card that will stand selected when the sheet is planned from the same
+position; as for the sheet, a large store's door is read first. The button's plan is not kept for the
+sheet. Its time is kept: the same place is not asked again within 60 s while the phone stays within
+100 m. When a trip begins while the button's plan is worked out, that plan stops between two engine
+calls (`planSheet`'s `goOn`). A new route during the drive, a resumed trip, a change of the stops, the
+type or the options during guidance and the look at a stop during guidance plan one route type alone
+(`RoutePlanner.plan`).
 
 **Every request** (batch C1, docs/next-round.md item 9; `every_request` in presets.json, the same in
 `route_lib.request`/`route`/`arrival_side` and in `:routing:core` `EveryRequest`, `ValhallaRequests.route`,
@@ -3290,7 +3314,8 @@ Valhalla's hard exclusions forbid driving *onto* an excluded road, not being on 
 - A trip that **starts** on a toll road (or a motorway) gets a route that may stay on it: from a
   point on the Turnpike (40.229690, -76.350721) to King of Prussia (40.09, -75.38), 93.9 km with
   tolls, the same with and without `exclude_tolls`. The owner accepted this on 2026-11-15 (there
-  is nowhere else to go).
+  is nowhere else to go). With the option on, the route sheet's cards keep to what such a trip needs
+  of that road ("The route sheet" above).
 - A **stop or destination** on a toll road (a Turnpike service plaza, a dropped pin on it) cannot
   be reached under the exclusion: Carlisle (40.2, -77.19) to the Turnpike point
   (40.149533, -75.844894) gives "No path could be found for input" with `exclude_tolls`, for
@@ -3318,7 +3343,7 @@ Valhalla's hard exclusions forbid driving *onto* an excluded road, not being on 
    exceeds a `fallback_when` limit, run the whole pool again with the fallback options and keep the
    picked route with less of the flagged road (ties: the first). Alternates are not offered in this
    round (decision 6.6), so the alternates rule is untouched. This is the plan of one type; the route
-   sheet compares the quickest routes of the two pools ("The route sheet" above).
+   sheet picks its cards from the routes of both pools together ("The route sheet" above).
 5. With no options, `compose` returns format 1's preset of the same id (not Simpler: other limits
    and a fourth candidate since batch D, real turns now). Eco keeps `offered: false`:
    the route sheet never shows it; the planner and the tests still run it.
@@ -3575,10 +3600,15 @@ Every rule id below needs at least one JVM test in `:nav:session` (N's definitio
   when it counts the route's branch as straight ahead. 13 junctions on 300 routes in Pennsylvania.
   Two roads of one class that cross at less than that angle are taken for a fork as well.
 - **B10** Traffic lights (docs/next-round.md item 22, 2026-11-21). Built once per route (`RouteLights`
-  in `:nav:session`): one `trace_attributes` call per stretch of the route (each leg alone, at most
-  150 km and 12,000 points a call; the route's own points, `edge_walk`), asked for each edge's last
-  shape index and whether a light stands at its end (`edge.traffic_signal`, `node.traffic_signal`);
-  a stretch whose call fails has none. 2 ms for 6 km in town, 132 ms for 664 km (PC).
+  in `:nav:session`): one `trace_attributes` call per stretch of the route (each leg alone, a long leg
+  cut into stretches of at most 150 km and 12,000 points; the route's own points, `edge_walk`), asked
+  for each edge's last shape index and whether a light stands at its end (`edge.traffic_signal`,
+  `node.traffic_signal`); a stretch whose call fails has none. 2 ms for 6 km in town, 132 ms for 664 km
+  (PC). A stretch that begins at a cut is also asked for its `shape`: the engine can put points of its
+  own in front there, so each edge's end is found by its place on the route (within 0.2 m, of several
+  the nearest to where the number points), not by its number (`RouteLights.endPoints`, `endIndex`). The
+  engine tells of no light at the end of a walk's last edge, so a stretch that ends at a cut is asked at
+  least 10 m farther (or to the leg's end); what ends past the cut is left to the next stretch.
   `Guidance.lightsAhead` holds the lights from the shown position to the route's end (until
   0.1.22 only the next 3 km; the owner, 2026-11-24, item 39: panning ahead must show them), one per
   junction (two within 30 m are one), nearest first; the map draws a small traffic light at each
@@ -3594,8 +3624,8 @@ Every rule id below needs at least one JVM test in `:nav:session` (N's definitio
   `signalsIn`), and `RouteLights.build` adds those within 20 m of a junction of the route (the end
   of an edge where another road can be driven; the light is drawn at the junction) or within 3 m of
   its line, on plain road only (no bridge, tunnel or motorway) and only where the engine has no
-  light within 30 m along the route (the end of a walk's last edge, a stop or a cut of a long leg,
-  is never a junction). The same trace_attributes call then also asks for
+  light within 30 m along the route (the end of a walk's last edge, a stop, is never a junction).
+  The same trace_attributes call then also asks for
   `edge.bridge`, `edge.tunnel`, `edge.road_class` and `node.intersecting_edge.driveability`.
   300 routes in Pennsylvania: 3,262 junctions with a light from the engine, 141 more from the pack.
 - **B11** Words that say where (item 22). A ramp or an exit the data gives no sign and no name for
@@ -3765,12 +3795,12 @@ Every rule id below needs at least one JVM test in `:nav:session` (N's definitio
   (`done` at the end). Each call is its own job on `beamline-routing`, so a re-route waits at most one call.
   A newer request replaces it; an empty one with its id drops it (another id is ignored); a change of the
   stops (not a stop reached), the start, the route type, the options or the chosen route, a re-plan,
-  arrival and the end of the trip drop it and the preview. `PreviewStop(place)`: the trip's route type
-  planned once with the place inserted as C1, from the car (O4, the trip's decided ends) while guiding, or
-  before guidance from the stops a new plan would get (the trip's start, every stop's own point with
-  its door);
-  `addedS` = its time less the remaining time now; nothing of the trip changes. Neither is "the next intent"
-  of R4 nor sets `replanning`.
+  arrival and the end of the trip drop it and the preview. `PreviewStop(place)`: the route with the place
+  inserted as C1. While guiding: the trip's route type planned once from the car (O4, the trip's decided
+  ends). Before guidance: the card of the trip's type from the route sheet's plan (2.11) of the stops a new
+  plan would get (the trip's start, every stop's own point with its door), so that it is compared with
+  the like card. `addedS` = its time less the remaining time now; nothing of the trip changes. Neither is
+  "the next intent" of R4 nor sets `replanning`.
 
 ### 3.5 Planning (P)
 
@@ -5578,7 +5608,7 @@ runs only its own modules' tasks, as above, is not affected.
 | 6.79 | Uncertainty bubble (owner, 2026-11-16; batch C2) | G7: Beamline's own estimator over the fixes it already gets (GPS and network providers of `LocationManager`): a 1/accuracy²-weighted mean while the accelerometer says still, a constant-velocity Kalman filter while moving; browsing only; no Google Play services and no fused provider (yet) | Standing still the fixes scatter around one point and the weighted mean is the best estimate of it, its spread the honest size of the bubble; a Kalman filter follows walking and driving with no lag on good fixes; the fused provider would hand the same fixes again (or, on a phone with Play services, Google's own fusion) and needs a rule of its own in `FixFilter`: left for the phone test. Synthetic tests (`BubbleTest`): indoors (100 m every 20 s, 50 m scatter per axis) the estimate moves less than 0.35 of the fixes' jumps, is nearer than 0.6 of their error, and the bubble is 45-110 m; walking (8 m fixes) and driving (5 m fixes at 25 m/s, even with the accelerometer reading still) no bubble, worst error under 10 m and 12 m |
 | 6.80 | Batch B follow-ups (owner, 2026-11-18; batch C2) | S11: 100 candidates, nearest first, 20 within 25 miles or the nearest 5; results end when their state is removed; the list opaque. S10: details by name and position for places without a search id (the same-named POIs within 100 m, when their details agree, else nothing); Call and Website again once ARRIVED | The engine's top 20 by rank were re-sorted, so a nearer match ranked 21st was missed |
 | 6.81 | Where a stop meets the road (owner, 2026-11-18, after batch C1; the second routing review) | 2.11 "Every request" 2, 4, 5: an address tied to its own street when within 300 m (one trace_attributes probe; valhalla-mobile has no locate); a dropped pin not tied; the tied route kept only when at most 90 s slower than the untied one and no extra U-turn; the arrival card says how far the place is past 100 m | The nearest residential street is often a side street (Family Dollar on East 12th Street was reached on Holland Street); in a mall the nearest street can need a U-turn (Ulta Beauty, Carter's, Five Below) or a long way round (American Legion Hall 771 s untied, 912 s tied); 450 Erie plans: the route ends on the address street in 411 instead of 236 |
-| 6.82 | Route types and the arrival side (owner, 2026-11-18 evening; batch D) | Only Fastest and Simpler are offered; a stored Shortest is Fastest (P4, R3). Simpler: up to 10 % and never more than 10 minutes slower than the quickest of its pool, the fewest real turns (every guidance instruction until 2026-12-21), a fourth candidate that keeps to major roads (2.11 "Simpler"); the tie check and the arrival side also for an alternate the pool picked. Arrival side: none on residential streets and below, on busier streets at most 60 s and two more instructions (one block) (2.11 "Every request" 3) | docs/next-round.md items 13 and 16, the owner's answers; measured in docs/experiments/24-batch-d.md |
+| 6.82 | Route types and the arrival side (owner, 2026-11-18 evening; batch D) | Only Fastest and Simpler are offered; a stored Shortest is Fastest (P4, R3). Simpler: up to 10 % and never more than 10 minutes slower than the quickest of its pool, the fewest real turns (the owner's decision of 2026-12-22, which replaces the answer of 2026-11-18 that every guidance instruction counts), a fourth candidate that keeps to major roads (2.11 "Simpler"); the tie check and the arrival side also for an alternate the pool picked. Arrival side: none on residential streets and below, on busier streets at most 60 s and two more instructions (one block) (2.11 "Every request" 3) | docs/next-round.md items 13 and 16, the owner's answers; measured in docs/experiments/24-batch-d.md |
 | 6.83 | A route to a business ends in its own lot (owner, 2026-11-19; batch E) | 2.11 "Every request" 6: a point of interest ends on the nearest driveway or parking aisle within 80 m that is at least 10 m nearer than every street (never an alley or a drive-through lane); no side request there; the tie check compares it with the route without the lot (at most 90 s slower, no more U-turns); else the address street and the nearest street as before | docs/next-round.md item 18: the address-street tie of 0.1.4/0.1.5 ended the route to a restaurant on Peach Street; the agreed result enters the lot from the side street (Commons Drive) and ends beside the building; the street margin keeps downtown businesses with a driveway behind them on their street (25 of 38 downtown sample places found some driveway nearer than their street, 13 with the margin) |
 | 6.84 | One end point for every route type (owner, 2026-11-19; batch E2) | 2.11 "Every request" 5, 7, 8: the end of each stop is decided once per plan with Fastest (lot, address street, nearest street; a pin as it is; at most 90 s slower than the next end, no more U-turns, no alley or drive-through lane in its last 300 m), the arrival side once; every route type and every re-route go to the decided ends; drive-through lanes and alleys within 80 m of a point of interest are left out of every request (exclude_polygons) | docs/next-round.md item 19: on 0.1.6 Simpler ended a restaurant on Peach Street on Peach Street (its own way into the lot 94-95 s slower than its own street end) while Fastest ended in the lot; the owner wants one general rule, no list of places, and no car-wash exception; measured in docs/experiments/26-batch-e2.md |
 | 6.85 | Every bottom sheet gets a lowest height (owner, 2026-11-18; batch F) | D10: one frame in `:ui:theme` for the results list (three heights), the route sheet and the place sheet (two); a drag steps one height per 40 dp, rows drag the sheet at their top, a tap on the handle raises (from the highest, back to the lowest), screen-reader actions; the camera insets follow the measured height | The owner could not lower the list nor compare routes on the map; stepped heights keep one camera change per step and need no new camera code |
