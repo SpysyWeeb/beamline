@@ -14,7 +14,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
@@ -96,9 +95,12 @@ class InstalledSeveralTest {
         withTimeout(60_000) { install.first { it !is InstallStatus.Running && it !is InstallStatus.Idle } }
     }
 
-    /** A phone with [states] installed from archives, all of the road build [MiniStates.BUILD]. */
+    /**
+     * A phone with [states] installed from archives, all of the road build [MiniStates.BUILD]. The
+     * library's own first scan is over: a late one would repair what a test then leaves half done.
+     */
     private fun phone(vararg states: String): InstalledLibrary {
-        val lib = library()
+        val lib = restart()
         for (s in states) {
             assertTrue(lib.startInstall(MiniStates.pack(s, routingTmp = work).archiveSource(), true))
             val r = lib.result()
@@ -148,19 +150,21 @@ class InstalledSeveralTest {
         listOf(s.generation, s.packs.map { it.packId to it.packVersion }, s.routing?.graphBuild, s.routing?.states)
     }
 
-    /** Every install status published while [block] runs. */
-    private fun InstalledLibrary.statuses(block: () -> Unit): List<InstallStatus> {
-        val seen = Collections.synchronizedList(mutableListOf<InstallStatus>())
-        val watch = CoroutineScope(Dispatchers.Unconfined).launch { install.collect { seen += it } }
-        try {
-            block()
-        } finally {
-            runBlocking { watch.cancelAndJoin() }
-        }
+    /**
+     * Each of the installer's stops (its fault hook) while [block] runs, with the install status
+     * there, read on the installer's own thread. The flow keeps only the newest status: a collector
+     * may miss steps.
+     */
+    private fun InstalledLibrary.statuses(block: () -> Unit): List<Pair<String, InstallStatus>> {
+        val seen = Collections.synchronizedList(mutableListOf<Pair<String, InstallStatus>>())
+        core.faultHook = { seen += it to install.value }
+        block()
+        core.faultHook = {}
         return seen.toList()
     }
 
-    private fun List<InstallStatus>.moved() = any { it is InstallStatus.Running && it.step == InstallStep.COPYING }
+    /** The installer stops before each part it moves, so a single moved part shows too. */
+    private fun List<Pair<String, InstallStatus>>.moved() = any { (stop, _) -> stop == "before-move" }
 
     private fun unreadableRoutingChange(): File {
         File(routing, "pending").mkdirs()
@@ -889,7 +893,7 @@ class InstalledSeveralTest {
             result = lib.result()
         }
         assertEquals(InstallStatus.Done("Pennsylvania, Ohio", "2026-11-14", listOf("addresses")), result)
-        val running = seen.filterIsInstance<InstallStatus.Running>()
+        val running = seen.map { it.second }.filterIsInstance<InstallStatus.Running>()
         assertEquals(setOf("Pennsylvania, Ohio"), running.map { it.label }.toSet())
         val counted = running.filter { it.step != InstallStep.CHECKING }
         assertTrue(counted.any { it.step == InstallStep.COPYING }, running.toString())
