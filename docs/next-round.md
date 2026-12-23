@@ -1706,6 +1706,57 @@ not break across two lines in the banner; the results view shows at most the 20 
     slower than the card's.
     *Not checked yet:* a real phone (the time until the cards show, a long trip).
 
+64. **Six faults found by reading the app's code** (a review of the whole app, 2026-12-22; all six
+    are mended in code and tests).
+    *Built, not released:*
+    - *A stop is ticked off only when the car can have driven there.* On a route that uses a road
+      twice (out to a stop and back), a position could be taken for a later place of the route, and
+      the stop was ticked off without a visit: from a lot beside the road, after first driving the
+      other way, after an early or a missed turn. Now the search for the car ends at the next stop,
+      or as far as the car can have driven since its last position, and of two places of the line
+      about equally near the expected one is taken (`docs/architecture.md` 2.4). The price: a stop
+      left out on purpose, or one visited only from more than 50 m away (parked deep in a large
+      lot), stays open, and the app leads back to it until the driver removes it.
+    - *A damaged file of one state costs only what it holds.* When the check of a state's search
+      file or house-number file failed, the whole state left the phone's roads. Now only that
+      state's search, or its house numbers, is switched off and routes still plan; a state the app
+      cannot use at all stays on the States screen with the reason and Remove.
+    - *The search screen names a state whose search is switched off*, beside the rows of the states
+      that work.
+    - *After an app update the route engine's settings file is written anew* when it is missing or
+      not as this version writes it. Before, it was written only when a state was installed or
+      removed.
+    - *Update all asks only for the free space it needs*: for seven states about 10.3 GB where it
+      asked about 12.7 GB.
+    - *Search opens only the states it needs*, chosen by their map boxes, and closes a state not
+      used for two minutes. Before, it opened every installed state and never closed one.
+
+    *Tried on emulators, 2026-12-23:* a state with a damaged search file kept its routes and was
+    named on the search screen; one with a damaged map file was removed and downloaded again with
+    no harm to the other; the settings file came back after a changed value and after deletion;
+    search files were closed after two quiet minutes and the next search took under half a second;
+    with a course in its positions the car was 28 to 47 m from every stop when it was ticked off.
+    Update all for three states ran to its end with 100 MB more free than the 5.3 GB it asked for:
+    no message about space, and 0.6 GB was still free at its tightest moment; with too little
+    space it refused before any download, and every state went on working.
+    *Open:*
+    - The first position after Start, and after every new route, is still looked for on the whole
+      route. When it carries no course, or Start is pressed after the car has set off the other
+      way, a stop was ticked off without a visit in 5 of 10 emulator drives, and two of those
+      trips ended as arrived. A step that looks for it on the first leg only is built on a branch
+      of its own: 0 of the same drives went wrong with it. Its price waits for the owner's
+      decision: a trip started after the first stop was passed leads back to that stop.
+    - Texts a driver cannot act on: for a damaged search file the search screen says "Update it on
+      the States screen." where nothing can be updated; the notices on the map name files; the
+      States screen shows nothing for a state whose search file is damaged; with too little free
+      space the update sheet names no way out inside the app, and 45 MB short it reads "Needs
+      about 5.3 GB free. This phone has 5.3 GB free."
+    - Opening the search screen reads the opening hours of every row under Recent, which opens
+      the search files of those rows' states for two minutes; the search itself keeps to the
+      states around the place searched from.
+    *Not checked yet:* a real phone (a trip with a stop on a road driven twice, with a real course
+    in every direction; a real car park; Update all for more than three states).
+
 ## Later (not the next round)
 
 - **Linking Beamline to the real vehicle through the comma 3X** (owner, 2026-11-16). The driving
