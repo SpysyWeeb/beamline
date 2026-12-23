@@ -91,6 +91,7 @@ BL_SLOT_WAIT=3600 sh tools/round/gradle.sh i --continue test
 python tools/check_contracts.py                   # "all the same" and "all unchanged"
 python android/scripts/check_private_logs.py scan # 0 breaches
 python android/scripts/check_network_rule.py scan # 0 findings
+python tools/ci/run_python_tests.py               # the Python tests; the last line gives the counts
 ```
 
 ## 6. Emulators

@@ -876,9 +876,16 @@ while driving. The privacy rules follow; each names how it is checked.
      the phone kit's measurements included (their Erie views could show a real Home marker), first
      force-stops, starts with the extra and waits for the `test set` line; without it the script
      stops before any tap, screenshot or UI dump. Release builds without test extras ignore the
-     extra. The phone kit's `Phone.start` (`android/scripts/phone/phone.py`, outside the tracks
-     today, `docs/architecture.md` appendix A R7) gains the extra and the check; I makes that change
-     when it adopts the kit for integration.
+     extra. The phone kit (`android/scripts/phone/phone.py`, outside the tracks,
+     `docs/architecture.md` appendix A R7) has the extra and the check: `Phone.start` always passes
+     the extra and waits up to 10 s for the line, and every tap, swipe, key, screenshot, UI dump and
+     memory reading first checks that the running app process wrote it; if not, the script ends. A
+     later command that does not start the app, or a warm start (`stop_first=False`), is allowed
+     only into an app process that confirmed the made-up places this way; a warm start that finds
+     any other force-stops it and starts cold. *Open:* the kit still opens screens with `--es screen
+     ...`, which the app no longer reads, and `install` taps a button the app no longer has: so
+     `settings`, `install`, `shot --screen` and the Back check of `gestures` do not do their work on
+     today's app.
   *Dated note (2026-11-16):* the owner allowed **one** clearing of the app's data on the phone, at the
   start of the phone step that follows integration, because nothing personal is stored there yet:
   allowed once by the owner on 2026-11-16, before any saved place existed; never again. Item 2 holds
@@ -892,9 +899,12 @@ while driving. The privacy rules follow; each names how it is checked.
      past it (today's release builds are signed with the build PC's debug key, verified in
      `app/build.gradle.kts`, so a new build PC causes exactly this error).
   3. **Logs:** only `logcat --pid` of the app's process, saved under `data/phone/private/`, never
-     printed (as `phone.py` already does). The emulator's canary check (PV3) is what proves the code
-     logs no saved place; the phone run does not grep for the owner's real names (nobody knows
-     them, and that is the point).
+     printed. The emulator's canary check (PV3) is what proves the code logs no saved place; the
+     phone run does not grep for the owner's real names (nobody knows them, and that is the point).
+     *Open:* the phone kit does not keep to this everywhere. `pan` without `--private` saves the
+     app's log lines under `data/phone/raw/`, `install` saves its lines under `data/phone/results/`,
+     and `install` and `gestures` print some. These are lines of a process in the made-up places,
+     and nothing is saved in those two folders while the app holds the location permission.
   4. **Screenshots and UI dumps** (`device_ui.py texts`, `uiautomator dump`) only within the test set;
      the location runs' map screenshots stay under `data/phone/private/` as today.
   5. The test set may be left on the phone (made-up places only); nothing else is cleaned up.
@@ -2206,7 +2216,7 @@ for replaces the SVGs only, under the same names, so no code waits on the approv
 ### 6.2 Definitions of done (in `docs/architecture.md` 5.1 since Round SP0)
 
 - **S:** the JVM tests of 10.1 (the leak tests of PV3 included) and the checks of 10.2 pass;
-  `copy_search_rules.py --check` covers `search_app.json`; `python -m pytest
+  `copy_search_rules.py --check` covers `search_app.json`; `python3 -m unittest
   packbuilder/search/tests/test_saved_places.py` passes; `check_private_logs.py scan` passes on S's
   modules; emulator screenshots of 10.4, day and night, looked at; the keyboard check of PV8 done (the editor flags on the emulator; Gboard's mark is I's, 10.3 step 18).
 - **M:** the mapper and rules tests of 10.1 pass; the camera.json copy equals its source; the

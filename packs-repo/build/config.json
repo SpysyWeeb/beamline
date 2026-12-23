@@ -64,7 +64,7 @@
     }
   },
   "inputs": {
-    "_comment": "The slower-changing inputs, kept between weekly runs in the release tagged 'inputs' (see README). policy: pinned = fetched once (the builders pin them by version or SHA-256) and reused; upstream = fetched again when the publisher has a newer file and the kept copy is at least min_age_days old; max_age = fetched again when the kept copy is older than max_age_days (the kept copy is used if that fails). A 'dir' item travels as one tar.",
+    "_comment": "The slower-changing inputs, kept between weekly runs in the release tagged 'inputs' (see README). policy: pinned = fetched once (the builders pin them by version or SHA-256) and reused; upstream = fetched again when the publisher has a newer file and the kept copy is at least min_age_days old; max_age = fetched again when the kept copy is older than max_age_days (the kept copy is used if that fails, or if one of its sources gives less than min_rows_ratio of the rows with a number, a street and a position that the kept copy has). A 'dir' item travels as one tar.",
     "items": [
       {"name": "natural_earth_vector.gpkg.zip", "path": "data/map/work/data/sources/natural_earth_vector.gpkg.zip", "kind": "file", "policy": "upstream", "min_age_days": 28, "fetch": "map-source"},
       {"name": "water-polygons-split-3857.zip", "path": "data/map/work/data/sources/water-polygons-split-3857.zip", "kind": "file", "policy": "upstream", "min_age_days": 28, "fetch": "map-source"},
@@ -79,7 +79,7 @@
        "include": ["download/*.zip", "download/*.xlsx", "download/addrfeat/*", "metrics/download.json"]},
       {"name": "addresses-{state}-nad.tar.gz", "path": "data/addresses-{state}", "kind": "dir", "policy": "pinned", "per_state": true, "compress": true, "only_if_step": "nad",
        "include": ["work/nad_{state}.sqlite", "metrics/nad.json", "reports/nad_{state}_county_counts.json"]},
-      {"name": "addresses-{state}-extra.tar", "path": "data/addresses-{state}", "kind": "dir", "policy": "max_age", "max_age_days": 28, "per_state": true, "only_if_step": "extra",
+      {"name": "addresses-{state}-extra.tar", "path": "data/addresses-{state}", "kind": "dir", "policy": "max_age", "max_age_days": 28, "min_rows_ratio": 0.9, "per_state": true, "only_if_step": "extra",
        "include": ["work/extra_{state}.sqlite", "metrics/extra.json"]}
     ]
   }

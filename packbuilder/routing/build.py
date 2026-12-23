@@ -10,7 +10,7 @@ steps, in order (each is skipped when its output exists, unless --force):
     timezones  download the pinned timezone shapefile, build tz_world.sqlite (tzdb.py)
     config     write data/routing/build/valhalla.json with valhalla_build_config
     boundaries complete boundary relations of the US and every state of the table at the map time
-               (fetch_boundaries.py)
+               (fetch_boundaries.py); a failed fetch is tried again after a pause, a few times
     admins     valhalla_build_admins on those boundaries
     tiles      valhalla_build_tiles on the merged extract (one graph for all the states)
     packs      per-state packs with valhalla_build_extract -g (state .poly -> GeoJSON), each state's cut
@@ -50,6 +50,9 @@ import graph_states as G  # noqa: E402
 
 STAMPS = C.BUILD / "stamps"
 REPORT = C.PACKS / "report.json"
+# The pauses before a failed fetch of the boundaries is tried again (seconds). They start anew when a try brought
+# a new outline; when the try after the last one brings none either, the fetch fails for good.
+BOUNDARY_PAUSES_S = (30, 60, 120, 240)
 
 
 def signature(paths: list[Path], **extra) -> dict:
@@ -84,6 +87,22 @@ def stamp(step: str, info: dict, sig: dict | None = None) -> None:
     C.save_json(STAMPS / f"{step}.json", info)
     C.record_measurement(step, info)
     print(f"[{step}] {json.dumps(info)}", flush=True)
+
+
+def show_log(res: dict) -> None:
+    """Print the end of a failed tool's log (res: run_measured's result): the reason of the failure, also
+    where the log itself is lost with the machine."""
+    try:
+        lines = (C.REPO / res["log"]).read_text(encoding="utf-8", errors="replace").splitlines()[-40:]
+    except OSError as e:
+        lines = [f"cannot be read: {G.one_line(e)}"]
+    print(f"the end of {res['log']}:", *(f"   | {line}" for line in lines), sep="\n", flush=True)
+
+
+def fail(message: str, res: dict) -> None:
+    """End the step because its tool failed: the end of the tool's log, then the message."""
+    show_log(res)
+    sys.exit(f"{message}, see {res['log']}")
 
 
 # ---------------------------------------------------------------- inputs
@@ -124,7 +143,7 @@ def step_inputs(force: bool) -> None:
     try:
         res = C.run_measured(merge, C.LOGS / "osmium_merge.log")
         if res["returncode"] != 0:
-            sys.exit(f"osmium merge failed, see {res['log']}")
+            fail("osmium merge failed", res)
         merge_info = {"tool": "osmium merge", "size_bytes": merged.stat().st_size}
         opened = driveways.open_entrances(merged, C.MERGED_PBF)
     finally:
@@ -146,7 +165,7 @@ def step_timezones(force: bool) -> None:
     env = dict(os.environ, SPATIALITE_SECURITY="relaxed")
     res = C.run_measured([sys.executable, C.HERE / "tzdb.py", stem, C.TZ_DB], C.LOGS / "timezones.log", env=env)
     if res["returncode"] != 0:
-        sys.exit(f"timezone db failed, see {res['log']}")
+        fail("timezone db failed", res)
     out = (C.LOGS / "timezones.log").read_text().strip().splitlines()[-1]
     res.update(tz=json.loads(out), source=f"timezone-boundary-builder {tzdb.TZ_RELEASE} {tzdb.TZ_ZIP}")
     stamp("timezones", res, sig)
@@ -170,7 +189,7 @@ def build_config_dict() -> dict:
         "--logging-type", "std_out",
         "--logging-color", "False",
     ]
-    out = subprocess.run(args, check=True, capture_output=True, text=True).stdout
+    out = subprocess.run(args, check=True, stdout=subprocess.PIPE, text=True).stdout
     return json.loads(out)
 
 
@@ -184,10 +203,16 @@ def step_config(force: bool) -> None:
 
 
 # ---------------------------------------------------------------- boundaries + admins
+def outlines_kept() -> int:
+    """How many boundary relations fetch_boundaries.py has got so far (it keeps each one in this folder)."""
+    return len(list((C.BOUNDARIES_PBF.parent / (C.BOUNDARIES_PBF.name.split(".")[0] + "-parts")).glob("*.osm.pbf")))
+
+
 def step_boundaries(force: bool) -> None:
     """Complete boundary relations (the US and every state of the table) at the map time, via Overpass.
     The map time is BEAMLINE_ROUTING_MAP_TIME when it is set (no extract is read), else the header
-    value of the first state's extract."""
+    value of the first state's extract. A failed fetch is tried again after a pause (BOUNDARY_PAUSES_S);
+    fetch_boundaries.py keeps every relation it got, so a new try asks only for the missing ones."""
     relations = sorted(G.boundary_relations(C.TABLE))  # part of what the step was built from
     if C.MAP_TIME:
         when, sig = C.MAP_TIME, signature([], map_time=C.MAP_TIME, relations=relations)
@@ -197,10 +222,22 @@ def step_boundaries(force: bool) -> None:
     if done("boundaries", sig) and C.BOUNDARIES_PBF.exists() and not force:
         print("[boundaries] exists, skipping")
         return
-    res = C.run_measured([sys.executable, C.HERE / "fetch_boundaries.py", C.BOUNDARIES_PBF, when],
-                         C.LOGS / "fetch_boundaries.log")
-    if res["returncode"] != 0:
-        sys.exit(f"boundary fetch failed, see {res['log']}")
+    fetch = cmd = [sys.executable, C.HERE / "fetch_boundaries.py", C.BOUNDARIES_PBF, when]
+    kept, pauses = outlines_kept(), iter(BOUNDARY_PAUSES_S)
+    while True:
+        res = C.run_measured(cmd, C.LOGS / "fetch_boundaries.log")
+        if res["returncode"] == 0:
+            break
+        before, kept = kept, outlines_kept()
+        if kept > before:
+            pauses = iter(BOUNDARY_PAUSES_S)
+        pause = next(pauses, None)
+        if pause is None:
+            fail(f"boundary fetch failed for good: {len(BOUNDARY_PAUSES_S)} more tries brought no new outline", res)
+        show_log(res)
+        print(f"[boundaries] the fetch failed; trying again in {pause} s", flush=True)
+        time.sleep(pause)
+        cmd = [*fetch, "osmapi"]  # not Overpass again: it can take 20 minutes to give no answer
     log = (C.LOGS / "fetch_boundaries.log").read_text()
     res["boundaries"] = json.loads(log[log.index("\n{") + 1:])
     stamp("boundaries", res, sig)
@@ -220,7 +257,7 @@ def step_admins(force: bool) -> None:
     res = C.run_measured([C.valhalla_exe("valhalla_build_admins"), "-c", C.BUILD_CONFIG, C.BOUNDARIES_PBF],
                          C.LOGS / "build_admins.log", env=C.valhalla_env())
     if res["returncode"] != 0:
-        sys.exit(f"valhalla_build_admins failed, see {res['log']}")
+        fail("valhalla_build_admins failed", res)
     res["size_bytes"] = C.ADMIN_DB.stat().st_size
     import sqlite3
     with sqlite3.connect(C.ADMIN_DB) as db:
@@ -242,8 +279,8 @@ def run_build_tiles(cfg_path: Path, pbfs: list[Path], log: Path) -> dict:
     res = C.run_measured([C.valhalla_exe("valhalla_build_tiles"), "-c", cfg_path, "-j", str(C.THREADS), *pbfs],
                          log, env=C.valhalla_env())
     if res["returncode"] != 0:
-        sys.exit(f"valhalla_build_tiles failed with exit code {res['returncode']} "
-                 f"(peak working set {res.get('peak_working_set_mb')} MiB), see {res['log']}")
+        fail(f"valhalla_build_tiles failed with exit code {res['returncode']} "
+             f"(peak working set {res.get('peak_working_set_mb')} MiB)", res)
     return res
 
 
@@ -322,7 +359,7 @@ def step_tiles_disk(force: bool) -> None:
     res = C.run_measured([exe, "-c", cfg_path, "-j", str(C.THREADS), "-e", "validate", C.MERGED_PBF],
                          C.LOGS / "build_tiles_disk.log", env=C.valhalla_env())
     if res["returncode"] != 0:
-        sys.exit(f"build failed ({res['returncode']}), see {res['log']}")
+        fail(f"build failed ({res['returncode']})", res)
     tdir = out / "valhalla_tiles"
     temp = sum(p.stat().st_size for p in tdir.iterdir() if p.is_file())
     res["before_cleanup_bytes"] = C.dir_size(tdir)
@@ -391,6 +428,7 @@ def make_pack(state: str, polygon_geojson_dir: Path) -> dict:
     res = C.run_measured([sys.executable, "-m", "valhalla.valhalla_build_extract", "-i", inline,
                           "-g", polygon_geojson_dir, "--overwrite", "-v"], C.LOGS / f"extract_{state}.log")
     if res["returncode"] != 0:
+        show_log(res)
         raise RuntimeError(f"valhalla_build_extract failed for {state}, see {res['log']}")
     tiles = tar_manifest(tar_path)
     if not tiles:

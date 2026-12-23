@@ -23,6 +23,7 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tarfile
@@ -3275,7 +3276,9 @@ class StepTimeLimit(WeeklyTest):
 
     def test_a_step_within_its_limit_is_untouched(self):
         run = {}
-        rc = quiet(weekly.step, run, "comma-quick", [sys.executable, "-c", "print('done')"], None, False, 60)
+        # it lives a second, so that its memory is read at least once (every half second, from another thread)
+        lives_a_second = "import time; print('done', flush=True); time.sleep(1)"
+        rc = quiet(weekly.step, run, "comma-quick", [sys.executable, "-c", lives_a_second], None, False, 60)
         self.assertEqual(rc, 0)
         self.assertNotIn("timed_out", run["steps"]["comma-quick"])
         self.assertIn("done", (weekly.LOGS / "comma-quick.log").read_text(encoding="utf-8"))
@@ -4137,7 +4140,7 @@ class RoutingCommand(WeeklyTest):
             self.hand.add(st)
         b = self.routing("pa,oh,ca")
         self.assertEqual([c["name"] for c in b.calls], [f"routing-{n}" for n in (
-            "inputs", "timezones", "config", "boundaries", "admins", "tiles", "packs", "pairs")])
+            "timezones", "config", "boundaries", "admins", "inputs", "tiles", "packs", "pairs")])  # downloads first
         for c in b.calls:
             self.assertEqual(c["cmd"], [weekly.py("routing"), "packbuilder/routing/build.py", c["name"][len("routing-"):]])
             self.assertEqual(c["env"], {"BEAMLINE_ROUTING_STATES": "pa,oh,ca", "BEAMLINE_SNAPSHOT": "261129",
@@ -4161,7 +4164,7 @@ class RoutingCommand(WeeklyTest):
         self.assertEqual(b.present["routing-inputs"], [
             "ohio-261129.osm.pbf", "ohio-261129.osm.pbf.md5", "ohio.poly", "pennsylvania-261129.osm.pbf",
             "pennsylvania-261129.osm.pbf.md5", "pennsylvania.poly"])  # the builder merges them in this step
-        self.assertEqual(b.present["routing-timezones"], ["ohio.poly", "pennsylvania.poly"])   # the .poly files stay
+        self.assertEqual(b.present["routing-tiles"], ["ohio.poly", "pennsylvania.poly"])       # the .poly files stay
         routing = weekly.DATA / "routing"                         # the usual work files are gone after the build
         for p in ("build/valhalla_tiles", "build/valhalla_tiles.tar", "osm/pa-oh-261129.osm.pbf"):
             self.assertFalse((routing / p).exists(), p)
@@ -4277,6 +4280,26 @@ class RoutingCommand(WeeklyTest):
         self.assertNotIn("rshard", r["states"]["oh"])
         self.assertFalse(list(self.out.glob("*/oh")))
 
+    def test_a_failed_step_says_why_in_the_jobs_log_and_in_the_report(self):
+        self.hand.add("pa")
+
+        class Said(FakeRoutingBuilder):
+            def __call__(self, run, name, *a, **kw):
+                weekly.LOGS.mkdir(parents=True, exist_ok=True)
+                (weekly.LOGS / f"{name}.log").write_text(          # as build.py writes it: the tool's log behind bars
+                    "$ made up\nthe end of a/tool.log:\n   | HTTP Error 503: made up\n   | \nboundary fetch failed\n")
+                return super().__call__(run, name, *a, **kw)
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed), self.assertRaises(SystemExit):
+            self.patch(weekly, "step", Said(fail={"routing-boundaries"}))
+            weekly.cmd_routing(argparse.Namespace(extracts_from=str(self.hand.folder), states="pa", out=str(self.out),
+                                                  store=str(self.store), store_release=None))
+        self.assertIn("   |    | HTTP Error 503: made up\n   |    | \n   | boundary fetch failed\n", printed.getvalue())
+        r = self.report()
+        self.assertTrue(r["error"].endswith("log data/out/logs/routing-boundaries.log ends with: "
+                                            "HTTP Error 503: made up | boundary fetch failed"), r["error"])
+        self.assertNotIn("inputs", r["steps"])                    # the long preparation had not begun
+
     def test_a_failed_pair_check_keeps_the_packs(self):
         for st in ("pa", "oh"):
             self.hand.add(st)
@@ -4300,11 +4323,14 @@ class RoutingCommand(WeeklyTest):
         self.patch(weekly, "ROUTING_DEADLINE_S", 2)
         for st in ("pa", "oh"):
             self.hand.add(st)
+        shown = []
+        self.patch(weekly, "show_log", shown.append)
         t0 = time.time()
         b = FakeRoutingBuilder(hang={"routing-tiles"})
         with self.assertRaises(SystemExit) as cm:
             self.routing("pa,oh", b)
         self.assertLess(time.time() - t0, 60)
+        self.assertEqual(shown, ["routing-tiles"])                # how far it came, in the job's log
         self.assertIn("deadline", str(cm.exception))
         self.assertEqual(b.calls[-1]["name"], "routing-tiles")    # nothing after it was started
         r = self.report()
@@ -4356,9 +4382,9 @@ class RoutingCommand(WeeklyTest):
         self.assertEqual(launcher[-4:], ["-p", "MemoryMax=13G", "-p", "OOMPolicy=continue"])
         self.assertIn(f"--uid={os.getuid()}", launcher)                 # the step runs as this user, not root
         self.assertIn(f"--gid={os.getgid()}", launcher)
-        self.assertIn(f"--unit={weekly.GROUP_UNIT}-{os.getpid()}-inputs", launcher)   # the name Sampler looks for
+        self.assertIn(f"--unit={weekly.GROUP_UNIT}-{os.getpid()}-timezones", launcher)  # the name Sampler looks for
         self.assertEqual((pairs["BEAMLINE_ROUTING_STATES"], pairs["BEAMLINE_THREADS"]), ("pa", "4"))
-        self.assertEqual(builder, [weekly.py("routing"), "packbuilder/routing/build.py", "inputs"])
+        self.assertEqual(builder, [weekly.py("routing"), "packbuilder/routing/build.py", "timezones"])
         self.assertTrue(callable(kill))
         self.assertEqual(len(b.groups), len(weekly.ROUTING_STEPS))                  # each step once
         got = self.report()["steps"]["inputs"]
@@ -4371,13 +4397,13 @@ class RoutingCommand(WeeklyTest):
         self.hand.add("pa")
         b = self.routing("pa", self.InGroup(refused={"OOMPolicy=continue"}))
         forms = [(name, "OOMPolicy=continue" in launcher) for name, launcher, *_ in b.groups]
-        self.assertEqual(forms[:2], [("routing-inputs", True), ("routing-inputs", False)])  # once more, without
+        self.assertEqual(forms[:2], [("routing-timezones", True), ("routing-timezones", False)])  # once more, without
         self.assertEqual(forms[2:], [(f"routing-{n}", False) for n in weekly.ROUTING_STEPS[1:]])  # then without
         self.assertTrue(all("MemoryMax=13G" in launcher for _, launcher, *_ in b.groups))
         r = self.report()
         self.assertEqual((r["ok"], r["memory_group"]), (True, "without OOMPolicy"))
         self.assertEqual({s["memory_group"] for s in r["steps"].values()}, {"without OOMPolicy"})
-        self.assertIn("OOMPolicy=continue", (weekly.LOGS / "routing-inputs.first.log").read_text())  # its log kept
+        self.assertIn("OOMPolicy=continue", (weekly.LOGS / "routing-timezones.first.log").read_text())  # its log kept
 
     def test_a_group_that_ran_a_minute_is_not_tried_again(self):
         weekly.CONFIG["routing"]["memory_max"] = "13G"
@@ -4386,7 +4412,7 @@ class RoutingCommand(WeeklyTest):
         with self.assertRaises(SystemExit) as cm:
             self.routing("pa", b)
         self.assertEqual(len(b.groups), 1)
-        self.assertIn("the routing build's step inputs failed (exit 1): it ended without its memory group's numbers; "
+        self.assertIn("the routing build's step timezones failed (exit 1): it ended without its memory group's numbers; "
                       "log", str(cm.exception))
         self.assertNotIn("did not start", str(cm.exception))
 
@@ -4403,12 +4429,12 @@ class RoutingCommand(WeeklyTest):
     def test_a_builder_that_fails_at_once_in_a_group_that_started_runs_once(self):
         weekly.CONFIG["routing"]["memory_max"] = "13G"
         self.hand.add("pa")
-        b = self.InGroup(fail={"routing-inputs"}, oom_kill=1)
+        b = self.InGroup(fail={"routing-timezones"}, oom_kill=1)
         with self.assertRaises(SystemExit) as cm:
             self.routing("pa", b)
-        self.assertEqual([n for n, *_ in b.groups], ["routing-inputs"])
-        self.assertIn("the routing build's step inputs failed (exit 1, stopped for memory); log", str(cm.exception))
-        self.assertEqual(self.report()["steps"]["inputs"]["oom_kill"], 1)
+        self.assertEqual([n for n, *_ in b.groups], ["routing-timezones"])
+        self.assertIn("the routing build's step timezones failed (exit 1, stopped for memory); log", str(cm.exception))
+        self.assertEqual(self.report()["steps"]["timezones"]["oom_kill"], 1)
 
     def test_the_deadline_is_300_minutes(self):
         self.assertEqual(weekly.ROUTING_DEADLINE_S, 300 * 60)
@@ -4526,11 +4552,11 @@ class RoutingCommand(WeeklyTest):
         b = self.InGroup(refused={"MemoryMax=13G"})                    # sudo or systemd refuses either form
         with self.assertRaises(SystemExit) as cm:
             self.routing("pa", b)
-        self.assertIn("the routing build's step inputs failed (exit 1): its memory group did not start", str(cm.exception))
-        self.assertIn("log data/out/logs/routing-inputs.log", str(cm.exception))
+        self.assertIn("the routing build's step timezones failed (exit 1): its memory group did not start", str(cm.exception))
+        self.assertIn("log data/out/logs/routing-timezones.log", str(cm.exception))
         self.assertEqual([("OOMPolicy=continue" in launcher, "MemoryMax=13G" in launcher) for _, launcher, *_ in b.groups],
                          [(True, True), (False, True)])               # never without a ceiling
-        self.assertEqual(self.report()["steps"]["inputs"]["memory_group"], "without OOMPolicy")
+        self.assertEqual(self.report()["steps"]["timezones"]["memory_group"], "without OOMPolicy")
 
 # ==================================================================== the inputs job and --shared-inputs
 class SharedInputs(WeeklyTest):
@@ -4649,6 +4675,127 @@ class SharedInputs(WeeklyTest):
         self.assertEqual(run["shared_inputs"]["used"], [])
         self.assertIn("the inputs job failed (made-up failure)", run["shared_inputs"]["note"])
 
+    def damage(self, name, data: bytes) -> None:
+        """The store's copy of an item is another one than its index describes, on a fresh machine."""
+        (self.tmp / "store" / name).write_bytes(data)
+        shutil.rmtree(weekly.DATA / "map", ignore_errors=True)
+
+    def test_a_kept_input_unlike_its_index_record_is_not_used(self):
+        census = "map-census.tar"
+        whole = (self.tmp / "store" / census).read_bytes()
+        cases = (("qrank.csv.gz", b"cut short", self.qrank), (census, whole[:700], self.census),
+                 (census, whole.replace(b"made-up", b"MADE-up"), self.census))
+        for name, data, file in cases:
+            with self.subTest(name):
+                good = (self.tmp / "store" / name).read_bytes()
+                self.damage(name, data)
+                run = {}
+                with contextlib.redirect_stdout(io.StringIO()) as said:
+                    idx = weekly.restore_inputs(run, self.store)
+                self.assertFalse(file.exists())
+                self.assertEqual(run["inputs_damaged"], [name])
+                self.assertNotIn(name, run["inputs_restored"])
+                self.assertNotIn(name, idx["assets"])            # so a copy fetched again is saved over it
+                self.assertIn(f"WARNING: the kept {name} is not the one its record describes", said.getvalue())
+                (self.tmp / "store" / name).write_bytes(good)
+
+    def test_the_inputs_job_fetches_a_damaged_map_source_again_and_hands_it_on(self):
+        self.damage("qrank.csv.gz", b"cut short")
+        rec = self.inputs()
+        self.assertEqual(self.steps, ["refetch-map-sources"])
+        self.assertEqual((rec["ok"], rec["refreshed"]), (True, ["qrank.csv.gz"]))
+        self.assertEqual((self.out / "qrank.csv.gz").read_bytes(), b"new ranks")
+        self.assertIn("qrank.csv.gz", rec["assets"])
+
+    def test_a_damaged_map_source_that_cannot_be_fetched_is_said(self):
+        self.damage("qrank.csv.gz", b"cut short")
+        self.patch(weekly, "step", lambda *a, **k: 1)
+        rec = self.inputs()
+        self.assertEqual((rec["ok"], rec["refreshed"], rec["assets"]), (True, [], {}))
+        self.assertIn("qrank.csv.gz (damaged in the store and not fetched", rec["kept"][0])
+
+    def refuse(self, before=lambda: None):
+        """The fetch of the map sources does before(), then ends with an error, its reason last in its log.
+        The step is the real one with a stand-in program."""
+        said = "qrank.csv.gz: download refused, not a gzip file: the file already there is kept"
+
+        def step(run, name, cmd, env=None, check=True, time_limit_s=None, kill=None):
+            before()
+            return REAL_STEP(run, name, [sys.executable, "-c", f"print('download'); raise SystemExit({said!r})"],
+                             check=check)
+        self.patch(weekly, "step", step)
+        return said
+
+    def inputs_said(self) -> tuple[dict, str]:
+        """The inputs command: (shared-inputs.json, what the job printed)."""
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            weekly.cmd_inputs(argparse.Namespace(store=str(self.tmp / "store"), store_release=None, out=str(self.out)))
+        return json.loads((self.out / "shared-inputs.json").read_text()), out.getvalue()
+
+    def test_a_refused_refresh_says_why(self):
+        self.last_modified = "Sun, 29 Nov 2026 00:00:00 GMT"
+        why = self.refuse()
+        rec, said = self.inputs_said()
+        self.assertEqual((rec["ok"], rec["refreshed"], rec["assets"]), (True, [], {}))
+        self.assertEqual(rec["kept"], [f"qrank.csv.gz (refresh failed: {why})"])
+        self.assertIn(f"\n::warning::input kept: {rec['kept'][0]}\n", said)      # seen on the run's page too
+        self.assertEqual(self.qrank.read_bytes(), b"old ranks")
+
+    def test_a_damaged_map_source_that_is_refused_says_why(self):
+        self.damage("qrank.csv.gz", b"cut short")
+        why = self.refuse()
+        rec, said = self.inputs_said()
+        self.assertEqual((rec["refreshed"], rec["damaged"], len(rec["kept"])), ([], ["qrank.csv.gz"], 1))
+        self.assertIn(why, rec["kept"][0])
+        self.assertIn(f"\n::warning::input kept: {rec['kept'][0]}\n", said)
+
+    def test_only_whole_items_of_a_failed_fetch_are_handed_on(self):
+        """Both damaged: the ranks arrive and one of the Census files, then the fetch fails."""
+        self.damage("map-census.tar", b"cut short")
+        self.damage("qrank.csv.gz", b"cut short")
+
+        def before():
+            for p in (self.qrank, self.census):
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_bytes(b"fetched")
+        self.refuse(before)
+        rec, _ = self.inputs_said()
+        self.assertEqual((rec["refreshed"], sorted(rec["assets"])), (["qrank.csv.gz"], ["qrank.csv.gz"]))
+        self.assertEqual([k.split(" ")[0] for k in rec["kept"]], ["map-census.tar"])
+
+    def test_a_damaged_input_this_job_does_not_fetch_is_said(self):
+        name = "routing-timezones.zip"
+        item = next(it for it in weekly.shared_items() if it["name"] == name)
+        file = weekly.REPO / item["path"]
+        file.parent.mkdir(parents=True)
+        file.write_bytes(b"made-up zones")
+        fill_store(self.store)
+        file.unlink()
+        self.damage(name, b"cut short")
+        rec, said = self.inputs_said()
+        self.assertEqual((rec["ok"], self.steps, rec["damaged"], rec["assets"]), (True, [], [name], {}))
+        self.assertEqual([k.split(" ")[0] for k in rec["kept"]], [name])
+        self.assertIn(f"\n::warning::input kept: {name} (damaged in the store", said)
+
+    def test_an_unreadable_list_of_downloads_is_made_anew(self):
+        """The companion, the list of the map sources' downloads, cut short in the store."""
+        name = "map-sources-manifest.json"
+        self.damage(name, (self.tmp / "store" / name).read_bytes()[:20])
+
+        def step(run, step_name, cmd, env=None, check=True, time_limit_s=None, kill=None):
+            self.steps.append(step_name)
+            self.assertFalse(self.manifest.exists())             # fetch_sources.py could not read it either
+            self.qrank.write_bytes(b"new ranks")
+            self.manifest.write_text(json.dumps({"qrank.csv.gz": {
+                "url": "https://example.invalid/qrank.csv.gz", "downloaded_utc": "2026-11-30T09:17:00Z",
+                "last_modified": self.last_modified}}))
+            return 0
+        self.patch(weekly, "step", step)
+        rec, said = self.inputs_said()
+        self.assertEqual((rec["ok"], self.steps, rec["damaged"]), (True, ["refetch-map-sources"], [name]))
+        self.assertEqual(sorted(rec["assets"]), [name, "qrank.csv.gz"])
+        self.assertIn(f"WARNING: the kept {name} cannot be read", said)
+
     def test_an_out_folder_that_is_not_its_own_is_refused(self):
         for bad in (self.tmp / "store", weekly.DATA, self.tmp / "elsewhere"):
             with self.assertRaises(SystemExit) as cm:
@@ -4681,6 +4828,70 @@ class SharedInputs(WeeklyTest):
         self.assertEqual([it["name"] for it in per_state], [it["name"] for it in weekly.items() if it.get("per_state")])
         self.assertIsNone(every)                                  # without the option: every item, as before
         self.assertEqual(self.steps, ["refresh-qrank.csv.gz"])     # only the run without the option asked
+
+
+class RefreshedPoints(WeeklyTest):
+    """The address points of a state's own source, fetched again when the kept ones are old enough (a faked
+    step): the new ones are used only when they hold most of the rows the kept ones have."""
+
+    def setUp(self):
+        super().setUp()
+        self.patch(weekly, "REPO", self.tmp)
+        self.patch(weekly, "now_utc", lambda: datetime(2026, 11, 30, 9, 17, tzinfo=timezone.utc))
+        self.item = next(it for it in weekly.items() if it["name"] == "addresses-pa-extra.tar")
+        self.db = weekly.DATA / "addresses-pa" / "work" / "extra_pa.sqlite"
+        self.metrics = weekly.DATA / "addresses-pa" / "metrics" / "extra.json"
+        self.points(town=100, city=1000)
+        self.kept = self.db.read_bytes()
+        (weekly.DATA / "store-tmp").mkdir()
+        self.idx = {"assets": {self.item["name"]: {"fetched_utc": "2026-10-01T00:00:00Z"}}}
+
+    def points(self, street="Made-up St", hn="1", lon=-80.0, lat=42.0, **rows):
+        """The step's files, with this many rows of each source."""
+        for p in (self.db, self.metrics):
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.unlink(missing_ok=True)
+        with contextlib.closing(sqlite3.connect(self.db)) as con, con:
+            con.execute("CREATE TABLE extra (source TEXT, hn TEXT, street TEXT, lon REAL, lat REAL)")
+            for source, n in rows.items():
+                con.executemany("INSERT INTO extra VALUES (?, ?, ?, ?, ?)", [(source, hn, street, lon, lat)] * n)
+        self.metrics.write_text("{}")
+
+    def refresh(self, returncode=0, **new):
+        """refresh_inputs with a step that leaves these points: (refreshed, kept)."""
+        def step(run, name, cmd, env=None, check=True, time_limit_s=None, kill=None):
+            self.assertFalse(self.db.exists())                    # the builder starts without the old files
+            self.points(**new)
+            return returncode
+        self.patch(weekly, "step", step)
+        run = {}
+        quiet(weekly.refresh_inputs, run, self.idx, [self.item])
+        return run["inputs_refreshed"], run["inputs_kept_on_failure"]
+
+    def test_a_little_fewer_rows_are_used(self):
+        self.assertEqual(self.refresh(town=90, city=1100), ([self.item["name"]], []))
+        self.assertNotEqual(self.db.read_bytes(), self.kept)
+
+    def test_a_source_with_far_fewer_rows_keeps_the_old_points(self):
+        for new, said in (({"town": 50, "city": 1100}, "town 50 of 100"), ({"city": 1100}, "town 0 of 100"),
+                          ({}, "city 0 of 1000, town 0 of 100"),
+                          *(({"town": 100, "city": 1000, column: None}, "city 0 of 1000, town 0 of 100")
+                            for column in ("street", "hn", "lon", "lat"))):
+            with self.subTest(new=new):
+                refreshed, kept = self.refresh(**new)
+                self.assertEqual((refreshed, len(kept)), ([], 1))
+                self.assertIn(f"too few usable rows: {said}, the kept copy is used", kept[0])
+                self.assertEqual(self.db.read_bytes(), self.kept)
+
+    def test_a_failed_refresh_keeps_the_old_points(self):
+        weekly.LOGS.mkdir(parents=True)
+        (weekly.LOGS / f"refresh-{self.item['name']}.log").write_text(
+            "$ run.py\nOSError: no answer\nstep extra failed with exit code 1\n")
+        refreshed, kept = self.refresh(returncode=1, town=100, city=1000)
+        self.assertEqual((refreshed, kept), ([], [
+            f"{self.item['name']} (refresh failed: OSError: no answer | step extra failed with exit code 1, "
+            f"the kept copy is used)"]))
+        self.assertEqual(self.db.read_bytes(), self.kept)
 
 
 # ==================================================================== the command line

@@ -6,7 +6,10 @@ import contextlib
 import hashlib
 import io
 import json
+import re
+import shutil
 import sqlite3
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -17,11 +20,15 @@ from unittest import mock
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "packbuilder" / "pack"))
+sys.path.insert(0, str(REPO / "packbuilder" / "catalog"))
 sys.path.insert(0, str(REPO / "android" / "scripts"))
+sys.path.insert(0, str(REPO / "tools"))
 import assemble  # noqa: E402
+import catalog_format  # noqa: E402
+import export_packs_repo  # noqa: E402
 import read_pack  # noqa: E402
 
-FP = "a" * 64
+FP = "97c8d281115ec4d4b186051b18efe3f15bb5b1c74d60902854665f83d228d73a"  # the street keys of pack version 3
 OSM = "© OpenStreetMap contributors"
 
 
@@ -32,13 +39,14 @@ def sha(b: bytes) -> str:
 class Inputs:
     """One made-up set of builder outputs for PA in a temporary folder."""
 
-    def __init__(self, root: Path, map_snapshot="2026-11-14", search_fp=FP, addr_fp=FP, map_sha=None):
+    def __init__(self, root: Path, map_snapshot="2026-11-14", search_fp=FP, addr_fp=FP, map_sha=None,
+                 engine="3.9.1", table="2", schema="4.15.2", tile_type="mvt"):
         self.root = root
         pm = b"PMTiles\x03" + bytes(200)
         self.map = root / "pa-261114-z14.pmtiles"
         self.map.write_bytes(pm)
-        info = {"schema": "protomaps-basemap", "schema_version": "4.15.2", "min_zoom": 0, "max_zoom": 14,
-                "tile_type": "mvt", "schema_extensions": {"lanes_minzoom": 14, "top_zoom": 14},
+        info = {"schema": "protomaps-basemap", "schema_version": schema, "min_zoom": 0, "max_zoom": 14,
+                "tile_type": tile_type, "schema_extensions": {"lanes_minzoom": 14, "top_zoom": 14},
                 "clip": {"file": "data/map/work/data/census/tl_2026_us_state.zip", "sha256": "b" * 64, "state": "PA"},
                 "osm_snapshot": map_snapshot, "bounds": [-80.5, 39.7, -74.7, 42.5],
                 "bytes": len(pm), "sha256": map_sha or sha(pm)}
@@ -55,14 +63,14 @@ class Inputs:
         (self.routing / "routing-pa-261114.tar").write_bytes(tar)
         (self.routing / "manifest.json").write_text(json.dumps({
             "format": "beamline-routing-pack/1", "state": "pa", "snapshot": "261114",
-            "graph_build": "261114-pa-oh-v3.9.1-b53087", "valhalla_version": "3.9.1",
+            "graph_build": f"261114-pa-oh-v{engine}-b53087", "valhalla_version": engine,
             "tar": "routing-pa-261114.tar", "tar_bytes": len(tar), "tar_sha256": sha(tar), "tiles": []}), encoding="utf-8")
         self.search = root / "pa-search.sqlite"
-        self.db(self.search, {"schema_version": "1", "state": "PA", "addr_key_table_version": "2",
+        self.db(self.search, {"schema_version": "1", "state": "PA", "addr_key_table_version": table,
                               "addr_key_fingerprint": search_fp, "ranking_sha256": "c" * 64,
                               "osm_source": "data/osm/pennsylvania-261114.osm.pbf"}, rows=50)
         self.addresses = root / "pa-addresses-slim.sqlite"
-        self.db(self.addresses, {"schema_version": "1", "state": "PA", "normalisation_table_version": "2",
+        self.db(self.addresses, {"schema_version": "1", "state": "PA", "normalisation_table_version": table,
                                  "key_fingerprint": addr_fp, "variant": "slim (device file)",
                                  "osm_extract": "pennsylvania-261114.osm.pbf",
                                  "credit": f"{OSM}; U.S. Census Bureau TIGER/Line; USDOT National Address Database"}, rows=500)
@@ -152,6 +160,138 @@ class AssembleTest(unittest.TestCase):
     def test_read_pack_refuses_version_2(self):
         m = {"manifest_version": 2, "parts": {}}
         self.assertEqual(["manifest_version 2: an old pack format; rebuild the pack"], read_pack.problems(m))
+
+
+class PackVersionTest(unittest.TestCase):
+    """What a pack version stands for: the pack and the sources it is built from must match it."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.out = self.root / "out"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def refused(self, *words, **other):
+        with self.assertRaises(assemble.Refused) as refusal:
+            assemble.assemble("pa", Inputs(self.root, **other).src(), self.out, True, True, True, CREATED)
+        for word in (*words, "a new value needs a new pack version"):
+            self.assertIn(word, str(refusal.exception))
+        self.assertFalse(self.out.exists())
+
+    def test_another_route_engine_is_refused(self):
+        self.refused("pack version 3 stands for routing valhalla_version 3.9.1, this pack has 3.10.0", engine="3.10.0")
+
+    def test_another_street_table_is_refused(self):
+        self.refused("search addr_key_table_version 2, this pack has 3",
+                     "addresses normalisation_table_version 2, this pack has 3", table="3")
+
+    def test_another_street_key_fingerprint_is_refused(self):
+        self.refused(f"search addr_key_fingerprint {FP}, this pack has {'d' * 64}",
+                     f"addresses key_fingerprint {FP}, this pack has {'d' * 64}", search_fp="d" * 64, addr_fp="d" * 64)
+
+    def test_another_map_schema_is_refused(self):
+        self.refused("map schema_major 4, this pack has 5", schema="5.0.0")
+
+    def test_another_kind_of_map_tile_is_refused(self):
+        self.refused("map tile_type mvt, this pack has mlt", tile_type="mlt")
+
+    def test_another_format_of_a_part_is_refused(self):
+        search_part = assemble.search_part
+
+        def format_2(path, usps):
+            part, snapshot = search_part(path, usps)
+            return {**part, "format_version": 2}, snapshot
+        with mock.patch.object(assemble, "search_part", format_2):
+            self.refused("search format_version 1, this pack has 2")
+
+    def test_a_newer_map_of_the_same_schema_is_assembled(self):
+        assemble.assemble("pa", Inputs(self.root, schema="4.16.0").src(), self.out, True, False, True, CREATED)
+        self.assertTrue((self.out / "us-pa").is_dir())
+
+    def test_the_pack_versions_of_the_tools_and_the_app_fit_together(self):
+        """assemble.py and read_pack.py keep a number of their own, because each must work alone. The demo app
+        (android/demo/states) has its own too and is left out on purpose: it also opens packs of version 2.
+
+        The lowest accepted version may be below the others: it stays while the published list holds such a pack."""
+        app = (REPO / "android/core/packs/src/main/kotlin/io/github/spysyweeb/beamline/packs/PackManifest.kt").read_text(
+            encoding="utf-8")
+        lowest, highest = catalog_format.MANIFEST_VERSIONS
+        app_reads = int(re.search(r"const val SUPPORTED_VERSION = (\d+)", app).group(1))
+        made = assemble.MANIFEST_VERSION
+        self.assertEqual(app_reads, highest, "PackManifest.kt and the highest of catalog_format.py")
+        self.assertEqual(made, read_pack.SUPPORTED_MANIFEST, "assemble.py and read_pack.py")
+        self.assertIn(made, range(lowest, highest + 1), "assemble.py makes packs that catalog_format.py does not accept")
+        self.assertIn(lowest, assemble.PACK_VERSIONS, "the lowest of catalog_format.py is no version assemble.py knows")
+
+    def sample_parts(self) -> dict:
+        sample = REPO / "android/core/packs/src/test/resources/manifest-v3.json"
+        parts = json.loads(sample.read_text(encoding="utf-8"))["parts"]
+        del parts["future_part"]  # a name no pack has: it tests that the app ignores it
+        return parts
+
+    def test_version_3_is_what_the_apps_sample_manifest_says(self):
+        parts = self.sample_parts()
+        self.assertEqual(set(parts), set(assemble.PACK_VERSIONS[3]))
+        assemble.check_version(parts, "the sample has")
+
+    def test_the_format_of_every_part_and_the_maps_schema_are_compared(self):
+        # the fields are written out here: a field missing from PACK_VERSIONS must fail, not be skipped
+        fields = [(name, field) for name in ("map", "routing", "routing_index", "search", "addresses")
+                  for field in ("format", "format_version")] + [("map", "schema")]
+        for name, field in fields:
+            with self.subTest(part=name, field=field):
+                parts = self.sample_parts()
+                was = parts[name][field]
+                parts[name][field] = "another"
+                with self.assertRaises(assemble.Refused) as refusal:
+                    assemble.check_version(parts, "this pack has")
+                self.assertIn(f"stands for {name} {field} {was}, this pack has another: a new value",
+                              str(refusal.exception))
+
+    def test_the_sources_of_this_repository_match(self):
+        assemble.check_sources()
+
+    def check_changed_sources(self, file: str, old: str, new: str) -> str:
+        """The answer of the quick check in a copy of the sources in which one file is changed."""
+        for name in ("pack/assemble.py", "routing/requirements.txt", "addresses/key_fingerprint.py", "addresses/addrlib"):
+            source, copy = REPO / "packbuilder" / name, self.root / "packbuilder" / name
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            (shutil.copytree if source.is_dir() else shutil.copyfile)(source, copy)
+        changed = self.root / "packbuilder" / file
+        text = changed.read_text(encoding="utf-8")
+        self.assertEqual(1, text.count(old), f"{old} in {file}")
+        changed.write_text(text.replace(old, new), encoding="utf-8")
+        run = subprocess.run([sys.executable, "-B", "-c", "import assemble\ntry: assemble.check_sources()\n"
+                              "except assemble.Refused as e: print(e)"],
+                             cwd=self.root / "packbuilder" / "pack", capture_output=True, text=True)
+        self.assertEqual("", run.stderr)
+        return run.stdout
+
+    def test_sources_with_another_route_engine_are_refused(self):
+        self.assertIn("routing valhalla_version 3.9.1, the sources have 3.10.0",
+                      self.check_changed_sources("routing/requirements.txt", "pyvalhalla==3.9.1 ", "pyvalhalla==3.10.0 "))
+
+    def test_sources_with_another_street_table_are_refused(self):
+        said = self.check_changed_sources("addresses/addrlib/us_street_norm.json", '"version": 2,', '"version": 3,')
+        self.assertIn("search addr_key_table_version 2, the sources have 3", said)
+        self.assertNotIn("fingerprint", said)
+
+    def test_sources_with_other_street_keys_are_refused(self):
+        said = self.check_changed_sources("addresses/addrlib/us_street_norm.json", '["n", "north", ', '["n", ')
+        self.assertIn(f"search addr_key_fingerprint {FP}, the sources have ", said)
+        self.assertNotIn("table_version", said)
+
+    def test_the_export_refuses_such_sources_before_anything_else(self):
+        dest, printed = self.root / "packs", io.StringIO()
+        with mock.patch.object(export_packs_repo.assemble, "check_sources", side_effect=assemble.Refused("another engine")), \
+                mock.patch.object(export_packs_repo, "plan", side_effect=AssertionError("the export went on")), \
+                mock.patch.object(sys, "argv", ["export_packs_repo.py", "--dest", str(dest)]), \
+                contextlib.redirect_stdout(printed):
+            self.assertEqual(1, export_packs_repo.main())
+        self.assertEqual("export refused: another engine; nothing was written\n", printed.getvalue())
+        self.assertFalse(dest.exists())
 
 
 class CommandLineTest(unittest.TestCase):

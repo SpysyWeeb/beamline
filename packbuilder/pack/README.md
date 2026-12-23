@@ -27,3 +27,22 @@ It refuses parts of different OSM snapshots, a search and an address file with d
 fingerprints, a file whose size or SHA-256 differs from its builder's record, a file of the wrong
 kind or state. `pack_version` is the build time `YYYYMMDDhhmm` UTC; the archive holds
 `manifest.json` first, then the parts from the smallest to the largest.
+
+## The pack version
+
+`manifest_version` is the one number by which an app knows, before any download, whether it can read a
+pack; an app leaves a higher one alone and keeps the maps it has. `PACK_VERSIONS` in `assemble.py` says
+what each number stands for: the route engine, the street table and its street-key fingerprint, the map's
+schema (its major version) and tile type, and the format of every part. A pack that differs is refused,
+and the refusal names the field.
+
+A change of one of these is a new pack version: add an entry (never change one) and raise
+`MANIFEST_VERSION`. Only an app that reads the new version can use such packs. The same number stands in
+four more places, which follow it: `SUPPORTED_VERSION` in the app's `PackManifest.kt`, `SUPPORTED_MANIFEST`
+in `android/scripts/read_pack.py` and its copy in `docs/pack-format.md`, and the highest of
+`MANIFEST_VERSIONS` in `packbuilder/catalog/catalog_format.py` (its lowest stays while the published list
+still holds an older pack).
+
+`check_sources()` finds the same mistake in the sources within a second (the engine pinned in
+`packbuilder/routing/requirements.txt`, the street table's version, the computed fingerprint).
+`tools/export_packs_repo.py` calls it first and exports nothing when it refuses.

@@ -1,0 +1,6 @@
+# The packages of the Python tests (tools/ci/run_python_tests.py), for the checks on GitHub. Python 3.12.
+# Only the tests use this list; each builder keeps its own.
+-r ../../packbuilder/routing/requirements.txt
+pmtiles==3.8.1   # BSD-3-Clause, as in packbuilder/map/requirements.txt
+pyshp==3.1.8     # MIT, as in packbuilder/map/requirements.txt
+PyYAML==6.0.3    # MIT, reads the workflow files in their tests

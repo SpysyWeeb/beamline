@@ -5072,7 +5072,7 @@ saved result rows, `SavedPlacesScreen` full and pick-only, `SavedDialog`, `MapPi
 hint of S8, the sheet's "Save", "Edit" and "Saved as"); accessibility and layout (SP5, SP6); the
 keyboard flag (PV8); `packbuilder/search/saved_places.py` and its test; `check_private_logs.py`
 (PV3). Done when also: the JVM tests of its 10.1 (the leak tests included) and the checks of its
-10.2 pass; `copy_search_rules.py --check` covers `search_app.json`; `python -m pytest
+10.2 pass; `copy_search_rules.py --check` covers `search_app.json`; `python3 -m unittest
 packbuilder/search/tests/test_saved_places.py` passes; `check_private_logs.py scan` passes on S's
 modules; emulator screenshots of its 10.4, day and night, looked at; the keyboard check of PV8 done (the
 editor flags on the emulator; Gboard's mark is I's, `docs/architecture-saved-places.md` 10.3 step 18).

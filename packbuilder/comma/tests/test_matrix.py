@@ -705,6 +705,11 @@ class Workflow(unittest.TestCase):
         self.assertEqual(self.jobs["state"]["strategy"]["max-parallel"], 8)
         self.assertEqual(self.jobs["state"]["strategy"]["matrix"], {"include": "${{ fromJSON(needs.ready.outputs.include) }}"})
 
+    def test_a_fetch_job_has_time_left_for_its_uploads(self):
+        longest = weekly.CONFIG["fetch"]["budget_s"] + fetch.GIVE_UP_AFTER_BUDGET_S      # its last download given up
+        for i in (1, 2, 3, 4):
+            self.assertGreaterEqual(self.jobs[f"fetch{i}"]["timeout-minutes"] * 60, longest + 25 * 60)
+
     def test_only_publish_can_write(self):
         self.assertEqual(self.wf["permissions"], {"contents": "read", "actions": "read"})
         for name, j in self.jobs.items():
@@ -837,7 +842,8 @@ class Workflow(unittest.TestCase):
         routing = [s["with"] for _, s in self.steps("routing") if s.get("uses", "").startswith(UPLOAD)]
         self.assertEqual([(w["name"], w["path"]) for w in routing],
                          [(f"routing-{k}", f"data/routing/out/{k}/") for k in range(8)]
-                         + [("routing-report", "data/out/routing-report.json"), ("logs-routing", "data/out/logs")])
+                         + [("routing-report", "data/out/routing-report.json"),
+                            ("logs-routing", "data/out/logs\ndata/routing/logs\n")])  # the steps' and their tools' logs
         self.assertEqual((fetch.SLOTS, matrix.ROUTING_UPLOADS), (8, 8))
 
     def test_the_comparisons_tell_and_never_fail_the_job(self):

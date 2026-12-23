@@ -32,6 +32,10 @@ app's "camera idle" lines: a pause follows a camera stop, a stall does not ("lon
 stop ("late_share_moving"). reanalyse_gaps.py runs the same check on the runs saved before.
 
 The phone is the owner's. This script therefore:
+- shows the app with made-up places only (docs/architecture-saved-places.md PV7): it starts the app
+  cold with `--es private_data test` and waits for its log line "private data: test set". A later
+  command without a position joins the running app only if that process wrote the line. No tap,
+  screenshot, UI dump or memory reading happens in an app process that did not write it;
 - talks only to the phone named by --serial or BEAMLINE_PHONE_SERIAL, never to "the only device";
 - reads logcat only for the app's own process (--pid) and never clears the log;
 - writes files on the phone only into /sdcard/Download/beamline-test/ (the UI dumps);
@@ -65,6 +69,8 @@ PRIVATE = OUT / "private"
 PHONE_DIR = "/sdcard/Download/beamline-test"
 PICKERS = ("com.google.android.documentsui", "com.android.documentsui")
 INT64_MAX = 9223372036854775807
+TEST_SET_LINE = re.compile(r"\bBeamline\s*: private data: test set\s*$")  # MainActivity.coldStartExtras
+TEST_SET_WAIT_S = 10  # how long a cold start may take to write it
 # A present-to-present interval longer than this is left out of "fps while drawing" and the late
 # share. Such intervals are reported on their own ("long_intervals") and each is checked against
 # the app's "camera idle" log lines: one that does not follow a camera stop is a stall while the
@@ -109,6 +115,7 @@ class Phone:
             sys.exit("name the phone: --serial <adb serial> or BEAMLINE_PHONE_SERIAL")
         self.serial = serial
         self.adb = adb_path()
+        self.test_pid: str | None = None  # the app process known to use the made-up places
 
     # ---- adb -------------------------------------------------------------------------------
     def run(self, *args: str, binary: bool = False, timeout: float = 180) -> str | bytes:
@@ -151,26 +158,54 @@ class Phone:
                 rows.append((float(m.group(1)), m.group(2)))
         return rows
 
+    # ---- made-up places only (PV7) ---------------------------------------------------------
+    def in_test_set(self) -> bool:
+        """Whether the app's running process uses the made-up places. It logs so once, at its cold
+        start, and the choice holds for the life of that process."""
+        pid = self.pid()
+        if pid is None:
+            return False
+        if pid != self.test_pid and any(TEST_SET_LINE.search(l) for l in self.app_log(pid)):
+            self.test_pid = pid
+        return pid == self.test_pid
+
+    def require_test_set(self) -> None:
+        """Every tap, screenshot, UI dump and memory reading passes here first."""
+        if not self.in_test_set():
+            sys.exit('stopped: the app is not running, or its log does not say "private data: test set", so it '
+                     "may show the owner's own places. Start it through this kit, with a test-extras build")
+
     # ---- input, only with our app (or its file picker) in front ------------------------------
     def guarded(self, cmd: str, allowed: tuple[str, ...] = ()) -> bool:
         """Run an input command on the phone only if the focused window belongs to our app (or
         one of `allowed`). The check runs in the same shell command, just before the event."""
+        self.require_test_set()
         pkgs = "|".join(re.escape(p) for p in (APP, *allowed))
         out = self.sh(f"if dumpsys window displays | grep mCurrentFocus | grep -q -E ' ({pkgs})/'; "
                       f"then {cmd}; echo SENT; else echo NOTFRONT; fi")
         return "SENT" in out
 
     # ---- the app ---------------------------------------------------------------------------
-    def start(self, lat=None, lon=None, zoom=None, screen=None, stop_first=True) -> str:
-        if stop_first:
+    def start(self, lat=None, lon=None, zoom=None, screen=None, stop_first=True, location_log=False) -> str:
+        """Start the app cold in the made-up places and wait until it says so. stop_first=False sends
+        the extras to the running app instead, if that already uses the made-up places.
+        location_log: the app logs the phone's position (read at a cold start only)."""
+        if stop_first or not self.in_test_set():
             self.sh(f"am force-stop {APP}")
             time.sleep(1.5)
-        extra = ""
+        extra = " --es private_data test"
+        if location_log:
+            extra += " --ez location_log true"
         if lat is not None and lon is not None:
             extra += f" --ef lat {lat} --ef lon {lon} --ef zoom {zoom if zoom is not None else 12}"
         if screen:
             extra += f" --es screen {screen}"
-        return self.sh(f"am start -W -n {ACTIVITY}{extra}")
+        out = self.sh(f"am start -W -n {ACTIVITY}{extra}")
+        end = time.time() + TEST_SET_WAIT_S
+        while not self.in_test_set() and time.time() < end:
+            time.sleep(0.5)
+        self.require_test_set()
+        return out
 
     # ---- SurfaceFlinger --------------------------------------------------------------------
     def map_layer(self) -> str | None:
@@ -197,6 +232,7 @@ class Phone:
 
     # ---- UI (uiautomator dump kept in our test folder) ----------------------------------------
     def nodes(self) -> list["Node"]:
+        self.require_test_set()
         for _ in range(3):
             out = self.sh(f"mkdir -p {PHONE_DIR}; uiautomator dump {PHONE_DIR}/ui.xml >/dev/null 2>&1; cat {PHONE_DIR}/ui.xml")
             if out.strip().startswith("<?xml"):
@@ -211,6 +247,10 @@ class Phone:
             res.append(Node(n.get("text", ""), n.get("content-desc", ""), n.get("package", ""),
                             n.get("clickable") == "true", n.get("checked") == "true", tuple(b)))
         return res
+
+    def screenshot(self) -> bytes:
+        self.require_test_set()
+        return self.run("exec-out", "screencap", "-p", binary=True)
 
     def find(self, labels: tuple[str, ...], contains=False, timeout=10.0) -> "Node | None":
         end = time.time() + timeout
@@ -534,7 +574,9 @@ def gfx_summary(text: str) -> dict:
 
 
 def go_to_view(ph: Phone, a) -> tuple[str | None, dict]:
+    """Start the app at the view; without a position join the session an earlier command started."""
     if a.lat is None or a.lon is None:
+        ph.require_test_set()
         return ph.pid(), {}
     ph.start(a.lat, a.lon, a.zoom)
     time.sleep(a.wait)
@@ -656,6 +698,7 @@ def cmd_pan(ph: Phone, a) -> None:
 
 
 def meminfo(ph: Phone) -> dict:
+    ph.require_test_set()
     out = ph.sh(f"dumpsys meminfo {APP}")
     res = {}
     for line in out.splitlines():
@@ -691,7 +734,7 @@ def cmd_shot(ph: Phone, a) -> None:
         ph.start(a.lat, a.lon, a.zoom, screen=a.screen, stop_first=a.restart)
     time.sleep(a.wait)
     before = ph.front()
-    png = ph.run("exec-out", "screencap", "-p", binary=True)
+    png = ph.screenshot()
     after = ph.front()
     if not (before == APP and after == APP):
         sys.exit(f"not saved: {before} / {after} was in front, not {APP}")
@@ -753,7 +796,7 @@ def main() -> int:
         p = sub.add_parser(name)
         if name == "shot":
             p.add_argument("path")
-            p.add_argument("--restart", action="store_true", help="force-stop first (else the running app gets the camera extras)")
+            p.add_argument("--restart", action="store_true", help="force-stop first (else an app already in the made-up places gets the camera extras)")
             p.add_argument("--screen", choices=("map", "packs", "settings"))
         p.add_argument("--lat", type=float)
         p.add_argument("--lon", type=float)

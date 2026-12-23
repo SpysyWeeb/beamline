@@ -3,8 +3,9 @@
 fetched (of the run's day only), the connection check against faked sockets (each address once, 10 s in
 all, the line that names what was tried), a refused machine, a 404 as an answer without a pause, the outline
 before the extract, a download resumed by Range, an extract that does not match its .md5, two errors in
-a row, the time budget and the give-up time after it, the report after every state and the step outputs
-of the slots after it. Made-up file contents; standard library only."""
+a row, the time budget and the give-up time after it, the states that failed at an earlier level asked for
+last, the report after every state and the step outputs of the slots after it. Made-up file contents;
+standard library only."""
 import contextlib
 import copy
 import hashlib
@@ -490,24 +491,67 @@ class Fetching(FetchTest):
         self.assertEqual((sorted(rep["fetched"]), rep["stopped"]), (["de"], "budget"))
         self.assertFalse([r for r in self.g.requests if r["path"].startswith("ohio/")])
 
-    def test_a_download_still_running_10_minutes_after_the_budget_is_given_up(self):
+    def test_a_download_still_running_25_minutes_after_the_budget_is_given_up(self):
         for st in ("de", "oh"):
             self.g.add_state(st)
-        # the clock: 2 s + 2 s of pauses before the extract's request, then 700 s: 4 s past budget + 600 s
-        self.g.advance[f"delaware/delaware-{DAY}.osm.pbf"] = 700
+        # the clock: 2 s + 2 s of pauses before the extract's request, then 1600 s: 4 s past budget + 1500 s
+        self.g.advance[f"delaware/delaware-{DAY}.osm.pbf"] = 1600
         rep = self.run_fetch(["de", "oh"], budget=100)
         self.assertEqual((rep["fetched"], rep["absent"], rep["errors"], rep["stopped"]), ({}, [], {}, "budget"))
+        self.assertEqual(rep["ran_out"], ["de"])                        # not oh, which was not started
         self.assertFalse((self.out / "0").exists())                     # nothing half-fetched is handed on
         self.assertEqual(self.outputs(), {})
         self.assertFalse([r for r in self.g.requests if r["path"].startswith("ohio/")])
 
-    def test_a_download_that_ends_within_10_minutes_after_the_budget_is_kept(self):
+    def test_a_download_that_ends_within_25_minutes_after_the_budget_is_kept(self):
         for st in ("de", "oh"):
             self.g.add_state(st)
-        self.g.advance[f"delaware/delaware-{DAY}.osm.pbf"] = 690       # ends 6 s before budget + 600 s
+        self.g.advance[f"delaware/delaware-{DAY}.osm.pbf"] = 1590      # ends 6 s before budget + 1500 s
         rep = self.run_fetch(["de", "oh"], budget=100)
         self.assertEqual((sorted(rep["fetched"]), rep["stopped"]), (["de"], "budget"))
         self.assertEqual(self.outputs(), {"s0": "de"})
+
+    def run_levels(self, states, levels, budget=2400):
+        """The levels one after another as the workflow runs them, each reading the reports of those
+        before it; their reports."""
+        self.have.mkdir()
+        reps = []
+        for level in range(1, levels + 1):
+            self.g.requests.clear()
+            reps.append(self.run_fetch(states, level=level, budget=budget))
+            shutil.copy(self.out / f"fetched-{level}-0.json", self.have)
+        return reps
+
+    def asked_states(self):
+        """The states of the last level's requests, in the order they were first asked for."""
+        slugs = {self.slug(st): st for st in TABLE}
+        return list(dict.fromkeys(slugs[r["path"].split("/")[0]] for r in self.g.requests))
+
+    def test_a_state_too_slow_for_a_level_does_not_hold_back_the_others_at_the_next(self):
+        for st in ("de", "oh", "pa"):
+            self.g.add_state(st)
+        self.g.advance[f"delaware/delaware-{DAY}.osm.pbf"] = 9999
+        first, second = self.run_levels(["de", "oh", "pa"], 2, budget=100)
+        self.assertEqual((first["fetched"], first["stopped"]), ({}, "budget"))
+        self.assertEqual(sorted(second["fetched"]), ["oh", "pa"])
+        self.assertEqual(self.asked_states(), ["oh", "pa", "de"])       # still tried, after the others
+        self.assertEqual(self.outputs(), {"s1": "oh", "s2": "pa"})      # the slots stay as they are
+
+    def test_two_states_in_error_do_not_hold_back_the_others_at_the_next_level(self):
+        for st in ("de", "md", "oh", "pa"):
+            self.g.add_state(st, md5_ok=st in ("oh", "pa"))
+        first, second = self.run_levels(["de", "md", "oh", "pa"], 2)
+        self.assertEqual((first["fetched"], first["stopped"]), ({}, "two errors in a row"))
+        self.assertEqual(sorted(second["fetched"]), ["oh", "pa"])
+        self.assertEqual(self.asked_states(), ["oh", "pa", "de", "md"])
+
+    def test_the_state_that_failed_most_often_is_asked_for_last(self):
+        # level 1: de runs out; level 2: md, now before it, runs out; level 3: de again; level 4: md first
+        for st in ("de", "md"):
+            self.g.add_state(st)
+            self.g.advance[f"{self.slug(st)}/{self.slug(st)}-{DAY}.osm.pbf"] = 9999
+        reps = self.run_levels(["de", "md"], 4, budget=100)
+        self.assertEqual([r["ran_out"] for r in reps], [["de"], ["md"], ["de"], ["md"]])
 
     def test_a_slot_output_follows_the_report_that_names_the_state(self):
         for st in ("de", "oh"):
@@ -543,7 +587,7 @@ class Fetching(FetchTest):
         self.assertEqual(seen[:4], [([], [], []), (["de"], [], []), (["de"], ["oh"], []), (["de"], ["oh"], ["pa"])])
         self.assertEqual(snapshots[-1], self.report())
         self.assertEqual(list(snapshots[0]), ["level", "shard", "osm_date", "runner", "refused", "fetched", "absent",
-                                              "errors", "stopped"])
+                                              "errors", "ran_out", "stopped"])
         self.assertEqual({k: snapshots[0][k] for k in ("level", "shard", "osm_date", "refused", "stopped")},
                          {"level": 1, "shard": 0, "osm_date": DAY, "refused": False, "stopped": None})
         self.assertEqual(snapshots[1]["fetched"]["de"]["artifact"], "extract-de")

@@ -18,8 +18,11 @@ job takes the states of shard S in that order; a state's place among them is its
    connects (Geofabrik refuses some of GitHub's machines), the log names each address tried with its
    error and seconds, the report says "refused" and the job ends: the next level tries the shard on
    another machine.
-3. For each state left, one after another: <slug>-<YYMMDD>.osm.pbf.md5, <slug>.poly and
-   <slug>-<YYMMDD>.osm.pbf (the extract last, so that a missing file costs no download) from
+3. The states left are taken in the shard's order, but those that ended in an error or ran out of time
+   at an earlier level come after the others, the one that did so most often last: a state that fails
+   at every level does not use up the tries of the rest. For each, one after another:
+   <slug>-<YYMMDD>.osm.pbf.md5, <slug>.poly and <slug>-<YYMMDD>.osm.pbf (the extract last, so that a
+   missing file costs no download) from
    <geofabrik_base>/<slug>/ into OUT/<slot>/, one request at a time, with a pause of 2 s before
    each request but the first and but one right after a 404. A 404 is an answer: the state
    is "absent" at once and the next state is tried (a later level asks again). Any other failure of
@@ -28,12 +31,13 @@ job takes the states of shard S in that order; a state's place among them is its
    extract that does not match its .md5 is an error at once (the next level downloads it again).
    After two states in a row end in errors, no further state is asked for.
 4. A time budget (--budget-s, default config "fetch" "budget_s"): no state is started after it, and a
-   download still running 10 minutes after it is given up. Such a state is left to the next level.
+   download still running 25 minutes after it is given up: that state is in "ran_out". Such states are
+   left to the next level. The workflow's timeout-minutes leaves room for the uploads after that.
 5. OUT/fetched-<L>-<S>.json is written at the start and rewritten after every state:
    {"level", "shard", "osm_date", "runner": {"arch": the machine's architecture, "name": RUNNER_NAME or
    null}, "refused", "fetched": {state: {"file", "md5", "bytes", "seconds",
    "bytes_per_s", "artifact": "extract-<state>"}}, "absent": [state], "errors": {state: why},
-   "stopped": null, "budget" or "two errors in a row"}.
+   "ran_out": [state], "stopped": null, "budget" or "two errors in a row"}.
    As soon as a state is fetched and the report that names it is written, "s<slot>=<state>" goes to
    $GITHUB_OUTPUT: the workflow's upload step of that slot hands OUT/<slot>/ on as the artifact
    extract-<state>.
@@ -58,6 +62,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -68,7 +73,7 @@ CONNECT_TIMEOUT_S = 10
 REQUEST_TIMEOUT_S = 60         # per read or connect: a stalled transfer fails its try
 PAUSE_S = 2                    # before each request but the first and but one right after a 404
 RETRY_PAUSES_S = (20, 60)      # three tries of a file
-GIVE_UP_AFTER_BUDGET_S = 600   # a download still running this long after the budget is given up
+GIVE_UP_AFTER_BUDGET_S = 1500  # a download still running this long after the budget is given up
 CHUNK = 1 << 20
 FAMILIES = {socket.AF_INET: "IPv4", socket.AF_INET6: "IPv6"}
 
@@ -291,12 +296,13 @@ def run(level: int, shard: int, states: list[str], osm_date: str, have: Path, ou
     path = out / f"fetched-{level}-{shard}.json"
     rep = {"level": level, "shard": shard, "osm_date": osm_date,
            "runner": {"arch": platform.machine(), "name": os.environ.get("RUNNER_NAME") or None},
-           "refused": False, "fetched": {}, "absent": [], "errors": {}, "stopped": None}
+           "refused": False, "fetched": {}, "absent": [], "errors": {}, "ran_out": [], "stopped": None}
     write_report(path, rep)
-    done = set()
+    done, failures = set(), Counter()
     for r in reports(have, osm_date).values():
         done |= set(r.get("fetched") or {})
-    left = [st for st in mine if st not in done]
+        failures.update([*(r.get("errors") or {}), *(r.get("ran_out") or [])])
+    left = sorted((st for st in mine if st not in done), key=lambda st: failures[st])
     print(f"== level {level}, shard {shard}: {', '.join(mine)}; fetched before: "
           f"{', '.join(st for st in mine if st in done) or 'none'}", flush=True)
     if not left:
@@ -331,6 +337,7 @@ def run(level: int, shard: int, states: list[str], osm_date: str, have: Path, ou
             print(f"== {st}: FAILED: {e}", flush=True)
         except OutOfTime:
             shutil.rmtree(folder, ignore_errors=True)
+            rep["ran_out"].append(st)
             rep["stopped"] = "budget"
             print(f"== {st}: given up, the time budget ran out during its downloads", flush=True)
             break

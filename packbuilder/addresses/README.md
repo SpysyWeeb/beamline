@@ -62,6 +62,11 @@ round 3: the OH file has OSM points and TIGER ranges only.
 | estimate | `step_estimate.py` | metrics, Census listing | `reports/estimate.json` |
 | variants | `step_variants.py` | both pack files | `work/variant_{points,ranges}_only.sqlite`, `reports/variants.json` (sizes, and what each variant answers) |
 
+`nad` and `extra` stop when the server lists no rows or delivers under 99 % of them (`nad`: for every
+county, against what the service counts and lists). The files of an earlier run are replaced only at the
+end, so after a stop they are still there. Run the step again, with `--force` when it had finished before
+(without it such a step is skipped); `nad` goes on with the counties it has.
+
 `report_tables.py` prints the markdown tables used in the experiment report.
 
 Every step writes `data/addresses/metrics/<step>.json` (wall time, CPU time, peak
@@ -117,14 +122,16 @@ time; on a hosted build machine that write is lost with the machine. A state tha
 not in the committed file therefore has no SHA-256 to match on its first download;
 after that the weekly build reuses the copy it keeps in its `inputs` release. Every
 download is still checked: it must have the length the server announced and, for a
-`.zip`, be a readable zip (every member's CRC), or it is asked for again past the
+`.zip` or `.xlsx`, be a readable zip (every member's CRC), or it is asked for again past the
 server's cache, with a query string the cache has not stored (a cache can keep an error
-page for one address for hours); a `.zip` left in the download folder by an earlier run
+page for one address for hours); a `.zip` or `.xlsx` left in the download folder by an earlier run
 that fails this test is deleted and fetched again. The NAD range download checks only
 its total size.
 
-Normalisation edits change street keys: after editing `addrlib/us_street_norm.json`
-re-run `tiger` and `build` (`run.py --force tiger build`).
+Normalisation edits change street keys, and the maps already on phones were made with the
+released word lists: in the app repository, `packbuilder/addresses/tests/test_word_lists.py`
+reports every change of a list and says what to do. After an edit of
+`addrlib/us_street_norm.json` re-run `tiger` and `build` (`run.py --force tiger build`).
 
 ## Files
 
