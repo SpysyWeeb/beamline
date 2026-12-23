@@ -2,9 +2,11 @@ package io.github.spysyweeb.beamline.routing.packs
 
 import io.github.spysyweeb.beamline.routing.config.EngineConfig
 import io.github.spysyweeb.beamline.routing.model.LatLon
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -424,5 +426,80 @@ class PackRulesTest {
         // tile 2/000/752/000 = row 522, column 320: 40.50..40.75 N, 100.00..99.75 W
         assertTrue(m.coverage().covers(LatLon(40.6, -99.9)))
         assertFalse(m.coverage().covers(LatLon(40.0, -77.0)))
+    }
+
+    /** Leaves the settings file as another version of the app would: one setting differs. Returns the app's own text. */
+    private fun settingsOfAnotherApp(m: RoutingPackManager): String {
+        val own = m.engineConfigFile.readText()
+        m.engineConfigFile.writeText(EngineConfig.set(EngineConfig.build(m.tileSet.absolutePath), "service_limits.allow_hard_exclusions",
+            JsonPrimitive(false)).toString())
+        assertNotEquals(own, m.engineConfigFile.readText())
+        return own
+    }
+
+    /** Every file of the device: path -> sha256 and time. */
+    private fun files(m: RoutingPackManager) =
+        m.deviceDir.walkTopDown().filter { it.isFile }.associate { it.path to (RoutingPackManager.sha256(it) to it.lastModified()) }
+
+    @Test
+    fun `an engine config of another version of the app is replaced by the app's own, and no other file changes`() {
+        val m = device()
+        assertFalse(m.engineConfigOutdated(), "no state installed, no config")
+        assertFalse(m.renewEngineConfig())
+        assertFalse(m.engineConfigFile.exists())
+        m.install(listOf(MiniPacks.write(File(tmp, "a"), "pa", "B1", bytes(pa))))
+        val installed = files(m)
+        assertFalse(m.engineConfigOutdated())
+        assertFalse(m.renewEngineConfig())
+        assertEquals(installed, files(m), "nothing is written when the file is right")
+        val own = settingsOfAnotherApp(m)
+        assertTrue(m.engineConfigOutdated())
+        assertTrue(m.renewEngineConfig())
+        assertEquals(own, m.engineConfigFile.readText())
+        assertEquals(installed - m.engineConfigFile.path, files(m) - m.engineConfigFile.path)
+        assertFalse(m.engineConfigOutdated())
+        // cut short, as damaged storage leaves it
+        m.engineConfigFile.writeText(own.take(100))
+        assertTrue(m.renewEngineConfig())
+        assertEquals(own, m.engineConfigFile.readText())
+    }
+
+    @Test
+    fun `an engine config that is gone comes back while a state is installed, and not once the last one is removed`() {
+        val m = device()
+        m.install(listOf(MiniPacks.write(File(tmp, "a"), "pa", "B1", bytes(pa))))
+        val own = m.engineConfigFile.readText()
+        assertTrue(m.engineConfigFile.delete())
+        assertTrue(m.engineConfigOutdated())
+        assertTrue(m.renewEngineConfig())
+        assertEquals(own, m.engineConfigFile.readText())
+        assertFalse(m.engineConfigOutdated())
+        m.uninstall("pa")
+        assertFalse(m.engineConfigOutdated())
+        assertFalse(m.renewEngineConfig())
+        assertFalse(m.engineConfigFile.exists())
+    }
+
+    @Test
+    fun `the engine config is left alone while a change is pending`() {
+        val a = File(tmp, "a")
+        val pPa = MiniPacks.write(a, "pa", "B1", bytes(pa))
+        val pOh = MiniPacks.write(a, "oh", "B1", bytes(oh))
+        for ((point, end) in mapOf("tileset-written" to RoutingPackManager.Recovery.ROLLED_BACK, "committed" to RoutingPackManager.Recovery.COMPLETED)) {
+            File(tmp, "device").deleteRecursively()
+            device().install(listOf(pPa))
+            val own = settingsOfAnotherApp(device())
+            assertThrows(Killed::class.java) { killingAt(point).install(listOf(pOh)) }
+            val next = device()
+            val left = files(next)
+            assertFalse(next.engineConfigOutdated(), point)
+            assertFalse(next.renewEngineConfig(), point)
+            assertEquals(left, files(next), point)
+            assertTrue(next.hasPendingChange(), point)
+            assertEquals(end, next.recover(), point)
+            // rolled back: the old config is still there; completed: the change brought the app's own
+            assertEquals(end == RoutingPackManager.Recovery.ROLLED_BACK, next.renewEngineConfig(), point)
+            assertEquals(own, next.engineConfigFile.readText(), point)
+        }
     }
 }

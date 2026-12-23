@@ -75,7 +75,8 @@ internal class SimulatedCrash(val point: String) : Error("simulated crash at $po
  * [cleanUp] (every refresh and before every change) settles every staging that way; it restores a
  * pack moved aside for an update when nothing replaced it; it finishes a removal (`.removing-*`:
  * routing uninstalled, folder deleted); and it uninstalls the routing states no folder owns any
- * more, all in one rewrite of the set. A pack folder (or a staged install being rolled forward)
+ * more, all in one rewrite of the set; last it brings the route engine's settings file up to date
+ * ([renewEngineSettings]). A pack folder (or a staged install being rolled forward)
  * owns the state whose road list it holds ([ownedStates]), whatever else in it is damaged: roads
  * only come back with a new download. A roll forward that fails keeps its staging folder and is
  * tried again by the next [cleanUp]; what could not be repaired is listed in [InstalledSet.issues].
@@ -113,7 +114,10 @@ internal class InstalledCore(
     /** A rescan or repair found while changes were held waits for the last hold's release. Under [lock]. */
     private var afterHold = false
 
-    /** A change whose view could not be published ([publishCommitted]): the next scan publishes one. Under [lock]. */
+    /**
+     * A change whose view could not be published ([publishCommitted]) or looks the same
+     * ([renewEngineSettings]): the next scan publishes one. Under [lock].
+     */
     private var unpublished = false
 
     /** What the last [cleanUp] could not repair: folder (or "routing/<state>") -> reason. Under [files]. */
@@ -227,7 +231,7 @@ internal class InstalledCore(
         if (routing.hasPendingChange()) return true
         val hidden = packsDir.listFiles { f -> f.isDirectory && (f.name.startsWith(STAGING) || f.name.startsWith(OLD) || f.name.startsWith(REMOVING)) }
         if (!hidden.isNullOrEmpty()) return true
-        return runCatching { orphanStates().isNotEmpty() }.getOrDefault(false)
+        return runCatching { orphanStates().isNotEmpty() || routing.engineConfigOutdated() }.getOrDefault(false)
     }
 
     /**
@@ -266,6 +270,7 @@ internal class InstalledCore(
             issues += PackIssue(ROUTING_ISSUE, "the route planner's files cannot be read (${e::class.simpleName})")
             emptyMap()
         }
+        if (routing.engineConfigOutdated()) issues += PackIssue(ROUTING_ISSUE, "the route planner does not have the settings of this version of Beamline")
         for (p in scan.problems) {
             issues += PackIssue(p.folder, p.reason)
             val dir = File(packsDir, p.folder)
@@ -383,6 +388,19 @@ internal class InstalledCore(
         }
         for (f in packsDir.listFiles { x -> x.isDirectory && x.name.startsWith(REMOVING) }.orEmpty()) f.deleteRecursively()
         uninstallOrphans()
+        renewEngineSettings()
+    }
+
+    /**
+     * After an app update the route engine's settings file is still the one the old app wrote at its
+     * last install or removal: replaced by this app's own (and so is one that is damaged or gone),
+     * unless a change of the routing set is still pending. Consumers open the engine anew only for a
+     * new generation, so one is published. Never throws: when the file cannot be written what is there
+     * stays, [view] lists it as an issue and the next [cleanUp] tries again.
+     */
+    private fun renewEngineSettings() {
+        val renewed = runCatching { routing.renewEngineConfig() }.getOrDefault(false)
+        if (renewed) synchronized(lock) { unpublished = true }
     }
 
     /**

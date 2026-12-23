@@ -23,6 +23,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -642,6 +643,141 @@ class InstalledLibraryTest {
         assertTrue(s.issues.any { it.folder == "us-oh" && it.reason.contains("not in the routing set") }, s.issues.toString())
         lib.installOk(oh().archiveSource())
         assertEquals(listOf("OH", "PA"), set(lib).routing!!.states)
+        assertEquals(emptyList<PackIssue>(), set(lib).issues)
+    }
+
+    // ------------------------------------------------------------------ the route engine's settings after an app update
+
+    private val engineSettings get() = File(routing, "valhalla.json")
+
+    /** Leaves the engine's settings file as another version of the app would: one setting differs. Returns the app's own text. */
+    private fun settingsOfAnotherApp(): String {
+        val own = engineSettings.readText()
+        val other = own.replace("\"allow_hard_exclusions\":true", "\"allow_hard_exclusions\":false")
+        assertNotEquals(own, other)
+        engineSettings.writeText(other)
+        return own
+    }
+
+    /** The first view of a start, after its one scan: the app does not refresh by itself. */
+    private fun InstalledLibrary.firstView() = runBlocking { withTimeout(30_000) { installed.first { it.scanned } } }
+
+    @Test
+    fun `after an app update the route engine's settings are the app's own before the first view`() {
+        library().installOk(pa().archiveSource())
+        killAll()
+        val own = settingsOfAnotherApp()
+        val lib = library()
+        val first = lib.firstView()
+        assertEquals(own, engineSettings.readText(), "the app's own settings")
+        assertEquals(listOf("PA"), first.routing!!.states)
+        assertEquals(emptyList<PackIssue>(), first.issues)
+        runBlocking { lib.refresh() }
+        assertEquals(first.generation, set(lib).generation, "one view, no second one for the settings")
+    }
+
+    @Test
+    fun `settings that are right are not written again`() {
+        library().installOk(pa().archiveSource())
+        killAll()
+        val files = routing.walkTopDown().map { it.path }.toSet()
+        assertTrue(engineSettings.setLastModified(1_000_000_000_000))
+        val lib = restart()
+        assertNotNull(set(lib).routing)
+        assertEquals(1_000_000_000_000, engineSettings.lastModified())
+        assertEquals(files, routing.walkTopDown().map { it.path }.toSet())
+    }
+
+    @Test
+    fun `a change of the road file that an app update cut short is finished first, then the settings are the app's own`() {
+        library().installOk(pa().archiveSource())
+        killAll()
+        // the old app died right after its commit: the settings file it staged is moved in by the next start
+        val own = settingsOfAnotherApp()
+        val pending = File(routing, "pending").apply { mkdirs() }
+        engineSettings.copyTo(File(pending, "valhalla.json"))
+        File(pending, "COMMIT").writeText("""{"format":"beamline-routing-commit/1","states":["pa"],"tileset":"replace"}""")
+        // one scan has to do both, in this order: a second one would hide a wrong order
+        val first = library().firstView()
+        assertFalse(pending.exists())
+        assertEquals(own, engineSettings.readText())
+        assertEquals(1, first.generation)
+        assertEquals(listOf("PA"), first.routing!!.states)
+        assertEquals(emptyList<PackIssue>(), first.issues)
+    }
+
+    @Test
+    fun `settings that are gone while a state is installed are written again before the first view`() {
+        library().installOk(pa().archiveSource())
+        killAll()
+        val own = engineSettings.readText()
+        assertTrue(engineSettings.delete())
+        val first = library().firstView()
+        assertTrue(engineSettings.isFile, "the engine is given a file that is there")
+        assertEquals(own, engineSettings.readText())
+        assertEquals(engineSettings.absolutePath, first.routing!!.engineConfigFile)
+        assertEquals(1, first.generation)
+        assertEquals(emptyList<PackIssue>(), first.issues)
+    }
+
+    @Test
+    fun `while a change of the road file cannot be finished the settings stay as they are`() {
+        library().installOk(pa().archiveSource())
+        killAll()
+        val own = settingsOfAnotherApp()
+        val other = engineSettings.readText()
+        val marker = File(File(routing, "pending").apply { mkdirs() }, "COMMIT").apply { writeText("not json") }
+        val lib = restart()
+        assertEquals(other, engineSettings.readText(), "left to the pending change")
+        assertEquals("not json", marker.readText())
+        assertTrue(set(lib).issues.any { it.reason.startsWith("a change of the route planner's files could not be finished") }, set(lib).issues.toString())
+        assertTrue(marker.delete())
+        restart()
+        assertEquals(own, engineSettings.readText())
+    }
+
+    @Test
+    fun `while held the settings stay as they are, at the release they are written and the engine opens anew`() {
+        val lib = library()
+        lib.installOk(pa().archiveSource())
+        val before = set(lib)
+        val hold = lib.holdChanges("Not while guiding")!!
+        val own = settingsOfAnotherApp()
+        val other = engineSettings.readText()
+        runBlocking { lib.refresh() }
+        assertEquals(other, engineSettings.readText(), "no file changes under a trip")
+        assertEquals(before.generation, set(lib).generation)
+        hold.close()
+        val after = runBlocking { withTimeout(30_000) { lib.installed.first { it.generation > before.generation } } }
+        assertEquals(own, engineSettings.readText())
+        assertEquals(before.generation + 1, after.generation, "an engine is opened once per generation")
+        assertEquals(before.routing, after.routing)
+    }
+
+    @Test
+    fun `settings that cannot be written stop no scan, are listed as an issue and are written later`() {
+        library().installOk(pa().archiveSource())
+        killAll()
+        val own = settingsOfAnotherApp()
+        val other = engineSettings.readText()
+        // a folder where the new file would be written first: the storage refuses the write
+        val inTheWay = File(routing, "valhalla.json.tmp").apply { mkdirs() }
+        val lib = restart()
+        assertEquals(other, engineSettings.readText(), "the old file is whole")
+        assertEquals(listOf("PA"), set(lib).routing!!.states, "the roads are still used")
+        val issue = PackIssue("routing", "the route planner does not have the settings of this version of Beamline")
+        assertEquals(listOf(issue), set(lib).issues)
+        // the next change of the road file brings the right settings, and the issue goes with it
+        lib.installOk(oh().archiveSource())
+        assertEquals(own, engineSettings.readText())
+        assertEquals(emptyList<PackIssue>(), set(lib).issues)
+        // so does the next scan once the storage takes the write, also when the file is gone altogether
+        assertTrue(engineSettings.delete())
+        runBlocking { lib.refresh() }
+        assertEquals(listOf(issue), set(lib).issues)
+        assertTrue(inTheWay.delete())
+        runBlocking { lib.refresh() }
+        assertEquals(own, engineSettings.readText())
         assertEquals(emptyList<PackIssue>(), set(lib).issues)
     }
 }

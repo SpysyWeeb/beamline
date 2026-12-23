@@ -154,8 +154,9 @@ data class UninstallReport(val uninstalled: Set<String>, val tilesRemoved: Int, 
  *    leaves the state out, [unreadable] names it, and the next change rewrites the set without it.
  *
  * Device folder: routing.tar, device.json (layout and engine version), packs/<state>.json (the
- * installed manifests) and valhalla.json (the engine config with the absolute tar path). Reopen the
- * engine after a change: an engine opened before keeps routing on the old file.
+ * installed manifests) and valhalla.json (the engine config with the absolute tar path; after an app
+ * update [renewEngineConfig] brings it up to date). Reopen the engine after a change: an engine
+ * opened before keeps routing on the old file.
  *
  * Crash safety (beyond packs.py, which writes the manifests after the swap): a change first writes
  * routing.tar.new and stages its manifests and device files in pending/, then writes
@@ -180,6 +181,9 @@ class RoutingPackManager(
     val engineConfigFile = File(deviceDir, "valhalla.json")
     private val pendingDir = File(deviceDir, "pending")
     private val commitFile = File(pendingDir, "COMMIT")
+
+    /** What this version of the app writes into [engineConfigFile]. */
+    private val engineConfigText by lazy { EngineConfig.build(tileSet.absolutePath).toString() }
 
     /** Test hook, called at "tileset-written", "committed" and "tileset-swapped"; a test throws to simulate a kill. */
     internal var faultHook: (String) -> Unit = {}
@@ -236,6 +240,27 @@ class RoutingPackManager(
             Recovery.ROLLED_BACK
         }
         else -> Recovery.NOTHING_PENDING
+    }
+
+    /**
+     * True when a state is installed and [engineConfigFile] is not what this version of the app writes: after an app update
+     * it is from the last install or removal, after damaged storage it may be cut short or gone. False without a state (no
+     * file then), and while a change waits for [recover], which may bring a file of its own. Changes nothing.
+     */
+    fun engineConfigOutdated(): Boolean = !hasPendingChange() && stateFiles().isNotEmpty() &&
+        runCatching { engineConfigFile.readText(Charsets.UTF_8) }.getOrNull() != engineConfigText
+
+    /**
+     * Replaces an [engineConfigOutdated] file: the new one is written beside it and renamed into place, so a kill leaves the
+     * old one or the new one. True when it did; an engine opened before keeps its old settings until it is reopened.
+     */
+    fun renewEngineConfig(): Boolean {
+        if (!engineConfigOutdated()) return false
+        val new = File(deviceDir, "${engineConfigFile.name}.tmp")
+        writeSynced(new, engineConfigText)
+        move(new, engineConfigFile)
+        syncDir(deviceDir)
+        return true
     }
 
     /** Which points lie on installed tiles (for the planner's "outside the installed maps"). */
@@ -366,7 +391,7 @@ class RoutingPackManager(
         for ((st, text) in staged) writeSynced(File(stagedPacks, "$st.json"), text)
         if (!removeTileSet) {
             writeSynced(File(pendingDir, deviceFile.name), deviceJson())
-            writeSynced(File(pendingDir, engineConfigFile.name), EngineConfig.build(tileSet.absolutePath).toString())
+            writeSynced(File(pendingDir, engineConfigFile.name), engineConfigText)
         }
         val marker = File(pendingDir, "COMMIT.tmp")
         writeSynced(marker, buildJsonObject {
