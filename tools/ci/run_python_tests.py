@@ -61,6 +61,7 @@ TESTS = {
     "packbuilder/search/tests/test_lines.py": "",
     "packbuilder/search/tests/test_meta_bbox.py": "",
     "packbuilder/search/tests/test_no_county.py": "numpy shapely",
+    "packbuilder/search/tests/test_route_names.py": "numpy shapely",
     "packbuilder/search/tests/test_saved_places.py": "",
     "packbuilder/search/tests/test_signals.py": "",
     "packbuilder/search/tests/test_state_table.py": "",

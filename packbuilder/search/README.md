@@ -73,7 +73,7 @@ The query engine, the CLI and the tests use only the Python standard library
 
 | Table | Contents |
 |---|---|
-| `entry` | one row per searchable thing: `kind` 1 place / 2 street / 3 POI, display `name`, `name_key`, `alt_keys` (`|`-separated; a leading `~` marks a derived key such as a street without its leading directional, or `route 30` / `state route 8` for a US / PA route ref), `type` (place type, road class, primary category, or `key=value` of the main OSM tag for a POI in no category), representative `lat`/`lon` (POI areas: centroid), `importance` 0..1, `muni_id` / `county_id` (entry ids of the containing municipality and county), `brand_id`, precomputed `subtitle` (first value of OSM `;` lists) |
+| `entry` | one row per searchable thing: `kind` 1 place / 2 street / 3 POI, display `name`, `name_key`, `alt_keys` (`|`-separated; a leading `~` marks a derived key such as a street without its leading directional, or the other spellings of a road number, see "Streets" below), `type` (place type, road class, primary category, or `key=value` of the main OSM tag for a POI in no category), representative `lat`/`lon` (POI areas: centroid), `importance` 0..1, `muni_id` / `county_id` (entry ids of the containing municipality and county), `brand_id`, precomputed `subtitle` (first value of OSM `;` lists) |
 | `place`, `street`, `poi` | per-kind details (OSM ids, population, way count and length, `street.addr_key` = the addresses track's street key of the name, brand / brand:wikidata / operator / opening_hours / phone / website / raw addr:* tags, all categories) |
 | `street_line` | the line of a street entry: `entry_id`, `line` (the blob of `lines.py`: the street's ways in its municipality, simplified to about 4 m, as varint steps of 1e-5 degree). The query engine reads it for a street's distance (the nearest point of the line), for where two streets meet ("state st and 12th") and for the street at a point (`near_street`); rules in `ranking.json` `crossing` and `near_street`; `tests/test_lines.py` |
 | `signal` | every traffic light (`highway=traffic_signals` node): `cell`, `lat`, `lon`; `cell = (floor(lat*100)+9000)*40000 + floor(lon*100)+18000`, a square of 0.01 degree (`signals.py`). Not searched: the app's guidance reads the cells along a route and shows a light at the junctions that have one (docs/next-round.md item 36) |
@@ -141,6 +141,14 @@ vertex of its longest piece). The street keeps its municipality and county, and
 gets extra context candidates (nearby populated places, postal cities and ZIPs
 seen on addresses with that street name in that municipality) instead of one
 hard-assigned city.
+
+A numbered road is also found by the other spellings of its number (derived
+keys, `route_aliases` in `build.py`): US 30 by `route 30`, the state's own road
+8 ("PA 8", "MD 8", Ohio's "SR 8") by `route 8`, `state route 8` and the postal
+code with the number. Interstates and county roads have no other spelling, nor
+have the state roads of Colorado, Montana and Nebraska: the keys write those
+codes as the words county, mount and northeast. Unit tests:
+`tests/test_route_names.py`.
 
 ### Features in no county and no municipality
 

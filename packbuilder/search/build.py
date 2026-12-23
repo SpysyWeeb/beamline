@@ -365,9 +365,24 @@ def close_gaps(lines, allowed):
     return (None if poly.is_empty else poly), added
 
 
-ROUTE_KEY_RE = re.compile(r"^(us|pa) (\d+[a-z]?)$")
-# derived street keys for refs, so 'route 30' finds US 30 and 'route 8' / 'state route 8' find PA 8
-ROUTE_ALIASES = {"us": ["route"], "pa": ["route", "state route"]}
+ROUTE_KEY_RE = re.compile(r"(.+) (\d+[a-z]?)")
+# What the key of a state road has before the number, for a state whose map data does not write its own roads
+# with the postal code ("PA 8", "MD 2"): Ohio's are "SR 8", key 'state route 8'.
+STATE_ROAD_PREFIXES = {"OH": ["state route"]}
+
+
+def route_aliases(abbr: str) -> dict:
+    """Derived street keys for the numbered roads of the state with the postal code abbr: per words before the
+    number, the words that find the road as well. 'route 30' finds US 30; 'route 8', 'state route 8' and
+    'pa 8' find Pennsylvania's road 8. A postal code that the search keys write as an everyday word ("CO 7" is
+    'county 7') is not used, as that word says something else: such a state's roads get no other words."""
+    import normalize
+    code = [abbr.lower()] if normalize.key(f"{abbr} 1") == f"{abbr.lower()} 1" else []
+    words = ["route", "state route"] + code
+    return {"us": ["route"],
+            **{own: [w for w in words if w != own] for own in STATE_ROAD_PREFIXES.get(abbr, []) + code}}
+
+
 POSSESSIVE_RE = re.compile(r"['’]s$", re.I)
 # 'Beach no.1' -> key 'beach no 1', also found as 'beach 1' (derived key) ('No. 6', 'no 6')
 NUMBER_NO_RE = re.compile(r"\bno (\d+)\b")
@@ -1147,6 +1162,7 @@ def step_index(state: str, force: bool, fts_detail: str = "none", fts_prefix: st
 
     # ---------------- FTS text, vocabulary ----------------
     vocab = collections.Counter()
+    aliases = route_aliases(cfg["abbr"])
     for e in entries:
         keys = []
         if e.get("unnamed"):
@@ -1164,9 +1180,9 @@ def step_index(state: str, force: bool, fts_detail: str = "none", fts_prefix: st
                     k2 = "~" + " ".join(kt[1:])   # '~' marks a derived key (tier exact_alt)
                     if k2 not in keys:
                         keys.append(k2)
-                m_ = ROUTE_KEY_RE.match(k)
+                m_ = ROUTE_KEY_RE.fullmatch(k)
                 if m_:
-                    for word in ROUTE_ALIASES[m_.group(1)]:
+                    for word in aliases.get(m_.group(1), ()):
                         k2 = f"~{word} {m_.group(2)}"
                         if k2 not in keys:
                             keys.append(k2)
