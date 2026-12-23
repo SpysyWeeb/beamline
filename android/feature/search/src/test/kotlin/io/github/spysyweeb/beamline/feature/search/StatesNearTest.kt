@@ -1,6 +1,7 @@
 package io.github.spysyweeb.beamline.feature.search
 
 import io.github.spysyweeb.beamline.api.data.InstalledSet
+import io.github.spysyweeb.beamline.api.model.Bounds
 import io.github.spysyweeb.beamline.api.model.GeoPoint
 import io.github.spysyweeb.beamline.search.RecentPlaces
 import io.github.spysyweeb.beamline.search.SearchHub
@@ -99,5 +100,36 @@ class StatesNearTest {
         assertFalse(hub.hasSearchData(set, SearchFeatureTest.ZOO))
         assertEquals(listOf("Pennsylvania"), hub.unusable(set))
         assertEquals(0, opened)
+    }
+
+
+    /** The real searcher between the screen and the packs hands the place on: the state there is the first one opened. */
+    @Test
+    fun theSearcherPassesThePlaceToTheHub() {
+        val here = SearchFeatureTest.pa()
+        val far = here.copy(packId = "us-far", bounds = Bounds(-100.0, 30.0, -99.0, 31.0))   // before "us-pa" when no place is given
+        val set = InstalledSet(7, true, listOf(far, here), null)
+        val asks = mapOf<String, (HubSearcher) -> Unit>(
+            "prepare" to { it.prepare(set, SearchFeatureTest.ZOO) }, "hasSearchData" to { it.hasSearchData(set, SearchFeatureTest.ZOO) })
+        for ((name, ask) in asks) {
+            val opened = ArrayList<String>()
+            ask(HubSearcher { SearchHub(expectedFingerprint = null, opener = { opened += it.packId; throw IllegalStateException("busy") }, warmUp = false) })
+            assertEquals("us-pa", opened.first(), name)
+        }
+    }
+
+    /** "Search this area" asks about the states around the map's centre, not every one. */
+    @Test
+    fun searchThisAreaAsksAroundTheMapsCentre() {
+        asked.fake.answers = { listOf(1L, 2L).map { SearchFeatureTest.row(it, "Example $it", SearchFeatureTest.ZOO) } }   // two: one alone opens the place
+        f.open(SearchMode.GO_TO, SearchFeatureTest.gps)
+        f.onEvent(SearchEvent.QueryChanged("example"))
+        settle()
+        f.onEvent(SearchEvent.Submit)
+        settle()
+        asked.checked.clear()
+        scope.launch { f.searchArea(SearchFeatureTest.PITTSBURGH, Bounds(-80.1, 40.3, -79.9, 40.6)) }
+        settle()
+        assertEquals(listOf<GeoPoint?>(SearchFeatureTest.PITTSBURGH), asked.checked)
     }
 }

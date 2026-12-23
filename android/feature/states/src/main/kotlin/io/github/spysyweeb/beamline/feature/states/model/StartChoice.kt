@@ -21,7 +21,7 @@ internal sealed interface StartChoice {
 /**
  * Whether an update of [pack] brings house numbers: when the state has them, and when their file is damaged. The
  * pack then has no usable file although the driver did not leave it out, and the installer names the state's folder
- * among the issues of [installed]. A pack built without house numbers has no issue: its update leaves them out.
+ * among the issues of [installed]. A pack built without house numbers and without damage has no issue: its update leaves them out.
  */
 internal fun keepsHouseNumbers(pack: PackInfo, installed: InstalledSet): Boolean =
     pack.addressesFile != null || (!pack.addressesSkipped && installed.issues.any { it.folder == File(pack.folder).name })
