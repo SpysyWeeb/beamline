@@ -96,9 +96,10 @@ data class PresetDefault(val routeType: String, val options: Set<String>)
  * presets.json "sheet" ([io.github.spysyweeb.beamline.routing.planner.RoutePlanner.planSheet]): the route sheet's
  * cards come from one set of routes, the candidate pool of the route type [setOf] (Simpler, which picks from it by
  * its own rule); the card of the type [leastTime] (Fastest) is the quickest route of that set. [avoidLimits]: the
- * metres of an avoided road that need no reason, for a road without a fallback_when limit ([PresetSet.sheetLimits]).
+ * metres of an avoided road that need no reason, for a road without a fallback_when limit ([PresetSet.sheetLimits]);
+ * [avoidOverM]: how much more of a road that cannot be avoided a card may use ([PresetSet.sheetBound]).
  */
-data class SheetRule(val setOf: String, val leastTime: String, val avoidLimits: Map<RoadFlag, Double>)
+data class SheetRule(val setOf: String, val leastTime: String, val avoidLimits: Map<RoadFlag, Double>, val avoidOverM: Double)
 
 /** App-side result checks from presets.json "checks". */
 data class ResultChecks(val warnIfEndpointGapMOver: Double)
@@ -190,6 +191,14 @@ class PresetSet(
         (sheet!!.avoidLimits + pool.fallbackWhen).filterKeys { it in pool.avoids }
 
     /**
+     * route_lib.sheet_bound: the metres of an avoided road a card of the route sheet may use beside a route that uses
+     * [usedM] of it: the road's limit [limitM]; or, when that route is over it (the road cannot be avoided), the
+     * [sheet]'s [SheetRule.avoidOverM] more than it uses. The metre and the half metre are for rounding, no tolerance:
+     * the engine's lengths are whole metres, so with 250 m a route with 250 m more is allowed and one with 251 m is not.
+     */
+    fun sheetBound(limitM: Double, usedM: Double): Double = if (usedM > limitM) usedM + sheet!!.avoidOverM + 0.5 else limitM + 1.0
+
+    /**
      * A preset by name: a route type ("simpler"), a type with options joined by "+"
      * ("fastest+avoid_tolls"), or one of the two option ids of format 1 alone ("avoid_highways"),
      * which means the default type with that option. For callers that name a plan by one string
@@ -242,7 +251,8 @@ class PresetSet(
                 requiresConfig = root["requires_config"]?.jsonObject ?: emptyMap(),
                 valhallaVersion = root["valhalla_version"]!!.jsonPrimitive.content,
                 everyRequest = EveryRequest.parse(root["every_request"]?.jsonObject ?: error("presets.json: every_request missing")),
-                sheet = SheetRule(sheet!!.str("set_of")!!, sheet.str("least_time")!!, fallbackWhenOf(sheet, "avoid_limits")),
+                sheet = SheetRule(sheet!!.str("set_of")!!, sheet.str("least_time")!!, fallbackWhenOf(sheet, "avoid_limits"),
+                    kmOf(sheet["avoid_over_km"])!! * 1000.0),
             )
             // every composition is valid for Valhalla 3.9.1 (route_lib.validate_preset_file does the same)
             val ids2 = options.map { it.id }
@@ -281,20 +291,20 @@ class PresetSet(
         /**
          * route_lib.validate_sheet: set_of names the offered route type whose pool is the route sheet's set of routes,
          * least_time the offered type that is the quickest of them; no other type may be offered, for it would have no card;
-         * avoid_limits ([SheetRule.avoidLimits]) holds numbers of km.
+         * avoid_limits ([SheetRule.avoidLimits]) holds numbers of km and avoid_over_km ([SheetRule.avoidOverM]) is one.
          */
         private fun sheetProblems(sheet: JsonObject?, types: List<RouteType>): List<String> {
             if (sheet.isNullOrEmpty()) return listOf("sheet: missing")
             val offered = types.filter { it.offered }.associateBy { it.id }
             val limits = sheet["avoid_limits"]?.jsonObject.orEmpty().mapNotNull { (k, v) ->
-                val km = (v as? JsonPrimitive)?.takeIf { !it.isString }?.doubleOrNull
                 when {
                     RoadFlag.entries.none { "${it.key}_km_over" == k } -> "sheet.avoid_limits: unknown condition $k"
-                    km == null || km < 0 -> "sheet.avoid_limits: $k must be a number of km >= 0"
+                    kmOf(v) == null -> "sheet.avoid_limits: $k must be a number of km >= 0"
                     else -> null
                 }
             }
-            val errs = limits + listOf("set_of" to true, "least_time" to false).mapNotNull { (key, selects) ->
+            val over = if (kmOf(sheet["avoid_over_km"]) == null) listOf("sheet.avoid_over_km must be a number of km >= 0") else emptyList()
+            val errs = limits + over + listOf("set_of" to true, "least_time" to false).mapNotNull { (key, selects) ->
                 val id = sheet.str(key)
                 val type = offered[id]
                 when {
@@ -307,6 +317,9 @@ class PresetSet(
                 (offered.keys - setOf(sheet.str("set_of"), sheet.str("least_time"))).map { "sheet: the offered route type $it is neither set_of nor least_time" }
             }
         }
+
+        /** A number of km >= 0 of the sheet block, else null. */
+        private fun kmOf(v: JsonElement?): Double? = (v as? JsonPrimitive)?.takeIf { !it.isString }?.doubleOrNull?.takeIf { it >= 0 }
 
         private fun JsonObject.str(k: String) = this[k]?.jsonPrimitive?.content
 

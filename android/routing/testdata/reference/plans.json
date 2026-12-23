@@ -7731,6 +7731,70 @@
      -75.844894
     ]
    }
+  }, 
+  "i80_start_sharon": {
+   "stops": [
+    {
+     "lat": 41.180677, 
+     "lon": -80.492403, 
+     "heading": 270, 
+     "radius": 60
+    }, 
+    {
+     "lat": 41.233, 
+     "lon": -80.4932
+    }
+   ], 
+   "note": "a trip that starts on I-80 heading west with Avoid highways: the sheet's Fastest is 334 s quicker than the trip's own avoid route for 9 m more of the motorway (up to 250 m more are allowed)", 
+   "fastest/highways": {
+    "time_s": 1064.5, 
+    "length_km": 19.844, 
+    "legs": 1, 
+    "maneuvers": 7, 
+    "maneuvers_total": 9, 
+    "highway_km": 6.67, 
+    "toll_km": 0, 
+    "endpoint_gap_m": [
+     33, 
+     3
+    ], 
+    "ok": true, 
+    "used_fallback": true, 
+    "real_turns": 2, 
+    "has_toll": false, 
+    "has_highway": true, 
+    "fallback_reason": "highway km 6.7 > 0.5", 
+    "tie_check": "kept", 
+    "end": "near", 
+    "end_point": [
+     41.233023, 
+     -80.4932
+    ]
+   }, 
+   "simpler/highways": {
+    "time_s": 769.8, 
+    "length_km": 17.196, 
+    "legs": 1, 
+    "maneuvers": 7, 
+    "maneuvers_total": 9, 
+    "highway_km": 6.68, 
+    "toll_km": 0, 
+    "endpoint_gap_m": [
+     33, 
+     3
+    ], 
+    "ok": true, 
+    "candidates_considered": 5, 
+    "real_turns": 2, 
+    "has_toll": false, 
+    "has_highway": true, 
+    "tie_check": "kept", 
+    "end": "near", 
+    "end_point": [
+     41.233023, 
+     -80.4932
+    ]
+   }
   }
  }, 
  "meta": {
@@ -7743,8 +7807,8 @@
    "oh", 
    "pa"
   ], 
-  "requests": 2428, 
-  "new_distinct_requests": 652
+  "requests": 2459, 
+  "new_distinct_requests": 663
  }, 
  "sheet": {
   "plans": {
@@ -13002,6 +13066,58 @@
      }, 
      "one_card": true, 
      "set_size": 6
+    }
+   }, 
+   "i80_start_sharon": {
+    "highways": {
+     "fastest": {
+      "time_s": 730.7, 
+      "length_km": 17.084, 
+      "legs": 1, 
+      "maneuvers": 8, 
+      "maneuvers_total": 10, 
+      "highway_km": 6.68, 
+      "toll_km": 0, 
+      "endpoint_gap_m": [
+       33, 
+       3
+      ], 
+      "ok": true, 
+      "real_turns": 3, 
+      "has_toll": false, 
+      "has_highway": true, 
+      "tie_check": "kept", 
+      "end": "near", 
+      "end_point": [
+       41.233023, 
+       -80.4932
+      ]
+     }, 
+     "simpler": {
+      "time_s": 769.8, 
+      "length_km": 17.196, 
+      "legs": 1, 
+      "maneuvers": 7, 
+      "maneuvers_total": 9, 
+      "highway_km": 6.68, 
+      "toll_km": 0, 
+      "endpoint_gap_m": [
+       33, 
+       3
+      ], 
+      "ok": true, 
+      "real_turns": 2, 
+      "has_toll": false, 
+      "has_highway": true, 
+      "tie_check": "kept", 
+      "end": "near", 
+      "end_point": [
+       41.233023, 
+       -80.4932
+      ]
+     }, 
+     "one_card": false, 
+     "set_size": 9
     }
    }
   }

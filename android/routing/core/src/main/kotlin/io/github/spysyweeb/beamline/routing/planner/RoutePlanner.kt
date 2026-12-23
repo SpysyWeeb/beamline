@@ -197,9 +197,9 @@ class RoutePlanner(
      * Options: when no request of the pool finds a route, or its quickest route uses more of an avoided road than
      * `fallback_when` allows, the fallback pool is asked too and the set is the routes of both ([SheetResult.Ok.setSize]
      * does not count a fallback route the set already holds, [isTwin]). A trip that starts, stops or ends on an avoided road can only be
-     * given routes that use it. So of each avoided road Fastest uses no more than the road's limit
-     * ([PresetSet.sheetLimits]) or than the trip's own route, whichever is more, and Simpler no more than the limit or
-     * than Fastest (each within 1 m). The own route is the one the leastTime type alone gives: the main route of the
+     * given routes that use it. So of each avoided road Fastest keeps to the road's limit ([PresetSet.sheetLimits]) or,
+     * when the trip's own route is over it, to avoid_over_km more than that route uses, and Simpler the same beside Fastest
+     * ([PresetSet.sheetBound]). The own route is the one the leastTime type alone gives: the main route of the
      * pool's first request, or of the fallback pool's when that is asked and uses less. A card whose route a fallback
      * request gave says so ([PlanResult.Ok.usedFallback], [PlanResult.Ok.noRouteFallback]).
      *
@@ -233,8 +233,8 @@ class RoutePlanner(
         val size = set.withIndex().count { (i, o) -> i < first.members.size || set.take(i).none { isTwin(it, o) } }
         val limits = presets.sheetLimits(preset)
 
-        /** The routes of the set that use no more of each avoided road than its limit or than [m]. */
-        fun like(m: Member) = set.filter { o -> limits.all { (flag, limitM) -> o.route.flaggedM(flag) <= maxOf(limitM, m.route.flaggedM(flag)) + 1.0 } }
+        /** The routes of the set that use no more of each avoided road than a card may beside [m]. */
+        fun like(m: Member) = set.filter { o -> limits.all { (flag, limitM) -> o.route.flaggedM(flag) <= presets.sheetBound(limitM, m.route.flaggedM(flag)) } }
         val fastest = like(own).quickest(preset)!!
         val limitS = poolLimitS(fastest.route.timeS, preset)
         val pick = like(fastest).filter { it.route.timeS <= limitS }.minWith(compareBy({ poolCount(it.route, preset) }, { it.route.timeS }))

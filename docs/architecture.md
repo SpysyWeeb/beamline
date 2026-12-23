@@ -3033,7 +3033,7 @@ Kotlin planner change together):
   "requires_config": {"service_limits.allow_hard_exclusions": true, "service_limits.max_alternates": 2},
   "checks": {"warn_if_endpoint_gap_m_over": 1000},
   "default": {"route_type": "fastest", "options": []},
-  "sheet": {"set_of": "simpler", "least_time": "fastest", "avoid_limits": {"toll_km_over": 0}},
+  "sheet": {"set_of": "simpler", "least_time": "fastest", "avoid_limits": {"toll_km_over": 0}, "avoid_over_km": 0.25},
   "route_types": [
     {"id": "fastest",  "label": "Fastest",  "offered": true,  "costing": "auto", "costing_options": {}},
     {"id": "simpler",  "label": "Simpler",  "offered": true,  "costing": "auto", "select": "min_turns",
@@ -3098,8 +3098,9 @@ when it has fewer real turns than Fastest; else there is one card with both name
 of the type's select rule (`route_lib.pool_count`, `RoutePlanner.poolCount`). A card that is the main
 route of its request is guided with that request without `alternates`; an alternate keeps its request
 and its index. When the set stays empty the sheet has no card and one problem (P4). Both planners
-refuse a presets.json without the block, with an offered type that is neither of the two, or with an
-option whose road has neither a `fallback_when` limit nor one in `sheet.avoid_limits`.
+refuse a presets.json without the block, with an offered type that is neither of the two, with an
+option whose road has neither a `fallback_when` limit nor one in `sheet.avoid_limits`, or without a
+number of kilometres in `sheet.avoid_over_km`.
 
 *The sheet with an option.* When no request of the pool finds a route, the pool with the fallback
 options is the set, and each card carries the no-route warning ("Composition" 6). When the pool's
@@ -3108,15 +3109,18 @@ too and the set is the routes of both; no card carries that warning then, only i
 "Tolls" as usual. A route both pools give counts once in the set's size, but each answer's own turns
 and kilometres of the avoided road are read when the cards are picked (the engine may tell one line in
 other words). A trip that starts, stops or ends on an avoided road can only be given routes that use
-it, so each card has a bound for each avoided road: Fastest uses no more of it than the road's limit
-or than the trip's own route, whichever is more, and Simpler no more than the limit or than Fastest,
-whichever is more (each within 1 m). The limit is the option's `fallback_when` (0.5 km of motorway),
-or `sheet.avoid_limits` for a road without one (0 km of toll road; going over it asks no fallback
-pool). The trip's own route is the main route of the pool's first request, the one the Fastest type
-alone gives; or that of the fallback pool, when the pool finds no route, or when the fallback pool is
-asked, the first one's own is over a `fallback_when` limit and the fallback pool's uses less of that
-road. (In rare cases the engine answers the pool's first request, which asks for alternates too, by
-another main route than the Fastest type's own request.) A quicker route over the bound is on no card.
+it, so each card has a bound for each avoided road (`route_lib.sheet_bound`, `PresetSet.sheetBound`).
+Fastest is held against the trip's own route, and Simpler against Fastest. When the route a card is
+held against keeps within the road's limit, the card does too (within 1 m, for rounding). When that
+route is over the limit, the road cannot be avoided, and the card may use up to 250 m more of it than
+that route (`sheet.avoid_over_km`): otherwise a much quicker route is left out to save a few metres.
+The limit is the option's `fallback_when` (0.5 km of motorway), or `sheet.avoid_limits` for a road
+without one (0 km of toll road; going over it asks no fallback pool). The trip's own route is the
+main route of the pool's first request, the one the Fastest type alone gives; or that of the
+fallback pool, when the pool finds no route, or when the fallback pool is asked, the first one's own
+is over a `fallback_when` limit and the fallback pool's uses less of that road. (In rare cases the
+engine answers the pool's first request, which asks for alternates too, by another main route than
+the Fastest type's own request.) A quicker route over the bound is on no card.
 
 *Who asks this plan.* The sheet; the time on the Directions button; and, before guidance, the look at
 a stop (C8). The last two read the card of one type from it (`SessionCore.cardOf`, which the sheet's

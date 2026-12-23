@@ -211,20 +211,21 @@ for those modules and remove the stand-ins afterwards. `test_routing.py` needs t
   guidance instruction but the start and the arrival. When no request of
   the pool finds a route, or when its quickest route uses more of an avoided
   road than `fallback_when` allows, the fallback pool is asked too and the
-  set is the routes of both. Of each avoided road Fastest uses no more than
-  the road's limit or than the trip's own route, whichever is more, and
-  Simpler no more than the limit or than Fastest (each within 1 m). The
-  own route is the main route of the pool's first request, as the
-  `least_time` type alone gives it, or of the fallback pool's when the pool
-  finds none, or when the fallback pool is asked, the first one is over a
-  `fallback_when` limit and the fallback pool's uses less. The limit is the
-  option's `fallback_when`, or `avoid_limits` (km; `toll_km_over`: 0) for a
-  road without one; going over an `avoid_limits` value asks no other
-  request. So a trip that starts, stops or ends on an avoided road gets no
-  card with a route over that bound, even when such a route is quicker.
-  `route_lib.validate_preset_file` requires the block, and refuses an
-  offered type that is neither of the two and an option whose road has no
-  limit.
+  set is the routes of both. Each card has a bound for each avoided road
+  (`route_lib.sheet_bound`): Fastest is held against the trip's own route,
+  Simpler against Fastest. When that route keeps within the road's limit, the
+  card does too (within 1 m, for rounding); when it is over the limit, the
+  card may use up to `avoid_over_km` (0.25 km) more than it. The own route is
+  the main route of the pool's first request, as the `least_time` type alone
+  gives it, or of the fallback pool's when the pool finds none, or when the
+  fallback pool is asked, the first one is over a `fallback_when` limit and
+  the fallback pool's uses less. The limit is the option's `fallback_when`, or
+  `avoid_limits` (km; `toll_km_over`: 0) for a road without one; going over an
+  `avoid_limits` value asks no other request. So a trip that starts, stops or
+  ends on an avoided road gets no card with a route over that bound, even when
+  such a route is quicker. `route_lib.validate_preset_file` requires the
+  block, and refuses an offered type that is neither of the two, an option
+  whose road has no limit and a block without `avoid_over_km`.
 - `device_config.json`: engine settings for the device (matrix limits, no
   admin/timezone databases, single thread).
 - `trips.json`: test places, the 21 fixed trips, the six border-crossing test

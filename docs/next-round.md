@@ -1692,13 +1692,16 @@ not break across two lines in the banner; the results view shows at most the 20 
     on the Fastest card on 24 (37).
     *Built, not released:* one plan gives both cards and they appear together (`docs/architecture.md`
     2.11 "The route sheet", rule P2); Simpler counts real turns and is a card of its own only when it
-    saves at least one; on a trip that starts, stops or ends on a road the driver avoids, no card uses
-    more of that road than the trip's own avoid route does or the road's limit allows, even when a
-    quicker one would; the time on Directions is that of the card that will stand selected, and the
-    look at a stop before the drive compares like with like; on legs over 150 km the traffic lights
-    after the first 150 km stand at their own junctions (before, on 4 of 40 long public trips, 18 of
-    40 with Avoid highways, some stood too far on or twice, and "At the light" was missing or wrong at
-    some turns). The routes gauge counts the names (`docs/route-gauge.md`).
+    saves at least one; on a trip that starts, stops or ends on a road the driver avoids, Fastest uses
+    at most 250 m more of that road than the trip's own avoid route does, and Simpler at most 250 m
+    more than Fastest, even when a quicker route would use more (the 250 m: the owner's decision of
+    2026-12-22; with none, a much quicker route was left out to save a few metres); a road that can be
+    kept within its limit stays within it; the time on Directions is that of the card that will
+    stand selected, and the look at a stop before the drive compares like with like; on legs over
+    150 km the traffic lights after the first 150 km stand at their own junctions (before, on 4 of
+    40 long public trips, 18 of 40 with Avoid highways, some stood too far on or twice, and "At the
+    light" was missing or wrong at some turns). The routes gauge counts the names
+    (`docs/route-gauge.md`).
     *Left as it is:* a new route during the drive is planned with the trip's type alone, so it can be
     slower than the card's.
     *Not checked yet:* a real phone (the time until the cards show, a long trip).

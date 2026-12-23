@@ -146,10 +146,12 @@ that moved. A run with an engine records both with `plans`.
 `RoutePlanner.planSheet` plans the route sheet's two cards from one set of routes (`presets.json` `sheet`;
 `route_lib.run_sheet`). Simpler counts real turns (`select` `min_turns`, `Route.realTurnCount`; the rule
 `min_maneuvers`, `Route.turnCount`, stays valid). With an option each card has a bound for the avoided road
-(`PresetSet.sheetLimits`: the option's `fallback_when`, else `sheet` `avoid_limits`; `docs/architecture.md` 2.11
-"The route sheet"). `goOn` ends a plan between two engine calls once its caller no longer wants it.
+(`PresetSet.sheetBound`: the road's limit, or, beside a route that is over it already, `sheet` `avoid_over_km` more than
+that route uses; `PresetSet.sheetLimits`: the option's `fallback_when`, else `sheet` `avoid_limits`;
+`docs/architecture.md` 2.11 "The route sheet"). `goOn` ends a plan between two engine calls once its caller no longer
+wants it.
 `PlansReferenceTest` compares both planners on the 21 trips x 4 option sets and the cases that run both types,
-among them a start on a motorway with Avoid highways and an end on a toll road with Avoid tolls.
+among them two starts on a motorway with Avoid highways and an end on a toll road with Avoid tolls.
 
 ## On a device
 

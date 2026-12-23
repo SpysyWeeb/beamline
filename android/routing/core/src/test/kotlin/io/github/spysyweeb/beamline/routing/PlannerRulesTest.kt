@@ -583,9 +583,9 @@ class PlannerRulesTest {
     }
 
     @Test
-    fun `Simpler may use the avoided road up to the limit or Fastest's own length, and a metre`() {
+    fun `Simpler may use the avoided road up to the limit, or 250 m more than a Fastest beyond it`() {
         val fives = arrayOf(5.0 to "highway")
-        for ((own, km, one) in listOf(Triple(emptyArray(), 0.5009, false), Triple(emptyArray(), 0.5011, true), Triple(fives, 5.0009, false), Triple(fives, 5.0011, true))) {
+        for ((own, km, one) in listOf(Triple(emptyArray(), 0.5009, false), Triple(emptyArray(), 0.5011, true), Triple(fives, 5.25, false), Triple(fives, 5.251, true))) {
             val s = sheet("avoid_highways", answer = pool(way(600, 5, *own), way(610, 1, km to "highway")))
             assertEquals(one, s.oneCard, "$km km; the limit is 0.5 km, Fastest uses ${own.sumOf { it.first }} km")
             assertFalse(s.fastest.usedFallback, "the fallback pool has no less of that road")
@@ -601,7 +601,7 @@ class PlannerRulesTest {
     private fun road(s: SheetResult.Ok, flag: RoadFlag) = listOf(s.fastest, s.simpler).map { Triple(it.route.timeS, it.route.flaggedM(flag), it.usedFallback) }
 
     @Test
-    fun `from a start on an avoided road Fastest uses no more of it than its own route`() {
+    fun `from a start on an avoided road Fastest uses at most 250 m more of it than its own route`() {
         val own = way(900, 4, 0.7 to "highway")
         val quick = way(600, 4, 8.0 to "highway")
         val same = sheet("avoid_highways", answer = sets(pool(own, quick), pool(own, quick)))
@@ -611,10 +611,24 @@ class PlannerRulesTest {
             pool(way(1000, 4, 0.7 to "highway"), way(610, 4, 6.0 to "highway"))))
         assertEquals(List(2) { Triple(1000.0, 700.0, true) }, road(other, RoadFlag.HIGHWAY), "its own route is the fallback's, with less motorway")
         assertEquals(4, other.setSize)
-        for ((km, time) in listOf(0.7009 to 800.0, 0.7011 to 900.0)) {
+        for ((km, time) in listOf(0.95 to 800.0, 0.951 to 900.0)) {
             val s = sheet("avoid_highways", answer = sets(pool(own, quick, way(800, 4, km to "highway")), pool(own)))
-            assertEquals(time, s.fastest.route.timeS, "0.7 km and a metre: $km km")
+            assertEquals(time, s.fastest.route.timeS, "0.7 km and 250 m: $km km")
         }
+    }
+
+    @Test
+    fun `only a road that cannot be avoided gives 250 m`() {
+        fun check(flag: String, own: Double, quick: Double, allowed: Boolean) {
+            val a = way(900, 4, own to flag)
+            val s = sheet("avoid_${flag}s", answer = sets(pool(a, way(600, 4, quick to flag)), pool(a)))
+            assertEquals((if (allowed) 600.0 else 900.0) to true, s.fastest.route.timeS to s.oneCard, "$flag: its own route uses $own km, the quicker one $quick km")
+        }
+        // as doubles 1.757 + 0.25 < 2.007
+        for ((own, quick, allowed) in listOf(Triple(0.4, 0.5009, true), Triple(0.4, 0.5011, false), Triple(0.5, 0.6, false), Triple(1.757, 2.007, true), Triple(1.757, 2.008, false)))
+            check("highway", own, quick, allowed)
+        for ((own, quick, allowed) in listOf(Triple(0.0, 0.0009, true), Triple(0.0, 0.0011, false), Triple(0.0, 0.2, false), Triple(2.0, 2.25, true), Triple(2.0, 2.251, false)))
+            check("toll", own, quick, allowed)
     }
 
     @Test
@@ -651,9 +665,9 @@ class PlannerRulesTest {
     fun `Simpler is measured from that Fastest`() {
         val own = way(1000, 5, 5.0 to "highway")
         val quick = way(600, 5, 8.0 to "highway")
-        for ((time, km, one) in listOf(Triple(980, 0.0, false), Triple(995, 0.0, true), Triple(950, 3.0009, false), Triple(950, 3.0011, true), Triple(950, 5.0, true))) {
+        for ((time, km, one) in listOf(Triple(980, 0.0, false), Triple(995, 0.0, true), Triple(950, 3.25, false), Triple(950, 3.251, true), Triple(950, 5.0, true))) {
             val s = sheet("avoid_highways", answer = sets(pool(own, quick, way(900, 5, 3.0 to "highway"), way(time, 1, km to "highway")), pool(own)))
-            assertEquals(900.0 to one, s.fastest.route.timeS to s.oneCard, "$time s, $km km: at most 10 % over 900 s, not over 600 s, and no more motorway than 3 km")
+            assertEquals(900.0 to one, s.fastest.route.timeS to s.oneCard, "$time s, $km km: at most 10 % over 900 s, not over 600 s, and 250 m more motorway than 3 km")
         }
     }
 

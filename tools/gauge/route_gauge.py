@@ -87,8 +87,8 @@ def behind_quickest_s(actor, fastest: dict, option_ids) -> tuple[float, float]:
     """How much longer the Fastest card's route takes than the quickest route of the set it was allowed to be, and
     than the quickest one left out for an avoided road (each 0 when none is quicker). The set: the members of Simpler's
     pool with the same options and ends and, where the planner asks them too (no route, or the quickest over a
-    fallback_when limit), those of its fallback pool. Allowed: of each avoided road no more than its limit or than the
-    route the plain Fastest request gives, whichever is more, within 1 m."""
+    fallback_when limit), those of its fallback pool. Allowed: of each avoided road no more than a card may use beside
+    the route the plain Fastest request gives (the planner's route_lib.sheet_bound)."""
     pf, ends = presets(), fastest["_ends"]
     pool = R.compose("simpler", option_ids, pf)
     members = R.pool_members(actor, ends, pool, pool["candidates"])
@@ -96,7 +96,7 @@ def behind_quickest_s(actor, fastest: dict, option_ids) -> tuple[float, float]:
     if quickest is None or any(R.flagged_km(quickest, k.split("_km_over")[0]) > km for k, km in pool.get("fallback_when", {}).items()):
         members += R.pool_members(actor, ends, pool, pool.get("fallback_candidates", []))
     plain = R.run_preset_plain(actor, ends, R.compose("fastest", option_ids, pf))
-    bounds = {flag: max(km, R.flagged_km(plain, flag)) + 0.001 for flag, km in R.sheet_limits(pf, pool).items()}
+    bounds = {flag: R.sheet_bound(pf, km, R.flagged_km(plain, flag)) for flag, km in R.sheet_limits(pf, pool).items()}
 
     def behind(routes: list[dict]) -> float:
         first = min((card(m) for m in routes), key=lambda c: c["time_s"], default=fastest)

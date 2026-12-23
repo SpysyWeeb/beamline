@@ -195,16 +195,22 @@ def validate_sheet(sheet: dict | None, types: list[dict]) -> list[str]:
     """Problems with presets.json "sheet" ([run_sheet]): set_of names the offered route type whose pool is the
     route sheet's set of routes, least_time the offered type that is the quickest of them; no other type may
     be offered, for it would have no card. avoid_limits: the km of an avoided road that needs no reason, for a road
-    without a fallback_when limit ([sheet_limits])."""
+    without a fallback_when limit ([sheet_limits]); avoid_over_km: how much more of a road that cannot be avoided a
+    card may use ([sheet_bound])."""
     if not sheet:
         return ["sheet: missing"]
     offered = {t.get("id"): t for t in types if t.get("offered")}
     errs = []
+
+    def is_km(v):
+        return isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0
     for k, v in sheet.get("avoid_limits", {}).items():
         if k not in ("highway_km_over", "toll_km_over"):
             errs.append(f"sheet.avoid_limits: unknown condition {k}")
-        elif isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0:
+        elif not is_km(v):
             errs.append(f"sheet.avoid_limits: {k} must be a number of km >= 0")
+    if not is_km(sheet.get("avoid_over_km")):
+        errs.append("sheet.avoid_over_km must be a number of km >= 0")
     for key, selects in (("set_of", True), ("least_time", False)):
         tid = sheet.get(key)
         if tid not in offered:
@@ -546,9 +552,9 @@ def run_sheet(a, locations: list[dict], option_ids=(), **extra) -> dict:
     Options: when no request of the pool finds a route, or its quickest route uses more of an avoided road than
     fallback_when allows, the fallback pool is asked too and the set is the routes of both ("set_size" does not
     count a fallback route the set already holds, [_way]). A trip that starts, stops or ends on an avoided road can
-    only be given routes that use it. So of each avoided road "fastest" uses no more than the road's limit
-    ([sheet_limits]) or than the trip's own route, whichever is more, and "simpler" no more than the limit or than
-    "fastest" (each within 1 m). The own route is the one the least_time type alone gives: the main route of the
+    only be given routes that use it. So of each avoided road "fastest" keeps to the road's limit ([sheet_limits]) or,
+    when the trip's own route is over it, to avoid_over_km more than that route uses, and "simpler" the same beside
+    "fastest" ([sheet_bound]). The own route is the one the least_time type alone gives: the main route of the
     pool's first request, or of the fallback pool's when that is asked and uses less. A card whose route a fallback
     request gave says so ("used_fallback", "fallback_reason", "fallback_warning" as [run_preset]).
 
@@ -589,8 +595,8 @@ def run_sheet(a, locations: list[dict], option_ids=(), **extra) -> dict:
     limits = sheet_limits(pf, pool)
 
     def like(route):
-        """The members that use no more of each avoided road than its limit or than [route]."""
-        return [r for r in members if all(flagged_km(r, flag) <= max(limit, flagged_km(route, flag)) + 0.001 for flag, limit in limits.items())]
+        """The members that use no more of each avoided road than a card may beside [route]."""
+        return [r for r in members if all(flagged_km(r, flag) <= sheet_bound(pf, limit, flagged_km(route, flag)) for flag, limit in limits.items())]
 
     fastest = quickest(like(own))
     limit_s = pool_limit_s([fastest], pool)
@@ -613,6 +619,14 @@ def sheet_limits(pf: dict, pool: dict) -> dict:
     route uses: the road's fallback_when limit, else presets.json sheet.avoid_limits (Kotlin: PresetSet.sheetLimits)."""
     when = {**pf["sheet"].get("avoid_limits", {}), **pool.get("fallback_when", {})}
     return {flag: when[f"{flag}_km_over"] for flag in pool.get("avoids", [])}
+
+
+def sheet_bound(pf: dict, limit: float, used: float) -> float:
+    """The km of an avoided road a card of the route sheet may use beside a route that uses [used] km of it: the road's
+    [limit]; or, when that route is over it (the road cannot be avoided), presets.json sheet.avoid_over_km more than it
+    uses (Kotlin: PresetSet.sheetBound). The metre and the half metre are for rounding, no tolerance: the engine's
+    lengths are whole metres, so with 0.25 km a route with 250 m more is allowed and one with 251 m more is not."""
+    return used + pf["sheet"]["avoid_over_km"] + 0.0005 if used > limit else limit + 0.001
 
 
 def _way(r: dict) -> tuple:

@@ -165,6 +165,13 @@ class Letters(unittest.TestCase):
         _, s = self.read(scripted(self.road(900, 0.7), self.road(600, 8.0)))
         self.assertEqual((0, 0), (s["B"]["count"], s["left_out"]["minute"]["count"]), "without the option it is the Fastest card")
 
+    def test_a_road_that_cannot_be_avoided_may_take_250_m_more_as_in_the_planner(self):
+        for flag, own_km, km, numbers in (("highway", 0.7, 0.95, (300.0, 0.0)), ("highway", 0.7, 0.951, (0.0, 300.0)), ("highway", 0.4, 0.6, (0.0, 300.0)),
+                                          ("toll", 0.3, 0.55, (300.0, 0.0)), ("toll", 0.3, 0.551, (0.0, 300.0)), ("toll", 0.0, 0.2, (0.0, 300.0))):
+            own, quick = self.road(900, own_km, flag), self.road(600, km, flag)
+            got = G.behind_quickest_s(scripted(own, quick), {**G.card(own), "_ends": LOCS}, (f"avoid_{flag}s",))
+            self.assertEqual(numbers, got, f"{flag}: {own_km} km, the quicker one {km} km")
+
     def test_a_quicker_allowed_route_of_either_kind_of_request_is_counted(self):
         def answer(req):
             slow = P.auto(req).get("maneuver_penalty") != 300

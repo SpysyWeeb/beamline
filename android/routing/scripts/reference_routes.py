@@ -82,6 +82,8 @@ TURNPIKE_START = {"lat": 40.229690, "lon": -76.350721}  # on the Turnpike (a tri
 ERIE = {"lat": 42.1292, "lon": -80.0851}
 I90_STOP = {"lat": 42.032716, "lon": -80.125726, **ON_MOTORWAY}        # on I-90 (a stop there, Avoid highways)
 I90_START = {"lat": 41.943116, "lon": -80.489605}        # on I-90 (a trip that starts there, Avoid highways)
+I80_START_WEST = {"lat": 41.180677, "lon": -80.492403, "heading": 270, "radius": 60}   # on I-80, driving west (a trip that starts there, Avoid highways)
+SHARON = {"lat": 41.2330, "lon": -80.4932}
 # The C1 routing fix (docs/experiments/23-batch-c.md): a place tied to its address street (the
 # case: Family Dollar, 155 East 12th Street, Erie, nearer to Holland Street), a place whose
 # address street is out of reach (Ulta Beauty inside Millcreek Mall, Interchange Road more than 300 m
@@ -220,6 +222,9 @@ PLAN_CASES = {
     "scranton_turnpike": ([SCRANTON, TURNPIKE_STOP], [("fastest", "tolls"), ("simpler", "tolls")],
                           "a destination on a toll road with Avoid tolls: a quicker route with 23 km of toll road is on no "
                           "card of the sheet, for the trip's own avoid route needs 4 km"),
+    "i80_start_sharon": ([I80_START_WEST, SHARON], [("fastest", "highways"), ("simpler", "highways")],
+                         "a trip that starts on I-80 heading west with Avoid highways: the sheet's Fastest is 334 s quicker than "
+                         "the trip's own avoid route for 9 m more of the motorway (up to 250 m more are allowed)"),
 }
 
 

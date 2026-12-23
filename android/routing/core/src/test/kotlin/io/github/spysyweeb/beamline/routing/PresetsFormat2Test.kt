@@ -140,7 +140,7 @@ class PresetsFormat2Test {
 
     @Test
     fun `the sheet block names the set and the quickest type`() {
-        assertEquals(SheetRule(setOf = "simpler", leastTime = "fastest", avoidLimits = mapOf(RoadFlag.TOLL to 0.0)), presets.sheet)
+        assertEquals(SheetRule(setOf = "simpler", leastTime = "fastest", avoidLimits = mapOf(RoadFlag.TOLL to 0.0), avoidOverM = 250.0), presets.sheet)
         val both = presets.compose("simpler", setOf("avoid_highways", "avoid_tolls"))
         assertEquals(mapOf(RoadFlag.HIGHWAY to 500.0, RoadFlag.TOLL to 0.0), presets.sheetLimits(both), "a motorway's is its fallback_when limit")
         assertEquals(emptyMap<RoadFlag, Double>(), presets.sheetLimits(presets.compose("simpler", emptySet())))
@@ -153,8 +153,8 @@ class PresetsFormat2Test {
     fun `a sheet block naming an unknown type is refused`() {
         val root = json(resourcePresets())
         fun refusal(file: JsonObject) = assertThrows(IllegalArgumentException::class.java) { PresetSet.parse(file.toString()) }.message
-        fun with(setOf: String, leastTime: String, limits: String = """{"toll_km_over": 0}""") =
-            JsonObject(root + ("sheet" to json("""{"set_of": "$setOf", "least_time": "$leastTime", "avoid_limits": $limits}""")))
+        fun with(setOf: String, leastTime: String, limits: String = """{"toll_km_over": 0}""", over: String = """, "avoid_over_km": 0.25""") =
+            JsonObject(root + ("sheet" to json("""{"set_of": "$setOf", "least_time": "$leastTime", "avoid_limits": $limits$over}""")))
         // the lines of route_lib.validate_sheet
         assertEquals("presets.json: sheet.set_of: quickest is not an offered route type", refusal(with("quickest", "fastest")))
         assertEquals("presets.json: sheet.least_time: eco is not an offered route type", refusal(with("simpler", "eco")))
@@ -165,12 +165,15 @@ class PresetsFormat2Test {
             refusal(json(resourcePresets().replace("\"offered\": false", "\"offered\": true"))))
         // every road an option avoids has a limit: the option's fallback_when, else avoid_limits
         val none = "presets.json: sheet.avoid_limits: no toll_km_over for the option avoid_tolls"
-        assertEquals(none, refusal(JsonObject(root + ("sheet" to json("""{"set_of": "simpler", "least_time": "fastest"}""")))))
+        assertEquals(none, refusal(JsonObject(root + ("sheet" to json("""{"set_of": "simpler", "least_time": "fastest", "avoid_over_km": 0.25}""")))))
         assertEquals(none, refusal(with("simpler", "fastest", """{"highway_km_over": 1}""")))
         for (km in listOf("-1", "\"0\"")) {
             assertEquals("presets.json: sheet.avoid_limits: toll_km_over must be a number of km >= 0", refusal(with("simpler", "fastest", """{"toll_km_over": $km}""")))
         }
         assertEquals("presets.json: sheet.avoid_limits: unknown condition ferry_km_over", refusal(with("simpler", "fastest", """{"toll_km_over": 0, "ferry_km_over": 0}""")))
+        for (over in listOf("") + listOf("-0.25", "\"0.25\"", "true", "null").map { ", \"avoid_over_km\": $it" }) {
+            assertEquals("presets.json: sheet.avoid_over_km must be a number of km >= 0", refusal(with("simpler", "fastest", over = over)), over)
+        }
     }
 
     private fun resourcePresets() = PresetSet::class.java.getResourceAsStream("/io/github/spysyweeb/beamline/routing/presets.json")!!

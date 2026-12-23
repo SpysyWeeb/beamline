@@ -47,22 +47,24 @@ too. The address gauge's own tests (`tools/gauge/tests`) are apart from them and
 ## What it builds
 
 **The cards.** The planner's own rule for the route sheet (`route_lib.run_sheet`): the end is decided once, Simpler's
-requests are asked once to that end, Fastest is the quickest of those routes (with an option: the quickest that uses no
-more of the avoided road than its limit or than the trip's own route), and Simpler is a card of its own only when it has
-fewer real turns; otherwise one card carries both names. For the counts, two routes are the same when their lengths are
-within 1 m, their times within 0.5 s and their shapes have the same number of points. A destination of the public list
-is planned as a point of interest (it may end in the place's own lot); the list holds no address line and no front door,
-so the end can differ from the one the app picks for a search result.
+requests are asked once to that end, Fastest is the quickest of those routes (with an option: the quickest within the
+bound for the avoided road, below), and Simpler is a card of its own only when it has fewer real turns; otherwise one
+card carries both names. For the counts, two routes are the same when their lengths are within 1 m, their times within
+0.5 s and their shapes have the same number of points. A destination of the public list is planned as a point of
+interest (it may end in the place's own lot); the list holds no address line and no front door, so the end can differ
+from the one the app picks for a search result.
 
 **The set** is every route the planner sees for the sheet: the routes of all of Simpler's requests, alternates
 included, with the same options and to the same end. When an option left no way, or the quickest of these routes uses
 too much of the avoided road (more than the option's `fallback_when` in presets.json), the routes of Simpler's fallback
 requests are in the set too.
 
-**The allowed routes** are those of the set that use, of each avoided road, no more than its limit in presets.json or than
-the route of a plan with Fastest alone, whichever is more, within 1 m. Without an option every route is allowed. The
-planner takes its bound from the first of Simpler's requests, which asks for alternates too; the engine can, rarely,
-answer that one by another route than Fastest's own request, and then the gauge's bound is not the planner's.
+**The allowed routes** are those of the set that keep to the planner's own bound for each avoided road
+(`route_lib.sheet_bound`), held against the route of a plan with Fastest alone: when that route keeps within the road's
+limit in presets.json, no more than the limit (within 1 m); when it is over the limit, up to 250 m more than it uses
+(`sheet.avoid_over_km`). Without an option every route is allowed. The planner takes its bound from the first of
+Simpler's requests, which asks for alternates too; the engine can, rarely, answer that one by another route than
+Fastest's own request, and then the gauge's bound is not the planner's.
 
 **Shown minutes** are the whole minutes the app writes on the card: rounded to the nearest minute, from half a minute
 up. **Instructions** are every step of the guidance but the start and the arrival. **Real turns** are the
