@@ -4,7 +4,7 @@ Beamline is an open-source, offline-first, driving-first navigation app for Andr
 
 ## Where it stands
 
-Current release: **0.1.44** (2026-12-04). Beamline is early and in daily use by its author.
+Current release: **0.1.45** (2026-12-10). Beamline is early and in daily use by its author.
 
 What works today: you search for a place, pick a route and follow turn-by-turn guidance, all from downloaded map data with no signal. Search finds places and house numbers. The turn banner shows lanes and traffic lights. You can save places, add a stop to a trip sorted by how much time it adds, and open directions from other apps. You can also fix hours, phone numbers, websites and speed limits on OpenStreetMap. The app updates itself quietly when Android allows it.
 
@@ -25,7 +25,7 @@ Map data comes in state packs. Seven states are built every week and published i
 
 All eight groups of the app audit of 0.1.37 have been worked through; the last four, C, D, E and H, came in 0.1.44 ([issue #1](https://github.com/SpysyWeeb/beamline/issues/1), [issue #2](https://github.com/SpysyWeeb/beamline/issues/2), [issue #3](https://github.com/SpysyWeeb/beamline/issues/3), [issue #4](https://github.com/SpysyWeeb/beamline/issues/4)). What is left of them is in Small items and Checks on a real phone below, and two audit issues stay open: #1 for two search answers that wait for the search reference data, and #2 for one camera case not decided yet.
 
-The next batch is not chosen yet. One item is chosen for a coming batch: a point with no named street close by will read `Near <town>` instead of its coordinates.
+Built and waiting for a release: the two route cards keep what their names promise (item 63 of [docs/next-round.md](docs/next-round.md)). The next batch is not chosen yet. One item is chosen for a coming batch: a point with no named street close by will read `Near <town>` instead of its coordinates.
 
 Under way: **packs for every state**, built on GitHub's machines ([issue #9](https://github.com/SpysyWeeb/beamline/issues/9)). Decided 2026-12-04: the 50 states and the District of Columbia, whole states first, published in steps that each need the owner's yes. The new weekly build was tried on a branch of the packs repository, where it publishes nothing: a rehearsal there on 2026-12-04 built the one road graph of all 51 states on one of GitHub's free machines in under three hours, and on 2026-12-05 every one of the 51 passed a whole trial build, each alone and then all together in one run of five and a half hours (about 42 GB on a phone for all 51, 22 GB to download). The first three publishing steps are done: since 2026-12-10 the new build makes Pennsylvania's weekly pack, since 2026-12-11 Ohio is published beside it, and since 2026-12-14 so are Pennsylvania's five other neighbours (New York, New Jersey, Maryland, Delaware, West Virginia). The seven are built as one road graph, so any of them can be on one phone together and a route can cross their state lines. Pennsylvania's pack grew with its neighbours (1.6 GB on a phone, 799 MB to download), because the road tiles along its borders now hold the neighbours' roads too. Further states follow in steps, each on the owner's yes. Chosen with it for the app: updating all of a phone's states in one step, which matters from the day a second state is published; its behaviour is agreed (2026-12-07) and it went out in 0.1.45. Found on the way and fixed in the same release: after a state was updated the map read the new file wrongly until the app was restarted (`docs/next-round.md`, item 61).
 
@@ -55,7 +55,7 @@ Features that work, with one named limit each: businesses inside large buildings
 
 ## Checks on a real phone
 
-Some things need a real phone, not an emulator: TalkBack by ear, the first tap after a cold start, ghost labels after rotating, the 180-degree landscape turn, frame rate, the play-test findings that need a fresh install, and from 0.1.44 a pinch while following, a long press low on the map, the download sound, the storage page of Free up space, a double tap while the map glides, and a few screens built but not yet seen. [issue #16](https://github.com/SpysyWeeb/beamline/issues/16)
+Some things need a real phone, not an emulator: how long the route cards take to show on a long trip, TalkBack by ear, the first tap after a cold start, ghost labels after rotating, the 180-degree landscape turn, frame rate, the play-test findings that need a fresh install, and from 0.1.44 a pinch while following, a long press low on the map, the download sound, the storage page of Free up space, a double tap while the map glides, and a few screens built but not yet seen. [issue #16](https://github.com/SpysyWeeb/beamline/issues/16)
 
 ## Open design questions
 
