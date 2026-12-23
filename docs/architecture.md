@@ -1331,11 +1331,29 @@ class TripStore(file: File) {
 ```
 
 The follower on the phone: `GeometricFollowerFactory()` of `:nav:session` (`GeometricFollower`,
-the follower of the JVM tests and the golden trace). Until 2026-11-17 the phone used
-`FerrostarFollowerFactory` of `:nav:ferrostar` (Ferrostar 0.59's `NavigationController` behind
-the same port, track A, report 17); the owner dropped Ferrostar (`docs/next-round.md`, "The
-owner's answers"), and that module and its contract file were deleted. Its block, kept as the
-record (no longer a contract file):
+the follower of the JVM tests and the golden trace). Where the route uses a road twice (out to a
+stop and back) or crosses itself, a fix can lie about equally near to two places of the line:
+the follower takes the one the car is expected at, going by the last place it got ahead to,
+never the later one by chance. It changes to another pass once the car has turned off the pass
+it is on (its course, more than 60 degrees, at 2 m/s or more) and 4 fixes in a row lie more than
+5 m nearer to the other: a car that turns straight in to a place across a divided road, or turns
+round before the route does. A car waiting at a light has not turned. Two passes on the very
+same line cannot be told apart this way: a car that ends its trip where the route passes the
+destination first and comes back to it on that line stays on the way out. After a stop reached
+short of its point (A4) the search starts at the car's last place, so the last stretch to the
+stop is still being driven. The search ends at the next stop, or, when that is farther on, 50 m
+(`arrival.reach_m`) plus 60 m for each second since the last fix past the last place: the car is
+past a stop only if it can have driven there unseen. So a stop is not reached from a lot beside
+the road, by a car that first goes the other way or turns round early, or by one that misses the
+turn to it; the car is led back to the stop. The price: a stop left out on purpose, one visited
+only from more than 50 m away (parked deep in a large lot), or one passed without a fix by a car
+that also turned round there, stays open and is led back to until the driver removes it. The
+first fix searches the whole route.
+
+Until 2026-11-17 the phone used `FerrostarFollowerFactory` of `:nav:ferrostar` (Ferrostar 0.59's
+`NavigationController` behind the same port, track A, report 17); the owner dropped Ferrostar
+(`docs/next-round.md`, "The owner's answers"), and that module and its contract file were
+deleted. Its block, kept as the record (no longer a contract file):
 
 ```kotlin
 // (deleted 2026-11-17) nav/ferrostar/src/main/kotlin/io/github/spysyweeb/beamline/nav/ferrostar/FerrostarFollower.kt

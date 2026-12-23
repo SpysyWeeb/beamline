@@ -26,8 +26,8 @@ import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.io.File
-import java.nio.file.Files
 
 /** Rules A1-A3 (arrival) and C1-C7 (stops, changes, route type), docs/architecture.md 3.4, on the exit 24 trip (A4: ArrivalReachTest). */
 class ArrivalAndStopsTest {
@@ -222,8 +222,7 @@ class ArrivalAndStopsTest {
      * and one to go takes eight more (nine not reached); the changes wait for their routes, shown at once (C3).
      */
     @Test
-    fun `C1 the stop limit counts only stops not reached - 9 stops, 5 reached, AddStop is accepted`() = runTest {
-        val dir = Files.createTempDirectory("c1-reached").toFile()
+    fun `C1 the stop limit counts only stops not reached - 9 stops, 5 reached, AddStop is accepted`(@TempDir dir: File) = runTest {
         val wall = 1_763_280_000_000L
         val reached = (0 until 5).map { TripStop(Place("Reached $it", GeoPoint(42.03 + it * 0.001, -80.1), PlaceSource.MAP_PIN), reached = true) }
         TripStore(File(dir, "trip.json")).save(TripSnapshot(wall - 60_000L, reached + TripStop(Data.DOWNS_DRIVE), "fastest", RouteOptions()))
@@ -544,7 +543,7 @@ class ArrivalAndStopsTest {
     private fun JsonObject.isSimpler() = "maneuver_penalty" in auto()
 
     @Test
-    fun `C7 the chosen card's type is the trip's - settings, re-route, trip json and resume use it`() = sessionTest { h ->
+    fun `C7 the chosen card's type is the trip's - settings, re-route, trip json and resume use it`(@TempDir dir: File) = sessionTest(dir = dir) { h ->
         h.planExit24()
         val simpler = h.state.choices.first { "simpler" in it.typeIds }
         if (simpler.typeIds.first() == "simpler") h.send(NavIntent.Choose(simpler.id)) else h.send(NavIntent.SetRouteType("simpler"))
@@ -567,7 +566,7 @@ class ArrivalAndStopsTest {
         assertEquals("simpler", h.store.load()!!.routeType)
         // process death (the session ends without End: trip.json stays), the app started again a minute later
         h.close()
-        val again = Harness(this, dir = h.dir, wallStartMs = h.wallStartMs + 60_000L)
+        val again = Harness(this, dir = dir, wallStartMs = h.wallStartMs + 60_000L)
         try {
             assertEquals(Phase.RESUME_OFFERED, again.phase())
             assertEquals("simpler", again.state.routeType)

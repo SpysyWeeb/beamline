@@ -3,6 +3,7 @@ package io.github.spysyweeb.beamline.nav
 import io.github.spysyweeb.beamline.routing.model.Geo
 import io.github.spysyweeb.beamline.routing.model.LatLon
 import io.github.spysyweeb.beamline.routing.model.Route
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
@@ -84,21 +85,28 @@ class RouteGeometry(val route: Route) {
     data class Projection(val index: Int, val point: LatLon, val alongM: Double, val distanceM: Double)
 
     /**
-     * The nearest point of the line to [p] among the segments whose start lies between [fromM] and
-     * [toM] along the line (all by default). Ties go to the earlier segment.
+     * The place of the line nearest to [p] between [fromM] and [toM] metres along (all of it by default). A line that
+     * uses a road twice, or crosses itself, comes near [p] more than once, and the error of the fix decides which of its
+     * passes lies a little nearer: of the passes at most [aboutAsNearM] farther away than the nearest it is the one
+     * closest along the line to [expectedM] (by default the first).
      */
-    fun project(p: LatLon, fromM: Double = 0.0, toM: Double = Double.MAX_VALUE): Projection {
-        var best: Projection? = null
-        val first = indexAt(fromM.coerceAtLeast(0.0))
-        for (i in first until shape.size - 1) {
-            if (along[i] > toM && best != null) break
-            val q = projectOnSegment(p, i)
-            if (best == null || q.distanceM < best.distanceM - 1e-9) best = q
+    fun project(
+        p: LatLon, fromM: Double = 0.0, toM: Double = Double.MAX_VALUE, expectedM: Double = fromM, aboutAsNearM: Double = ABOUT_AS_NEAR_M,
+    ): Projection {
+        val passes = ArrayList<Projection>() // the nearest place of each
+        for (i in indexAt(fromM) until shape.size - 1) {
+            val last = passes.lastOrNull()
+            if (last != null && along[i] >= toM) break
+            val q = projectOnSegment(p, i, fromM, toM)
+            if (last != null && along[i] - last.alongM <= SAME_PASS_M) {
+                if (q.distanceM < last.distanceM - 1e-9) passes[passes.lastIndex] = q
+            } else if (last == null || q.alongM > along[i]) passes += q // the line comes nearer again
         }
-        return best ?: projectOnSegment(p, shape.size - 2)
+        val nearM = passes.minOf { it.distanceM } + aboutAsNearM
+        return passes.filter { it.distanceM <= nearM }.minBy { abs(it.alongM - expectedM) }
     }
 
-    private fun projectOnSegment(p: LatLon, i: Int): Projection {
+    private fun projectOnSegment(p: LatLon, i: Int, fromM: Double, toM: Double): Projection {
         val a = shape[i]
         val b = shape[i + 1]
         val kx = 111_320.0 * cos(Math.toRadians(a.lat))
@@ -108,11 +116,13 @@ class RouteGeometry(val route: Route) {
         val px = (p.lon - a.lon) * kx
         val py = (p.lat - a.lat) * ky
         val len2 = bx * bx + by * by
-        val t = if (len2 <= 0.0) 0.0 else ((px * bx + py * by) / len2).coerceIn(0.0, 1.0)
+        val lengthM = along[i + 1] - along[i]
+        fun part(m: Double) = ((m - along[i]) / lengthM).coerceIn(0.0, 1.0)
+        val t = if (lengthM <= 0.0) 0.0 else ((px * bx + py * by) / len2).coerceIn(part(fromM), part(toM))
         val q = LatLon(a.lat + (b.lat - a.lat) * t, a.lon + (b.lon - a.lon) * t)
         val dx = px - bx * t
         val dy = py - by * t
-        return Projection(i, q, along[i] + (along[i + 1] - along[i]) * t, sqrt(dx * dx + dy * dy))
+        return Projection(i, q, along[i] + lengthM * t, sqrt(dx * dx + dy * dy))
     }
 
     /** The segment holding the point [m] metres along (the last segment for the end). */
@@ -163,6 +173,12 @@ class RouteGeometry(val route: Route) {
     }
 
     companion object {
+        /** Two places whose distances from a fix differ by no more than this are told apart by luck only: a phone's GPS error in a street, or beside the other carriageway. */
+        private const val ABOUT_AS_NEAR_M = 15.0
+
+        /** What the line does within this of its nearest place so far is the same pass (a bend, a corner): there the nearest place counts. */
+        private const val SAME_PASS_M = 10.0
+
         fun bearing(a: LatLon, b: LatLon): Double {
             val f1 = Math.toRadians(a.lat)
             val f2 = Math.toRadians(b.lat)

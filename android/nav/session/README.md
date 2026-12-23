@@ -14,8 +14,8 @@ the same way. Report: `docs/experiments/13-navigation-session.md`.
 | `SessionCore.kt` | The state machine: intents, planning (P), fixes (G, M), banner (B), off route and re-route (O), arrival and stops (A, C), resume (R) |
 | `EngineRouteService.kt` | Planning, the OSRM request, the traffic lights, the stop-order matrix and the detour matrices (`times`, C8) on `beamline-routing`; one engine per installed generation (2.2 rule 3) |
 | `StopLeg.kt` | Item 51 (C1, C8), pure, also used by `:app`: where `AddStop` without an index puts a stop, the line of the leg it joins (`lineAhead`), the leg into a previewed stop, the stop it goes after, the detour's rejoin point |
-| `RouteGeometry.kt` | A route's line as distances: projection, maneuver positions, point and bearing at a distance, time left |
-| `GeometricFollower.kt` | The app's route follower (the only one since Ferrostar was dropped on 2026-11-17), also of the tests and the golden trace: `RouteFollower` with the 2.4 contract (entry within `entry_m`, then `exit_m` past, on plain geometry) |
+| `RouteGeometry.kt` | A route's line as distances: projection (between two distances along the line; of the passes about equally near a point, the expected one), maneuver positions, point and bearing at a distance, time left |
+| `GeometricFollower.kt` | The app's route follower (the only one since Ferrostar was dropped on 2026-11-17), also of the tests and the golden trace: `RouteFollower` with the 2.4 contract (entry within `entry_m`, then `exit_m` past, on plain geometry); on a road the route uses twice it stays on the pass the car is on until the car has turned off it, and it is past a stop only if the car can have driven there since the last fix |
 | `RouteSimulator.kt`, `SimScripts.kt` | The built-in drive (`Simulation`, provider `simulated`) and its named scripts `default`, `wrongturn`, `gaps`, `jitter`, `drift`, `tunnel` |
 | `TripFile.kt` | `trip.json`, format `beamline-trip/1` (stops with `PlaceSource` and `savedId`, reached flags, type, options, time; `"simulated": true` only for a simulated drive, P27) |
 | `Views.kt` | `:routing:banner` banners as `BannerView`s (B1, B7), the lot turn, "At the light" and the stop's name on an arrival (`decorate`), routes as `RouteChoice`s with their steps in the same words |
@@ -103,7 +103,7 @@ BannerRules.bundled(), navDispatcher, routingDispatcher, doorOf, signalsIn)`.
 ## Tests
 
 ```
-sh tools/round/gradle.sh n :nav:session:test                                   # 159 JVM tests, about 20 s
+sh tools/round/gradle.sh n :nav:session:test                                   # 259 JVM tests, about 20 s
 sh tools/round/gradle.sh n :nav:session:test --rerun                           # when Gradle says the tests are up to date
 sh tools/round/gradle.sh n :nav:session:test -Pbeamline.writeGolden=true       # rewrites the golden trace
 ```
@@ -127,7 +127,7 @@ test and is listed in `data/gradle/<key>/build/nav/session/missing-requests.json
 | `BannerRulesSessionTest` | B1-B8 |
 | `OffRouteTest` | O1-O9 (O4 also for a slow car: radius without heading, and a Reroute before the first fix; O8 also counts the engine calls of a car standing where no road is found) |
 | `ArrivalAndStopsTest` | A1-A3, C1-C7 (with a stop reached while a change waits, a failed second change, process death and Resume keeping Shortest; C6 tells a changed order) |
-| `ArrivalReachTest` | A4 (item 56): a lot beside the end (after the re-route it started), parked 45 m short, 60 m short not, a red light 40 m before (arrives), two 45 m fixes (one alone or a lone jump does not), a re-route near the end, an intermediate stop passed off the route and one reached in REROUTING (the held answer dropped), the simulated drive keeping A1; the review: the C6 trip's other carriageway, a fast pass off the route, standing short of a stop reached, four maneuvers ahead, a skipped stop |
+| `ArrivalReachTest` | A4 (item 56): a lot beside the end (after the re-route it started), parked 45 m short, 60 m short not, a red light 40 m before (arrives), two 45 m fixes (one alone or a lone jump does not), a re-route near the end, an intermediate stop passed off the route and one reached in REROUTING (the held answer dropped), the simulated drive keeping A1; the review: the C6 trip's other carriageway, a fast pass off the route, standing short of a stop reached, four maneuvers ahead, a skipped stop; the recorded trips with stops driven with an ordinary side error |
 | `StopDetoursTest`, `StopLegTest` | C8 (item 51): the detour matrices' points, formula, chunks, a newer or empty request, what drops them, R4, the previews before and while guiding; `StopLeg` |
 | `PlanningAndResumeTest` | P1-P5, R1-R3 (R2 also with a wall clock that stepped back; a simulated drive offered and resumed as one, P27), `trip.json` with saved places |
 | `SimulationScriptsTest` | the named scripts (`wrongturn`, `gaps`, `tunnel`, `jitter`, `drift`) and the OSRM step check (2 and 3 legs: one step per maneuver, same kind, length and place) |
@@ -137,6 +137,8 @@ test and is listed in `data/gradle/<key>/build/nav/session/missing-requests.json
 | `StateChangesTest` | 2.3: one state change for the fix that confirms off route, for the arrival fix (the `Arrived` event after it) and for the Reroute intent, seen by an unconfined collector |
 | `GuidanceRulesTest` | `guidance.json` values, refusals, the copy equal to its source |
 | `GeometricFollowerTest` | the test follower against the 2.4 contract (deciding fixes only, entry then exit, never back, `advance`, `complete`) |
+| `MadeUpErrandsTest` | 200 made-up errands, the same in every run (one line both ways or a divided road, side streets, lots, first the other way, an early turn, a missed turn, stops close together, with and without a course): a stop is reached, and the trip ends, only when the car has been within `arrival.reach_m` (A4) of it, and every stop visited is reached |
+| `SameRoadTwiceTest` | a road the route uses twice, or crosses, with a few metres of side error (made-up roads and engine answers): a trip out to a stop and back from its start, in slow traffic and at speed, a car that first goes the other way, a missed turn to a stop, driving on past the route's own turn, stops further on the same road (lots beside the first, two close together and a third, fixes that fail or are poor over a stop, a simulated drive past two close ones), a turn just short of a stop reached, the simulated drive after a new route; a divided road: a destination and a stop across it turned into directly, driving by and waiting at a light beside it, turning round early, crossing it and coming back, a stop just before and just after the route's turn; the follower alone: a dead end, a turn before the stop, a few poor fixes, a side street, a light after a corner, a crossing, a loop left out, a stretch more than 2 km on, the first fix |
 
 The golden trace (format `beamline-golden-trace/1`) holds the inputs (route recording, simulation) and,
 per fix, the phase, *U*, the shown distance, the chip, the lane row, GPS state, motion and the vehicle

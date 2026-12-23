@@ -15,8 +15,8 @@ import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.io.File
-import java.nio.file.Files
 
 /**
  * What the session does when something underneath it fails: it must never end the app in the
@@ -77,8 +77,7 @@ class RobustnessTest {
     }
 
     @Test
-    fun `a trip json that cannot be written does not stop guidance`() = runTest {
-        val dir = Files.createTempDirectory("nav-unwritable").toFile()
+    fun `a trip json that cannot be written does not stop guidance`(@TempDir dir: File) = runTest {
         val blocker = File(dir, "not-a-folder").apply { writeText("x") }   // trip.json's folder is a file: every write fails
         val h = Harness(this, dir = dir, tripFile = File(blocker, "trip.json"))
         try {
@@ -115,8 +114,7 @@ class RobustnessTest {
     }
 
     @Test
-    fun `R3 close while Resume waits for the engine gives the pack-change hold back - trip json stays`() = runTest {
-        val dir = Files.createTempDirectory("close-resume").toFile()
+    fun `R3 close while Resume waits for the engine gives the pack-change hold back - trip json stays`(@TempDir dir: File) = runTest {
         val wall = 1_763_280_000_000L
         TripStore(File(dir, "trip.json")).save(TripSnapshot(wall - 60_000L, listOf(TripStop(Data.DOWNS_DRIVE)), "simpler", RouteOptions()))
         val h = Harness(this, dir = dir, wallStartMs = wall)
@@ -141,7 +139,7 @@ class RobustnessTest {
     }
 
     @Test
-    fun `close releases the hold, stops the drive and closes the engine - trip json stays for the resume offer`() = sessionTest { h ->
+    fun `close releases the hold, stops the drive and closes the engine - trip json stays for the resume offer`(@TempDir dir: File) = sessionTest(dir = dir) { h ->
         h.guideExit24()
         h.drive(500.0, 550.0)
         val handled = h.rows.size
@@ -159,8 +157,7 @@ class RobustnessTest {
     // ---------------------------------------------------------------------------------- audit F82, F37
 
     @Test
-    fun `settings that cannot be written do not stop a trip - PlanTo with a stored type that is not offered plans`() = runTest {
-        val dir = Files.createTempDirectory("nav-settings").toFile()
+    fun `settings that cannot be written do not stop a trip - PlanTo with a stored type that is not offered plans`(@TempDir dir: File) = runTest {
         File(dir, "settings.json").writeText("{\"route_type\":\"eco\"}")
         File(dir, "settings.json.tmp").mkdirs()                // the store writes there first: every write fails (a full disk)
         val h = Harness(this, dir = dir)
@@ -306,8 +303,7 @@ class RobustnessTest {
     }
 
     @Test
-    fun `a Resume that fails half way is offered again with a problem, and Continue works again`() = runTest {
-        val dir = Files.createTempDirectory("resume-fails").toFile()
+    fun `a Resume that fails half way is offered again with a problem, and Continue works again`(@TempDir dir: File) = runTest {
         val wall = 1_763_280_000_000L
         TripStore(File(dir, "trip.json")).save(TripSnapshot(wall - 60_000L, listOf(TripStop(Data.DOWNS_DRIVE)), "fastest", RouteOptions()))
         val h = Harness(this, dir = dir, wallStartMs = wall)

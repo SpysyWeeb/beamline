@@ -281,6 +281,26 @@ class ArrivalReachTest {
         assertFalse(Phase.REROUTING in phases, "never off the route")
     }
 
+    /** A recorded trip with stops, driven from Start to its end with each of the ordinary side errors: [guide] plans and starts it. */
+    private fun eachStopAtItsOwnEnd(guide: Harness.() -> RouteGeometry) {
+        for (sides in ORDINARY_SIDE_ERRORS) sessionTest { h -> h.driveTripWithStops(h.guide(), sides) }
+    }
+
+    @Test
+    fun `the C6 trip driven with an ordinary side error reaches each stop at its own end`() = eachStopAtItsOwnEnd { guideWith(PEACH_STOP, onI90) }
+
+    @Test
+    fun `a trip with a stop on its way driven with an ordinary side error reaches each stop at its own end`() {
+        eachStopAtItsOwnEnd { guideWith(PEACH_STOP) }
+        eachStopAtItsOwnEnd { guideWith(downsStop) }
+    }
+
+    @Test
+    fun `a trip back past its own start and stop driven with an ordinary side error reaches each stop at its own end`() {
+        eachStopAtItsOwnEnd { guideTrip(PEACH_STOP, Data.DOWNS_DRIVE) }
+        eachStopAtItsOwnEnd { guideTrip(tripStart, PEACH_STOP) }
+    }
+
     @Test
     fun `A4 review 1 - off the route, a fast pass within 50 m of the end does not arrive, a slow one does`() = sessionTest { h ->
         h.guideExit24()
@@ -431,9 +451,9 @@ class ArrivalReachTest {
             h.at(pass - back, sideM = 80.0, speed = 8f, geo = geo)
         }
         assertEquals(Phase.REROUTING, h.phase())
-        for (d in listOf(-20.0, 0.0, 20.0)) {
-            assertTrue(Geo.distanceM(geo.offset(pass + d, 30.0), finalEnd) < 50.0)
-            h.at(pass + d, sideM = 30.0, speed = 5f, geo = geo)
+        for (d in listOf(-20.0, 0.0, 20.0)) {                  // 40 m to the side: off the route (30 m is on it, and three such fixes rejoin it)
+            assertTrue(Geo.distanceM(geo.offset(pass + d, 40.0), finalEnd) < 50.0)
+            h.at(pass + d, sideM = 40.0, speed = 5f, geo = geo)
             assertEquals(Phase.REROUTING, h.phase(), "driving by slowly, $d m")
         }
         assertTrue(h.eventsOf(TripEvent.Arrived::class.java).isEmpty())

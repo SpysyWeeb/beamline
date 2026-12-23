@@ -44,8 +44,8 @@ import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.io.File
-import java.nio.file.Files
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -634,10 +634,9 @@ class PlanningAndResumeTest {
         TripSnapshot(wallMs, listOf(TripStop(Data.DOWNS_DRIVE)), type, RouteOptions())
 
     @Test
-    fun `R2 a 45-minute trip killed at minute 40 - offered 10 minutes later, deleted 31 minutes later`() = runTest {
+    fun `R2 a 45-minute trip killed at minute 40 - offered 10 minutes later, deleted 31 minutes later`(@TempDir dir1: File, @TempDir dir2: File) = runTest {
         val start = 1_763_280_000_000L
         val killedAt = start + 40 * 60_000L                   // the last write of the 45-minute trip
-        val dir1 = Files.createTempDirectory("r2a").toFile()
         TripStore(File(dir1, "trip.json")).save(snapshotAt(killedAt))
         val offered = Harness(this, dir = dir1, wallStartMs = killedAt + 10 * 60_000L)
         try {
@@ -646,7 +645,6 @@ class PlanningAndResumeTest {
         } finally {
             offered.close()
         }
-        val dir2 = Files.createTempDirectory("r2b").toFile()
         TripStore(File(dir2, "trip.json")).save(snapshotAt(killedAt))
         val late = Harness(this, dir = dir2, wallStartMs = killedAt + 31 * 60_000L)
         try {
@@ -658,9 +656,8 @@ class PlanningAndResumeTest {
     }
 
     @Test
-    fun `R2 a snapshot written at a later wall-clock reading (the clock stepped back since) is offered, not deleted`() = runTest {
+    fun `R2 a snapshot written at a later wall-clock reading (the clock stepped back since) is offered, not deleted`(@TempDir dir: File) = runTest {
         val wall = 1_763_280_000_000L
-        val dir = Files.createTempDirectory("r2c").toFile()
         TripStore(File(dir, "trip.json")).save(snapshotAt(wall + 2_000L))   // a network time correction of 2 s after the process died
         val h = Harness(this, dir = dir, wallStartMs = wall)
         try {
@@ -672,8 +669,7 @@ class PlanningAndResumeTest {
     }
 
     @Test
-    fun `R3 Resume re-plans the trip's type from the current position and guides - GuidanceStarted then RouteReplaced(RESUMED)`() = runTest {
-        val dir = Files.createTempDirectory("r3").toFile()
+    fun `R3 Resume re-plans the trip's type from the current position and guides - GuidanceStarted then RouteReplaced(RESUMED)`(@TempDir dir: File) = runTest {
         val wall = 1_763_280_000_000L
         TripStore(File(dir, "trip.json")).save(snapshotAt(wall - 60_000L, type = "simpler"))
         val h = Harness(this, dir = dir, wallStartMs = wall)
@@ -702,8 +698,7 @@ class PlanningAndResumeTest {
      * planning.wait_for_fix_s is not started again, and Retry does nothing meanwhile either.
      */
     @Test
-    fun `R3 a second Resume while the first waits for a fix does not restart the wait`() = runTest {
-        val dir = Files.createTempDirectory("r3-twice").toFile()
+    fun `R3 a second Resume while the first waits for a fix does not restart the wait`(@TempDir dir: File) = runTest {
         val wall = 1_763_280_000_000L
         TripStore(File(dir, "trip.json")).save(snapshotAt(wall - 60_000L))
         val h = Harness(this, dir = dir, wallStartMs = wall, puck = false)
@@ -739,8 +734,7 @@ class PlanningAndResumeTest {
 
     /** Play test P27: a simulated drive restored after the app was killed says it is simulated, and Resume simulates it again. */
     @Test
-    fun `P27 a simulated drive is offered as one and Resume drives it simulated`() = runTest {
-        val dir = Files.createTempDirectory("p27").toFile()
+    fun `P27 a simulated drive is offered as one and Resume drives it simulated`(@TempDir dir: File) = runTest {
         val wall = 1_763_280_000_000L
         TripStore(File(dir, "trip.json")).save(snapshotAt(wall - 60_000L).copy(simulated = true))
         val h = Harness(this, dir = dir, wallStartMs = wall)
@@ -762,8 +756,7 @@ class PlanningAndResumeTest {
     }
 
     @Test
-    fun `R3 a trip saved with Shortest resumes as Fastest - Shortest left in batch D`() = runTest {
-        val dir = Files.createTempDirectory("r3-shortest").toFile()
+    fun `R3 a trip saved with Shortest resumes as Fastest - Shortest left in batch D`(@TempDir dir: File) = runTest {
         val wall = 1_763_280_000_000L
         TripStore(File(dir, "trip.json")).save(snapshotAt(wall - 60_000L, type = "shortest"))
         val h = Harness(this, dir = dir, wallStartMs = wall)
@@ -785,8 +778,7 @@ class PlanningAndResumeTest {
     }
 
     @Test
-    fun `R1 DiscardResume deletes trip json`() = runTest {
-        val dir = Files.createTempDirectory("r1d").toFile()
+    fun `R1 DiscardResume deletes trip json`(@TempDir dir: File) = runTest {
         val wall = 1_763_280_000_000L
         TripStore(File(dir, "trip.json")).save(snapshotAt(wall - 60_000L))
         val h = Harness(this, dir = dir, wallStartMs = wall)
@@ -800,8 +792,7 @@ class PlanningAndResumeTest {
     }
 
     @Test
-    fun `trip json round trip keeps saved places (PlaceSource SAVED, savedId) and the reached flags`() {
-        val dir = Files.createTempDirectory("trip").toFile()
+    fun `trip json round trip keeps saved places (PlaceSource SAVED, savedId) and the reached flags`(@TempDir dir: File) {
         val store = TripStore(File(dir, "trip.json"))
         assertNull(store.load())
         val home = Place("Home", GeoPoint(42.1292, -80.0851), PlaceSource.SAVED, subtitle = "Perry Square, Erie", savedId = "s0123456789abcdef")

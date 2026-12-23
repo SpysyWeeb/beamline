@@ -17,7 +17,9 @@ import io.github.spysyweeb.beamline.location.SharedPositionSource
 import io.github.spysyweeb.beamline.routing.banner.BannerRules
 import io.github.spysyweeb.beamline.routing.engine.EngineException
 import io.github.spysyweeb.beamline.routing.engine.RoutingEngine
+import io.github.spysyweeb.beamline.routing.model.Geo
 import io.github.spysyweeb.beamline.routing.model.LatLon
+import io.github.spysyweeb.beamline.routing.model.ManeuverType
 import io.github.spysyweeb.beamline.routing.model.Route
 import io.github.spysyweeb.beamline.routing.preset.PresetSet
 import io.github.spysyweeb.beamline.routing.valhalla.ValhallaResponses
@@ -90,12 +92,14 @@ class RecordedEngine(recordings: List<JsonObject>) : RoutingEngine, AutoCloseabl
     var failWhen: ((JsonObject) -> EngineException?)? = null
     /** Item 51: answers a matrix request itself ([fakeMatrix]) before the recordings are asked; null: not answered here. */
     var matrixAnswer: ((JsonObject) -> String?)? = null
+    /** Answers a route or trace_attributes request itself (a trip on a made-up road) before the recordings are asked; null: not answered here. */
+    var roadAnswer: ((JsonObject) -> String?)? = null
 
     private fun answer(kind: String, requestJson: String): String {
         val req = Json.parseToJsonElement(requestJson).jsonObject
         asked += req
         failWhen?.invoke(req)?.let { throw it }
-        if (kind == "matrix") matrixAnswer?.invoke(req)?.let { return it }
+        (if (kind == "matrix") matrixAnswer else roadAnswer)?.invoke(req)?.let { return it }
         val r = answers[canonicalJson(req)] ?: run {
             MissingRequests.add(kind, requestJson)
             throw EngineException(null, "request not recorded")
@@ -175,6 +179,23 @@ fun fakeMatrix(speedMps: Double = 20.0, unreachable: Set<LatLon> = emptySet()): 
     JsonObject(mapOf("sources_to_targets" to rows, "units" to JsonPrimitive("kilometers"))).toString()
 }
 
+/** A route answer over a made-up road: one leg per line of [legs]; [turns]: for each leg the points where the car turns, with the turn. */
+fun madeUpRoute(legs: List<List<LatLon>>, turns: List<Map<Int, ManeuverType>>): String {
+    fun metres(points: List<LatLon>) = points.zipWithNext { a, b -> Geo.distanceM(a, b) }.sum()
+    fun summary(m: Double) = """"summary":{"length":${m / 1000.0},"time":${m / 15.0},"cost":${m / 15.0}}"""
+    val texts = legs.zip(turns) { points, turned ->
+        val at = listOf(0) + turned.keys.sorted() + points.lastIndex
+        val maneuvers = at.mapIndexed { k, from ->
+            val to = at.getOrElse(k + 1) { from }
+            val m = metres(points.subList(from, to + 1))
+            val type = when (k) { 0 -> ManeuverType.START; at.lastIndex -> ManeuverType.DESTINATION; else -> turned.getValue(from) }
+            """{"type":${type.code},"instruction":"","length":${m / 1000.0},"time":${m / 15.0},"begin_shape_index":$from,"end_shape_index":$to}"""
+        }
+        """{"shape":${JsonPrimitive(Geo.encodePolyline6(points))},"maneuvers":[${maneuvers.joinToString(",")}],${summary(metres(points))}}"""
+    }
+    return """{"trip":{"units":"kilometers","locations":[],"legs":[${texts.joinToString(",")}],${summary(legs.sumOf(::metres))}}}"""
+}
+
 /** A dispatcher that holds its work while [gated], to make an engine answer arrive later (O5, C2). */
 class GatedDispatcher(private val inner: CoroutineDispatcher) : CoroutineDispatcher() {
     var gated = false
@@ -202,24 +223,27 @@ class PushedPositions : PositionSource {
 
 /**
  * A session on a virtual clock: both dispatchers on the test's scheduler, the recorded engine, the
- * geometric follower, settings and trip.json in a temporary folder, PA+OH installed.
+ * geometric follower, settings and trip.json in the folder given (by default one of its own, which [close]
+ * deletes), PA+OH installed.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class Harness(
     val test: TestScope,
     val engine: RecordedEngine = RecordedEngine.standard(),
-    val dir: File = Files.createTempDirectory("nav-session").toFile(),
+    dir: File? = null,
     val wallStartMs: Long = 1_763_280_000_000L,
     rules: GuidanceRules = GuidanceRules.bundled().withoutLead(),
     puck: Boolean = true,
     followers: RouteFollowerFactory = GeometricFollowerFactory(),
     val routingGate: GatedDispatcher = GatedDispatcher(StandardTestDispatcher(test.testScheduler, "routing")),
-    tripFile: File = File(dir, "trip.json"),
+    tripFile: File? = null,
     /** Item 28: the front door of a place, as the app reads it from the search packs (none by default). */
     doorOf: (Place, InstalledSet) -> GeoPoint? = { _, _ -> null },
     /** Audit F37: the banner rules the session builds its cards and banners with (RobustnessTest breaks them). */
     bannerRules: BannerRules = BannerRules.bundled(),
 ) {
+    val dir: File = dir ?: Files.createTempDirectory("nav-session").toFile()
+    private val madeDir = dir == null
     val scheduler = test.testScheduler
     val clock = Clock { scheduler.currentTime }
     var wallOffsetMs = 0L
@@ -231,8 +255,8 @@ class Harness(
     var holdThrows = false
     var holds = 0
     var released = 0
-    val settings = SettingsStore(File(dir, "settings.json"))
-    val store = TripStore(tripFile)
+    val settings = SettingsStore(File(this.dir, "settings.json"))
+    val store = TripStore(tripFile ?: File(this.dir, "trip.json"))
     var opens = 0
     val session = BeamlineNavigationSession(
         positions = positions,
@@ -335,6 +359,7 @@ class Harness(
     fun close() {
         session.close()
         run()
+        if (madeDir) dir.deleteRecursively()
     }
 
     companion object {
