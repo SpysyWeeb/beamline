@@ -146,6 +146,16 @@ class MultiPackTest {
         val led = listed(namedOhio(near, what = "example mart", again = guesses).first)
         assertEquals(listOf(5L), led.results.map { it.result.id })
         assertTrue(ListRule.noneIn(led))
+        // a guess of the branch's own name is a branch its pack knows only by name: it is listed as one, the nearest first
+        val byName = row(50, "EXAMPLE MART", 41.0, -80.58, 1.27).copy(inPlace = false, tier = "fuzzy")
+        val fartherByName = byName.copy(id = 51, lon = -80.2, tier = "fuzzy_word")
+        val sameName = listed(namedOhio(fartherByName, byName, guesses[0].copy(inPlace = false), what = "exmple mart", again = listOf(near)).first)
+        assertEquals(listOf(50L, 5L, 51L), sameName.results.map { it.result.id })
+        assertTrue(ListRule.noneIn(sameName))
+        assertEquals(listOf(5L, 51L), listed(namedOhio(fartherByName, what = "exmple mart", again = listOf(near)).first).results.map { it.result.id })
+        // a town of that name is another thing
+        val townOfTheName = byName.copy(kind = SearchResult.Kind.PLACE)
+        assertEquals(listOf(5L), listed(namedOhio(townOfTheName, what = "exmple mart", again = listOf(near)).first).results.map { it.result.id })
         // the state named has the guess in the town itself: the place meant, misspelled, and its rows are used alone
         val meant = listed(namedOhio(guesses[0].copy(inPlace = true), what = "example mart", again = listOf(near)).first)
         assertEquals(listOf(30L), meant.results.map { it.result.id })

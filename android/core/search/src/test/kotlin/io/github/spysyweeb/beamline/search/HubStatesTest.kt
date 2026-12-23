@@ -412,6 +412,23 @@ class HubStatesTest {
         }
     }
 
+    /** A misspelled brand: the state named knows its branch only by name, the neighbour has the brand. The nearest branch is still listed. */
+    @Test
+    fun aBranchKnownOnlyByItsNameIsNotLostWhenTheBrandIsMisspelled() {
+        val word = arrayOf("INSERT INTO vocab VALUES (5, 'quokka', 1)",
+            *SearchNormalizer.deletes1("quokka").map { "INSERT INTO spell_del VALUES (${SearchNormalizer.fnv1a32(it)}, 5)" }.toTypedArray())
+        val brand = arrayOf("INSERT INTO brand VALUES (1, NULL, 'Quokka', 50)", "INSERT INTO brand_alias VALUES ('quokka', 1, 50)",
+            "UPDATE entry SET brand_id = 1 WHERE id = 301")
+        val set = MiniPack.set(1, state("us-aa", 0.0, *named("NJ", "New Jersey"), *poi(301, "Quokka", 0.1), *word, *brand),
+            state("us-bb", 0.3, *named("NY", "New York"), *poi(302, "Quokka", 0.18), "UPDATE entry SET muni_id = NULL WHERE id = 302", *word))
+        hub().use { hub ->
+            assertEquals("fuzzy", hub.search(MiniPack.set(2, set.packs[1]), "quoka", home).results.first { it.result.id == 302L }.result.tier, "the state named alone guesses")
+            val r = ListRule.shaped(hub.search(set, "quoka exampleton new york", home), SearchAppRules.bundled())
+            assertEquals(listOf("us-bb" to 302L, "us-aa" to 301L), r.results.map { it.packId to it.result.id })
+            assertTrue(ListRule.noneIn(r))
+        }
+    }
+
     /** Before a ZIP that is not Indiana's, "in" is the word and not the state: the place is the ZIP of the state that has it. */
     @Test
     fun inBeforeTheZipOfAnotherStateIsNotIndiana() {

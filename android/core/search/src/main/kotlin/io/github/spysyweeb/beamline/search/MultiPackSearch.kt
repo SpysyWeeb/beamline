@@ -64,8 +64,9 @@ object MultiPackSearch {
      * place (null, or nothing to ask for: its first answer), and none of its rows is in the place. Rows that only share a
      * word and guessed spellings are what a pack answers for a thing it does not know: when another pack has it as a brand
      * or a category they go, for they would come before it ("Weirton" and its city hall, or a name one letter off, before
-     * the nearest branch) or say that the place has it. Beside rows of another pack that match by name they stay: the text
-     * may be a name in the place, one word off.
+     * the nearest branch) or say that the place has it. A guess with the name of such a row ("panra bread") is a branch its
+     * pack knows only by name: it stays, with that row's tier, so that the list puts it among the branches, nearest first.
+     * Beside rows of another pack that match by name they all stay: the text may be a name in the place, one word off.
      */
     fun ofNamedState(
         answers: List<Pair<PackInfo, SearchResponse>>, again: (PackInfo, String, NamedPlace) -> List<SearchResult>?,
@@ -81,8 +82,14 @@ object MultiPackSearch {
             val rows = (if (place != null && what != null) again(pack, what, place) else null) ?: r.results
             pack to r.copy(results = rows.map { it.copy(inPlace = false) }, namedPlace = null)
         }
-        if (what == null || used.none { (_, r) -> r.results.any { it.tier in ListRule.CLASS_TIERS } }) return used
-        return used.map { (pack, r) -> pack to r.copy(results = r.results.filterNot { sharesAWord(it) || it.tier?.startsWith("fuzzy") == true }) }
+        val name = { r: SearchResult -> r.kind to foldText(r.title) }
+        val branches = used.flatMap { it.second.results }.filter { it.tier in ListRule.CLASS_TIERS }.associate { name(it) to it.tier }
+        if (what == null || branches.isEmpty()) return used
+        return used.map { (pack, r) ->
+            pack to r.copy(results = r.results.filterNot(sharesAWord).mapNotNull { row ->
+                if (row.tier?.startsWith("fuzzy") == true) branches[name(row)]?.let { row.copy(tier = it) } else row
+            })
+        }
     }
 
     /**
