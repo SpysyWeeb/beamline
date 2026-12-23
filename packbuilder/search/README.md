@@ -274,6 +274,47 @@ Each result carries: `title`, `subtitle`, `category` label, `distance_km`
 `street_name`, `house_located`. The response adds `out_of_coverage` and
 `position_ignored`.
 
+## Drawn questions (quality.py)
+
+The regression cases in `tests/` are written by hand around Pennsylvania. `quality.py` asks any state: it draws its
+questions, each with the answer expected, from the state's own pack and asks the reference search.
+
+`python3 packbuilder/search/quality.py PACK [PACK ...] [--n 100] [--json FILE]`, PACK being a folder with
+`search.sqlite` and `addresses.sqlite`. It prints a table: for each kind of question and state the share answered right
+by the first result, the share with the right one in the first five, and the share without it in the first ten.
+There is no pass mark. Standard library only; at 100 of each kind Delaware takes 14 seconds and New York one minute.
+
+- **The figures are `query.py`'s, not the phone's.** The app has an address step after its engine that knows every
+  state's name and letters, so a whole address does better there; and it joins the answers of several states.
+- **The draw** is one rule for the whole state: sha256 of (state, kind of question, OpenStreetMap id; for a house its
+  street key, ZIP and number), the smallest first. It does not hang on the date of the map, so a new pack is asked
+  nearly the same questions and two weeks can be compared. At 100 questions a share can still be off by 10
+  points, at 400 by 5.
+- **Asked are**: a kind of shop or a brand with a town or a hamlet (a group of its own; one that shares a town's name is
+  left out); towns and hamlets alone; all these with the state's letters and its name; a kind of shop or a brand with a
+  ZIP; a brand typed in its town; well-known places by name, with the state and no town, and places by another of their
+  names; the state's numbered roads in 14 ways; interstates and county roads as "route N"; streets with their ZIP or
+  postal town, inside and outside a mapped town, and those with a namesake nearby; houses by number, up to the whole
+  address as it is copied ("USA" or a nine-digit ZIP at the end, its last four digits made up); and some of these with
+  the last word half typed. Most are typed from the middle of the state, the hard case; "typed there" says otherwise.
+- **Not asked are** houses on a street the search file does not have. The search cannot find them, so the rows with house
+  numbers look better than they would over all addresses; the second table gives the share left out. Numbers of
+  another form (12-34, common in New York City) and addresses without a ZIP or a postal town are passed over uncounted.
+- **Right is**: a shop of that kind or brand in the municipality, or as near the place's middle as the drawn one (5 km at
+  least), or with the ZIP asked for in its address; a place of that name; a piece of that road (a county road: in its
+  county); a piece of that street with an address of that ZIP beside it; that house number within 100 m of its point. A
+  street's ZIP and postal town are the most common ones of the addresses beside it, which is also what `build.py` links
+  streets by.
+- **Two or more packs**: a second table asks for shops in the towns within 25 km of the other state. `query.py` answers from
+  one pack at a time, so this counts what the app has to choose between, not what the app shows: is the right one first
+  in the state's own answer; does the other state score something else above it (anything does when the state's own
+  answer has no right one); does it read a place of its own in the words.
+- **Privacy.** A house number with its street is somebody's home. Only counts and shares are printed and written, and an error
+  names the kind of question alone. `--draws FILE` writes the questions themselves, houses among them, for a look on
+  one's own PC: keep that file under `data/`, which git ignores, and delete it afterwards. On GitHub the option is refused.
+
+Unit tests: `tests/test_quality.py`.
+
 ## SQLite requirements (both targets)
 
 No loadable extension and no custom tokenizer: FTS5 (built-in `unicode61` and
