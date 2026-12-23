@@ -383,6 +383,14 @@ def route_aliases(abbr: str) -> dict:
             **{own: [w for w in words if w != own] for own in STATE_ROAD_PREFIXES.get(abbr, []) + code}}
 
 
+# A street in no municipality: an address point counts for it within this distance of its line, and a ZIP code or a
+# postal town is linked when it is the only one of its points or has this many of them and this share of them (a
+# point with a wrong ZIP code gives no link; a road through three ZIP codes has all three).
+ADDR_NEAR_M = 200.0
+ADDR_MIN_POINTS = 2
+ADDR_MIN_SHARE = 0.1
+
+
 POSSESSIVE_RE = re.compile(r"['’]s$", re.I)
 # 'Beach no.1' -> key 'beach no 1', also found as 'beach 1' (derived key) ('No. 6', 'no 6')
 NUMBER_NO_RE = re.compile(r"\bno (\d+)\b")
@@ -828,6 +836,7 @@ def step_index(state: str, force: bool, fts_detail: str = "none", fts_prefix: st
                   "tertiary", "secondary", "primary", "trunk", "motorway"]
     rorder = {h: i for i, h in enumerate(ROAD_ORDER)}
     ex_lat, ex_lon = 0.0055, 0.0075   # ~600 m
+    addr_name = {}   # street entry id -> the number of its name in ast, when an address point has that name
     n_streets = 0
     for (nkey, lc), plist in groups.items():
         if not nkey:
@@ -907,7 +916,9 @@ def step_index(state: str, force: bool, fts_detail: str = "none", fts_prefix: st
                     line_runs.append((eid, i0, i1))
             # postal city / ZIP context from addresses on this street key in this municipality
             skey_id = street_sid.get(normalize.street_key(name))
-            if skey_id is not None and lc < nm:
+            if skey_id is not None:
+                addr_name[eid] = skey_id
+            if skey_id is not None and lc < nm:   # in no municipality: below, by the points beside its line
                 cnt = addr_ctx.get((skey_id, lc))
                 if cnt:
                     tot_c = sum(v for (t_, _), v in cnt.items() if t_ == "c") or 1
@@ -947,12 +958,43 @@ def step_index(state: str, force: bool, fts_detail: str = "none", fts_prefix: st
         simple = shapely.simplify(geoms, street_lines.SIMPLIFY_DEG, preserve_topology=False)
         del geoms
         sc, si = shapely.get_coordinates(simple, return_index=True)
-        del simple
         qlat = np.rint(sc[:, 1] * street_lines.SCALE).astype(np.int64).tolist()
         qlon = np.rint(sc[:, 0] * street_lines.SCALE).astype(np.int64).tolist()
         bnd = (np.flatnonzero(np.diff(si)) + 1).tolist()
         run_of = si[[0] + bnd].tolist()
         del sc
+        # Postal towns and ZIP codes of the streets in no municipality. A county can have dozens of streets of one
+        # name, so a point counts only for the one whose line is nearest (of the streets in a town too).
+        free = np.zeros(len(entries) + 1, bool)
+        free[[eid for eid in addr_name if entries[eid - 1]["muni"] is None]] = True
+        run_eid = np.fromiter((r[0] for r in line_runs), np.int64, n_runs)
+        run_name = np.array([addr_name.get(eid, 0) for eid in run_eid.tolist()])
+        names = np.unique(run_name[free[run_eid]])
+        use = np.isin(run_name, names)
+        addr_pts = np.flatnonzero(a_in & np.isin(ast, names))
+        near = geo.nearest_same_name(ast[addr_pts], alon[addr_pts], alat[addr_pts],
+                                     run_name[use], simple[use], ADDR_NEAR_M)
+        del simple
+        addr_pts, near_eid = addr_pts[near >= 0], run_eid[use][near[near >= 0]]
+        addr_pts, near_eid = addr_pts[free[near_eid]], near_eid[free[near_eid]]
+
+        def usual(values):
+            """(street, value, its share of the street's points) of the values that are no slip."""
+            v = values[addr_pts]
+            pairs, n = np.unique((near_eid * len(strings) + v)[v > 0], return_counts=True)
+            eid, sid = np.divmod(pairs, len(strings))
+            share = n / np.bincount(eid, n)[eid]
+            keep = (share == 1) | ((n >= ADDR_MIN_POINTS) & (share >= ADDR_MIN_SHARE))
+            return zip(eid[keep].tolist(), [strings[i] for i in sid[keep]], share[keep].tolist())
+
+        for eid, city, share in usual(acity):
+            pid = resolve_city(city, entries[eid - 1]["lat"], entries[eid - 1]["lon"])
+            if pid:
+                ctx[eid][pid] = (4, round(share, 3))
+        for eid, code, _ in usual(apc):
+            if code in zip_eid:
+                ctx[eid][zip_eid[code]] = (5, 1.0)
+        lap(f"address points beside {len(np.unique(near_eid))} streets in no municipality")
         by_street = collections.defaultdict(list)
         for k, (s, e) in enumerate(zip([0] + bnd, bnd + [len(si)])):
             pts = [(qlat[s], qlon[s])]
@@ -1155,8 +1197,12 @@ def step_index(state: str, force: bool, fts_detail: str = "none", fts_prefix: st
                 pid = near_pl[int(pi[k])]["id"]
                 if pid == e.get("muni"):
                     continue
+                weight = round(1.0 - float(dist[k]) / (R_KM * 1000), 3)
                 if pid not in ctx[e["id"]]:
-                    ctx[e["id"]][pid] = (3, round(1.0 - float(dist[k]) / (R_KM * 1000), 3))
+                    ctx[e["id"]][pid] = (3, weight)
+                elif e.get("muni") is None:   # its postal town as well, which may have the smaller weight
+                    source, share = ctx[e["id"]][pid]
+                    ctx[e["id"]][pid] = (source, max(share, weight))
                 cnt += 1
     lap("nearby place context")
 

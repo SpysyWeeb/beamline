@@ -128,6 +128,26 @@ def way_portions(widx: np.ndarray, loc: np.ndarray, n_codes: int):
     return sidx, np.concatenate([[0], bnd]), np.concatenate([bnd, [len(sidx)]])
 
 
+def nearest_same_name(pkeys, xs, ys, lkeys, lines, limit_m: float) -> np.ndarray:
+    """Per point (pkeys: the number of its street's name; xs, ys: longitude, latitude) the index of the nearest
+    of the lines with the same number in lkeys, -1 when none of them is within limit_m. Metres on a plane, at the
+    middle latitude of each name's points."""
+    res = np.full(len(pkeys), -1, dtype=np.int64)
+    names = np.intersect1d(pkeys, lkeys)
+    p_order, l_order = np.argsort(pkeys, kind="stable"), np.argsort(lkeys, kind="stable")
+    p_cut = [np.searchsorted(pkeys[p_order], names, side) for side in ("left", "right")]
+    l_cut = [np.searchsorted(lkeys[l_order], names, side) for side in ("left", "right")]
+    metres = math.pi / 180 * EARTH_R_M   # in a degree of latitude
+    for p0, p1, l0, l1 in zip(*p_cut, *l_cut):
+        p, li = p_order[p0:p1], l_order[l0:l1]
+        scale = np.array([metres * math.cos(math.radians(np.median(ys[p]))), metres])
+        tree = shapely.STRtree(shapely.transform(lines[li], lambda xy: xy * scale))
+        i, j = tree.query_nearest(shapely.points(np.column_stack([xs[p], ys[p]]) * scale),
+                                  max_distance=limit_m, all_matches=False)
+        res[p[i]] = li[j]
+    return res
+
+
 def read_poly(path: str):
     """Osmosis .poly file -> shapely (Multi)Polygon."""
     rings_outer, rings_holes = [], []

@@ -79,7 +79,7 @@ The query engine, the CLI and the tests use only the Python standard library
 | `signal` | every traffic light (`highway=traffic_signals` node): `cell`, `lat`, `lon`; `cell = (floor(lat*100)+9000)*40000 + floor(lon*100)+18000`, a square of 0.01 degree (`signals.py`). Not searched: the app's guidance reads the cells along a route and shows a light at the junctions that have one (docs/next-round.md item 36) |
 | `poi_door` | the front door of a POI that is a large building: `entry_id`, `lat`, `lon` (a point of its outline), `how` (`main`: a mapped main entrance; `entrance`: another mapped customer entrance; `parking`: a shop, the side its parking is on). Not in every file: added 2026-11-21, schema version still 1 (an app that does not know the table ignores it). See "Front doors" below |
 | `poi_prefix` | search as you type: (grid `cell`, first 3 characters `p3` of the key, `entry_id`) for named POIs; `cell = (floor(lat*10)+900)*4000 + floor(lon*10)+1800` |
-| `context` | extra place candidates per entry, NOT a single assignment: `source` 3 = populated place within 6 km, 4 = postal city from `addr:city`, 5 = ZIP from `addr:postcode`; `weight` 0..1. Ranking uses them for "in CITY" queries |
+| `context` | extra place candidates per entry, NOT a single assignment: `source` 3 = populated place within 6 km, 4 = postal city from `addr:city`, 5 = ZIP from `addr:postcode` (which address points count for a street: "Streets" below); `weight` 0..1. Ranking uses them for "in CITY" queries |
 | `poi_cat` | category id -> POI (a POI can be in several categories) |
 | `category`, `category_term` | categories and their words (weighted: own words 1.0, iD words 0.6) |
 | `brand`, `brand_alias` | brands keyed by brand:wikidata, and every spelling seen in the data (normalised, plus a no-space form) |
@@ -139,8 +139,15 @@ clusters whose bounding boxes are more than ~600 m apart. Each cluster is one
 street entry with a bounding box (R*Tree) and a representative point (middle
 vertex of its longest piece). The street keeps its municipality and county, and
 gets extra context candidates (nearby populated places, postal cities and ZIPs
-seen on addresses with that street name in that municipality) instead of one
-hard-assigned city.
+seen on addresses with that street name) instead of one hard-assigned city.
+For a street in a municipality those are the addresses of that municipality. In
+no municipality an address point counts only for the street of its name whose
+line is nearest, and only within 200 m of it, as a county can have dozens of
+streets of one name; a postal city or ZIP is then linked when it is the only one
+of the street's points, or has two of them or more and a tenth of them. A
+postal city that is also a nearby place keeps the larger of the two weights
+there. A street with no address point in OpenStreetMap has no ZIP. Unit tests:
+`tests/test_street_zip.py`.
 
 A numbered road is also found by the other spellings of its number (derived
 keys, `route_aliases` in `build.py`): US 30 by `route 30`, the state's own road
