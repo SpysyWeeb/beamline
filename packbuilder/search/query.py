@@ -200,6 +200,8 @@ class SearchEngine:
         own = own_state_forms(self.meta.get("state") or "", self.meta.get("state_name") or "")
         self.listed_states = [(w,) for w in self.tb.get("state_names", [])]
         self.own_state = self.listed_states if ("pa",) in own else own
+        self._state_is_town: dict[tuple, bool] = {}
+        self._last_named = None              # the last question of _named_after_town and its answer
         self.street_types = set(self.tb.get("street_types", []))
         # connector words are never typo-corrected ('near' must not become 'bear')
         self.no_fix = {w for words in self.tb["connectors"].values() for ph in words for w in ph.split()} | \
@@ -435,13 +437,25 @@ class SearchEngine:
         return toks
 
     def _named_after_town(self, rest: list[str], form: tuple, zipc: list[str]) -> bool:
+        """[_ask_named_after_town], not asked again for the same words: one search can read its text twice (crossings),
+        and where the words are no town the lookups read every entry that holds them."""
+        question = (rest, form, zipc)
+        if self._last_named is None or self._last_named[0] != question:
+            self._last_named = (question, self._ask_named_after_town(rest, form, zipc))
+        return self._last_named[1]
+
+    def _ask_named_after_town(self, rest: list[str], form: tuple, zipc: list[str]) -> bool:
         """Whether the state's word [form] after the words [rest] names the state: [rest] ends in a place of the pack, or
         [zipc], the ZIP after it, is one of the pack ('in' of 'pizza in 45202' is not Indiana; nor is 'west virginia'
         before a ZIP that both states have Virginia). A state's word that is itself a town ('new york') needs more, also
         before a ZIP: a town or a part of one before it, not a hamlet or a neighbourhood ('central park new york'), and
         no category or brand ('hilton new york' is the hotel)."""
         towns = set(self.rk["search"]["context_place_types"]) - {"zip"}
-        is_town = any(r[R_TYPE] in towns for r in self.place_lookup(" ".join(form), suffixes=False))
+        # looked up once while the file is open: where no place has the name, the lookup reads every entry with the word
+        is_town = self._state_is_town.get(form)
+        if is_town is None:
+            is_town = any(r[R_TYPE] in towns for r in self.place_lookup(" ".join(form), suffixes=False))
+            self._state_is_town[form] = is_town
         west_virginia = form in (("va",), ("virginia",)) and rest[-1] in ("w", "west")
         if zipc and not is_town and not west_virginia and \
                 any(r[R_TYPE] == "zip" for r in self.place_lookup(zipc[0], suffixes=False)):

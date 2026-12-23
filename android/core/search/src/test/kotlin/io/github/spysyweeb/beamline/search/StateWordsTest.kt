@@ -97,4 +97,48 @@ class StateWordsTest {
         }
         assertEquals("", wrong.joinToString("\n"))
     }
+
+    private val townOhio = "INSERT INTO entry VALUES (999, 1, 'Ohio', 'ohio', NULL, 'town', 41.0, -80.0, 0.5, NULL, NULL, NULL, '')"
+    private fun ohio() = pack("ohio.sqlite", doc.list("states").first { it.jsonObject["state_name"]?.text() == "Ohio" }.jsonObject)
+    private fun SearchEngine.namesTheState(text: String) = search(text, at.lat, at.lon).ownState
+
+    /**
+     * The file is changed behind the open engine: one that looked again would see it. With a town "Ohio" in the pack, a
+     * hamlet before the word does not name the state. The second text is another one: the answer to the same words is kept too.
+     */
+    @Test
+    fun aStatesWordThatIsATownIsLookedUpOnceWhileTheFileIsOpen() {
+        val path = ohio()
+        SearchEngine(path).use { e ->
+            MiniPack.exec(File(path), townOhio)
+            assertEquals(false, e.namesTheState("tinyville ohio"), "looked up at the first search, not when the file was opened")
+            MiniPack.exec(File(path), "DELETE FROM entry WHERE id = 999")
+            assertEquals(false, e.namesTheState("pizza tinyville ohio"), "not looked up again")
+        }
+        SearchEngine(path).use { assertEquals(true, it.namesTheState("pizza tinyville ohio"), "a file opened anew is asked anew") }
+    }
+
+    /** The other way round, as in most packs: there the lookup finds no such place, and that is the slow one. */
+    @Test
+    fun aStatesWordThatIsNoTownIsLookedUpOnceWhileTheFileIsOpen() {
+        val path = ohio()
+        SearchEngine(path).use { e ->
+            assertEquals(true, e.namesTheState("tinyville ohio"))
+            MiniPack.exec(File(path), townOhio)
+            assertEquals(true, e.namesTheState("pizza tinyville ohio"), "not looked up again")
+        }
+        SearchEngine(path).use { assertEquals(false, it.namesTheState("pizza tinyville ohio"), "a file opened anew is asked anew") }
+    }
+
+    /** One search can read its text twice, the first time for two streets that meet: the second time asks nothing. */
+    @Test
+    fun theSameWordsBeforeTheStatesWordAreNotAskedAgain() {
+        val path = ohio()
+        SearchEngine(path).use { e ->
+            assertEquals(false, e.namesTheState("quokka ohio"))
+            MiniPack.exec(File(path), "INSERT INTO entry VALUES (998, 1, 'Quokka', 'quokka', NULL, 'town', 41.0, -80.0, 0.5, NULL, NULL, NULL, '')")
+            assertEquals(false, e.namesTheState("quokka ohio"), "the same words, not asked again")
+            assertEquals(true, e.namesTheState("pizza quokka ohio"), "other words are asked")
+        }
+    }
 }

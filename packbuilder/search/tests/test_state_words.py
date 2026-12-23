@@ -77,6 +77,28 @@ class StateWordsTest(unittest.TestCase):
                     self.assertEqual((own, what, place, first),
                                      (r.get("own_state"), r.get("what"), named[0] if named else None, r["results"][0]["title"]))
 
+    def test_a_state_s_word_is_looked_up_once_while_the_file_is_open(self):
+        for s, e in self.each_state():
+            if s["state_name"] != "Ohio":
+                continue
+            looked_up, lookup = [], e.place_lookup
+            e.place_lookup = lambda key, *a, **k: looked_up.append(key) or lookup(key, *a, **k)
+            for text in ("pizza exampleton ohio", "delaware ohio", "pizza exampleton oh", "delaware oh"):
+                self.assertTrue(e.search(text, *AT)["own_state"], text)
+            self.assertEqual({"ohio": 1, "oh": 1}, {w: looked_up.count(w) for w in ("ohio", "oh")})
+
+    def test_one_search_asks_once_what_stands_before_the_state_s_word(self):
+        for s, e in self.each_state():
+            if s["state_name"] != "Ohio":
+                continue
+            # with the streets' lines a search reads its text twice, the first time for two streets that meet
+            e.has_lines, e.street_lines = True, lambda eid: []
+            looked_up, lookup = [], e.place_lookup
+            e.place_lookup = lambda key, *a, **k: looked_up.append((key, *a)) or lookup(key, *a, **k)
+            self.assertFalse(e.search("quokka chapel ohio", *AT)["own_state"])
+            # this question names no position; the search's own lookups of a place do
+            self.assertEqual([("ohio",), ("quokka chapel",), ("chapel",)], [x for x in looked_up if len(x) == 1])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -100,6 +100,10 @@ class SearchEngine(
     private val listedStates = tables.stateNames.map { listOf(it) }
     /** The words of the pack's own state ([ownStateForms]). */
     private val ownState: List<List<String>>
+    /** The state's words asked so far, and whether each is itself a town of the pack ([askNamedAfterTown]). */
+    private val stateIsTown = HashMap<List<String>, Boolean>()
+    /** The last question of [namedAfterTown] and its answer, one value that never changes: threads need no lock for it. */
+    @Volatile private var lastNamed: Pair<Triple<List<String>, List<String>, String?>, Boolean>? = null
     private val streetTypes = tables.streetTypes
     private val noFix: Set<String>
     var addrOk = false
@@ -584,15 +588,28 @@ class SearchEngine(
     }
 
     /**
+     * [askNamedAfterTown], not asked again for the same words: one search can read its text twice ([crossings]), and where
+     * the words are no town the lookups read every entry that holds them.
+     */
+    private fun namedAfterTown(rest: List<String>, form: List<String>, zip: String?): Boolean {
+        val question = Triple(rest, form, zip)
+        lastNamed?.let { (asked, answer) -> if (asked == question) return answer }
+        return askNamedAfterTown(rest, form, zip).also { lastNamed = question to it }
+    }
+
+    /**
      * Whether the state's word [form] after the words [rest] names the state: [rest] ends in a place of the pack, or
      * [zip], the ZIP after it, is one of the pack ("in" of "pizza in 45202" is not Indiana; nor is "west virginia" before a
      * ZIP that both states have Virginia). A state's word that is itself a town ("new york") needs more, also before a
      * ZIP: a town or a part of one before it, not a hamlet or a neighbourhood ("central park new york"), and no category
      * or brand ("hilton new york" is the hotel).
      */
-    private fun namedAfterTown(rest: List<String>, form: List<String>, zip: String?): Boolean {
+    private fun askNamedAfterTown(rest: List<String>, form: List<String>, zip: String?): Boolean {
         val towns = rk.contextPlaceTypes - "zip"
-        val isTown = placeLookup(form.joinToString(" "), null, suffixes = false).any { it.type in towns }
+        // looked up once while the file is open: where no place has the name, the lookup reads every entry with the word
+        val isTown = synchronized(stateIsTown) { stateIsTown[form] }
+            ?: placeLookup(form.joinToString(" "), null, suffixes = false).any { it.type in towns }
+                .also { synchronized(stateIsTown) { stateIsTown[form] = it } }
         val westVirginia = form.singleOrNull() in VIRGINIA && rest.last() in WEST
         if (zip != null && !isTown && !westVirginia && placeLookup(zip, null, suffixes = false).any { it.type == "zip" }) return true
         if (rest.last() in stop) return false
