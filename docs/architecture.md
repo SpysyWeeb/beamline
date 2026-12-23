@@ -4103,7 +4103,13 @@ Every rule id below needs at least one JVM test in `:nav:session` (N's definitio
   (25 km) in the installed pack that covers it (`SearchHub.placeNear`, asked on `beamline-search` when the
   search opens): "Near Corry"; none that near, "Near the map center". Without a fresh fix (S1's
   fallback) " · no position yet" follows ("Near Howard · no position yet"). While the rows answer words
-  that name a place ("coffee in corry", "walmart meadville"), that place: "Near Corry". The results
+  that name a place ("coffee in corry", "walmart meadville"), that place: "Near Corry". A connecting
+  word ("in", "near", "on", "at", "by") inside a known name splits nothing: "mentor-on-the-lake",
+  "university at buffalo" and "walk in clinic" are read as that name. Where a category or a brand
+  stands before the word, the rows answer both readings ("pizza on main": the shop of that name, as a
+  rule first, and pizza on the Main Street nearby), unless the whole text is itself a brand or a
+  category word: "doubletree by hilton" is only the brand, not a Doubletree near a village named
+  Hilton. A name only half typed is not known yet and is still split. The results
   window on the map says the same after its count when its list is not ranked from the user's position
   ("20 places · Near Corry", `ResultsUi.nearText`). Since 0.1.43 (S4, next-round item 29) words that
   name a place whose rows are none of them in it say so in both places: "None in Corry. Nearest
@@ -4138,6 +4144,15 @@ Every rule id below needs at least one JVM test in `:nav:session` (N's definitio
 - **S4** Merge: if all asked packs have the same `searchRankingSha256`, results are merged by
   score; otherwise the pack containing the position first, then the others. Duplicates (same kind,
   same folded title, within `merge.dedupe_m` = 100 m) keep the higher score. Limit `merge.limit` (10).
+  The state named: when the text names the state of an asked pack after a town, or before a ZIP of
+  that pack ("pizza akron ohio"), the place is that state's. Its rows are used alone when one of them
+  lies in the place; a row that only shares a word with the text does not count. Otherwise the other
+  asked packs are asked again for the same thing around the place, and all rows are merged, so a
+  nearer branch across the state line still shows under "None in <town>. Nearest shown.". Rows that
+  only share a word or are a guessed spelling are then left out when a pack has the thing as a brand
+  or a category, but a guessed spelling of the same kind and name as such a brand or category row
+  counts as one of its branches. A search along a route uses only the answers that asked the named
+  state's pack.
   Exact addresses first (next run, part 1): the engine adds `ranking.json` `weights.house_located`
   (1.0) times the tier value of the street's name match and the distance decay of the house from the
   anchor to a street whose typed house number it located (nothing outside a place the query names,

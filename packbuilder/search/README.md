@@ -65,7 +65,7 @@ The query engine, the CLI and the tests use only the Python standard library
 | `abbreviations.json` | abbreviations, route prefixes, stopwords, connectors ("near", "in", "on") |
 | `ranking.json` | every ranking weight and search limit, plus the addresses join config |
 | `chain_reference.json` | public store counts used for chain coverage |
-| `tests/` | `cases.json` (355 cases: 345 used while tuning, 10 `natural` cases of next-round item 14), `cases_holdout.json` (99 held-out cases), `cases_review.json` (49 cases written from the reviews before the fixes), `points.json`, `run_tests.py`, `check_inputs.py` (bad positions, odd paths, hostile strings) |
+| `tests/` | `cases.json` (376 cases: 366 used while tuning, 10 `natural` cases of next-round item 14), `cases_holdout.json` (99 held-out cases), `cases_review.json` (49 cases written from the reviews before the fixes), `points.json`, `run_tests.py`, `check_inputs.py` (bad positions, odd paths, hostile strings) |
 | `measure.py`, `fuzzy_eval.py`, `brand_eval.py` | the measurement scripts |
 | `wsl_spellfix.sh`, `wsl_linux_check.sh` | WSL helpers (spellfix1 build, Linux python3 run) |
 
