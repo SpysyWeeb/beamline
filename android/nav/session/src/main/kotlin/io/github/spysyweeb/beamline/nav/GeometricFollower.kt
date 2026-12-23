@@ -18,12 +18,13 @@ class GeometricFollowerFactory : RouteFollowerFactory {
  *   step being driven, but at most 300 m behind the last place, to 2 km plus 60 m per second since then ahead of it.
  *   A fix farther from the line than off_route.base_m (or accuracy_factor x its accuracy) does not move the last
  *   place, so a wild one does not drag the search ahead. Where the session has moved the step on before the car is at
- *   its stop (rule A4), the search starts at the last place. The first fix searches the whole line.
+ *   its stop (rule A4), the search starts at the last place.
  * - The search ends at the next stop, or, when that is farther on, arrival.reach_m plus 60 m per second since the
  *   last fix past the last place: the car is past a stop only if it can have driven there unseen. Else a stretch
  *   behind the stop can be the only line near: in a lot beside the road, when the car first goes the other way, turns
  *   round early or misses the turn to the stop. So a stop left out on purpose, or passed without a fix by a car that
- *   also turned round, stays open and the car is led back to it.
+ *   also turned round, stays open and the car is led back to it. The first fix is looked for on the first leg only,
+ *   for the same reason: a trip started when the car is already on a later leg leads to the first stop.
  * - Where the route uses a road twice (out to a stop and back) or crosses itself, a fix can lie about equally near to
  *   two places. The car is at the one as far past the last place it got ahead to (at first the route's start) as the
  *   fix lies from there in a straight line: it drove at least about that far. That place stays while the car goes back
@@ -61,7 +62,7 @@ class GeometricFollower(route: Route, private val rules: GuidanceRules) : RouteF
         val p = LatLon(fix.lat, fix.lon)
         val near = maxOf(rules.offRouteBaseM, rules.offRouteAccuracyFactor * (fix.accuracyM ?: 0f))
         val expected = ahead.alongM + Geo.distanceM(ahead.point, p)
-        val q = lastFixMs?.let { placeOf(fix, p, near, expected, it) } ?: geometry.project(p, expectedM = expected)
+        val q = lastFixMs?.let { placeOf(fix, p, near, expected, it) } ?: geometry.project(p, toM = geometry.legEndAlong(0), expectedM = expected)
         // the search follows fixes near the line only: a wild fix far off the route must not drag it ahead
         if (lastFixMs == null || Geo.distanceM(p, q.point) <= near) {
             if (q.alongM >= anchorAlong) ahead = q

@@ -29,7 +29,8 @@ import kotlin.math.hypot
  * trip ends, only when the car has been there, and every stop it did visit is reached. "There" is the distance of rule A4:
  * arrival.reach_m in a straight line from the end of the leg. The town is one main road (a single line that every route uses
  * both ways, or a divided road with openings every 250 m) with side streets to the north. The driver turns into lots
- * beside the road, first goes the other way, turns round early or misses a turn; the engine answers every new route.
+ * beside the road, first goes the other way, turns round early or misses a turn; the engine
+ * answers every new route, in some errands seconds late, and in some the first fix comes late.
  */
 class MadeUpErrandsTest {
 
@@ -184,11 +185,11 @@ class MadeUpErrandsTest {
         return Errand(town, stops, drive)
     }
 
-    /** Drives errand [seed] and returns what went wrong. */
-    private fun wrongs(seed: Int, errorM: Double, courses: Boolean): List<String> {
+    /** Drives errand [seed] and returns what went wrong; [silentS]: how long no fix comes at first, [answerS]: how long the engine takes for a new route. */
+    private fun wrongs(seed: Int, errorM: Double, courses: Boolean, silentS: Int, answerS: Int): List<String> {
         val r = Random(seed * 7919L)
         val e = errand(r)
-        val errand = "errand $seed (error $errorM m, courses $courses)"
+        val errand = "errand $seed (error $errorM m, courses $courses, first fix after $silentS s, answers after $answerS s)"
         val out = ArrayList<String>()
         fun place(name: String, p: Spot) = Place(name, p.at().let { GeoPoint(it.lat, it.lon) }, PlaceSource.MAP_PIN)
         sessionTest { h ->
@@ -201,14 +202,23 @@ class MadeUpErrandsTest {
             check(h.phase() == Phase.GUIDING) { "${h.state.problem}" }
             val offM = ERROR_LIMIT * errorM                                                       // a fix lies at most so far from the car, each way
             val reachM = GuidanceRules.bundled().arriveReachM + hypot(offM, offM)
+            val silent = minOf(silentS, e.drive.seconds.indexOfFirst { it.car.to(e.stops[0]) < 2 * reachM })   // not past the first stop
             var nearest = Double.MAX_VALUE
             var reached = 0
+            var waitedS = 0
             var dx = 0.0
             var dy = 0.0
             for ((s, now) in e.drive.seconds.withIndex()) {
                 dx = (0.9 * dx + 0.44 * errorM * r.nextGaussian()).coerceIn(-offM, offM)   // it wanders, as a phone's does
                 dy = (0.9 * dy + 0.44 * errorM * r.nextGaussian()).coerceIn(-offM, offM)
                 h.advance(1_000)
+                h.routingGate.gated = answerS > 0
+                if (h.routingGate.waiting > 0 && ++waitedS >= answerS) {
+                    h.routingGate.release()
+                    h.run()
+                    waitedS = 0
+                }
+                if (s < silent) continue
                 val seen = RouteGeometry.move(RouteGeometry.move(MIDDLE, 90.0, now.car.x + dx), 0.0, now.car.y + dy)
                 h.gps(seen.lat, seen.lon, speed = now.speed.toFloat(), bearing = now.course?.toFloat()?.takeIf { courses })
                 val total = h.eventsOf(TripEvent.StopReached::class.java).size + h.eventsOf(TripEvent.Arrived::class.java).size
@@ -229,7 +239,7 @@ class MadeUpErrandsTest {
 
     @Test
     fun `a stop is reached when the car has been there, and only then`() {
-        val wrong = (1..ERRANDS).flatMap { wrongs(it, errorM = listOf(0.0, 3.0, 4.0)[it % 3], courses = it % 4 != 0) }
+        val wrong = (1..ERRANDS).flatMap { wrongs(it, errorM = listOf(0.0, 3.0, 4.0)[it % 3], courses = it % 4 != 0, silentS = listOf(0, 0, 5, 0, 30)[it % 5], answerS = listOf(0, 0, 2, 0, 0, 4, 0)[it % 7]) }
         assertTrue(wrong.isEmpty(), "${wrong.size} of $ERRANDS errands:\n${wrong.take(10).joinToString("\n")}")
     }
 
