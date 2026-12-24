@@ -1690,7 +1690,7 @@ not break across two lines in the banner; the results view shows at most the 20 
     129 trips between public places of Pennsylvania and Ohio the Fastest card showed more minutes than
     the other on 4 (with Avoid highways on 14), and a quicker route that the planner had seen was not
     on the Fastest card on 24 (37).
-    *Built, not released:* one plan gives both cards and they appear together (`docs/architecture.md`
+    *Built in 0.1.46:* one plan gives both cards and they appear together (`docs/architecture.md`
     2.11 "The route sheet", rule P2); Simpler counts real turns and is a card of its own only when it
     saves at least one; on a trip that starts, stops or ends on a road the driver avoids, Fastest uses
     at most 250 m more of that road than the trip's own avoid route does, and Simpler at most 250 m
@@ -1708,7 +1708,7 @@ not break across two lines in the banner; the results view shows at most the 20 
 
 64. **Six faults found by reading the app's code** (a review of the whole app, 2026-12-22; all six
     are mended in code and tests).
-    *Built, not released:*
+    *Built in 0.1.46:*
     - *A stop is ticked off only when the car can have driven there.* On a route that uses a road
       twice (out to a stop and back), a position could be taken for a later place of the route, and
       the stop was ticked off without a visit: from a lot beside the road, after first driving the
@@ -1778,7 +1778,7 @@ not break across two lines in the banner; the results view shows at most the 20 
     read for Pennsylvania only. Of 100 drawn questions like "pizza akron oh" the right place came
     first for 0 to 3 in the six other states, and "akron ohio" found its town for 0 to 7 in five
     of them.
-    *Built, not released:*
+    *Built in 0.1.46:*
     - *A state named after a town or before a ZIP* ("pizza akron oh", "akron ohio", a whole copied
       address ending in "USA"): a kind or a chain with a town and the state comes first for 96 to
       100 of 100 in the six states, a town with its state for 98 to 99. Near a state line the
