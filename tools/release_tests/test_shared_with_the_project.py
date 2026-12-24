@@ -10,7 +10,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "tools"))
-from release_lib import checks, source, update  # noqa: E402
+from release_lib import checks, emulator, source, update  # noqa: E402
 from release_lib.apks import ARM64, UNIVERSAL, Facts  # noqa: E402
 from release_lib.outside import Refused  # noqa: E402
 
@@ -48,6 +48,13 @@ class UpdateFile(unittest.TestCase):
         self.assertEqual(300 * 1024 * 1024, update.MAX_APK_BYTES)
         self.assertIn(f"name.length <= {update.MAX_NAME_CHARS})", app)
         self.assertIn(f'Regex("^{update.APK_FILE}$")'.replace("\\", "\\\\"), app)
+
+
+class TheEmulator(unittest.TestCase):
+    def test_it_is_a_lane_of_its_own(self):
+        lanes = dict(re.findall(r"^  (\w+)\) BL_PORT=(\d+) ;;$", (REPO / "tools/round/env.sh").read_text(encoding="utf-8"), re.M))
+        self.assertIn(emulator.LANE, lanes)
+        self.assertEqual(len(lanes), len(set(lanes.values())), "two lanes share a port")
 
 
 class ChecksOnGitHub(unittest.TestCase):

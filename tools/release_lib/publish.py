@@ -7,8 +7,10 @@ import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
+from pathlib import Path
 
-from .outside import GH_REPO, Refused, ask, run
+from .apks import UNIVERSAL, apk_paths, sha256
+from .outside import GH_REPO, Refused, ask, ask_github, run
 
 LATEST_UPDATE = f"https://github.com/{GH_REPO}/releases/latest/download/update.json"
 TRY_AGAIN_S = 10
@@ -82,6 +84,20 @@ def latest_code() -> int | None:
         raise Refused(f"could not read the latest release: {e}") from None
     except (OSError, http.client.HTTPException, ValueError, KeyError) as e:
         raise Refused(f"could not read the latest release: {type(e).__name__}: {e}") from None
+
+
+def download_latest_apk(folder: Path) -> Path:
+    """The universal APK of the latest release, fetched into [folder] and compared with GitHub's checksum."""
+    release = ask_github("releases/latest")
+    tag = release["tag_name"]
+    apk = apk_paths(folder, tag.removeprefix("v"))[UNIVERSAL]
+    digest = next((a.get("digest") for a in release["assets"] if a["name"] == apk.name), None)
+    if not digest:
+        raise Refused(f"GitHub names no checksum of {apk.name} in release {tag}")
+    ask(["gh", "release", "download", tag, "--repo", GH_REPO, "--pattern", apk.name, "--dir", str(folder)])
+    if digest != f"sha256:{sha256(apk)}":
+        raise Refused(f"the fetched {apk.name} is not the file GitHub names in release {tag}: run this again")
+    return apk
 
 
 def wait_until_served(code: int) -> bool:

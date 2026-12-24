@@ -25,6 +25,7 @@ HEAD = "1" * 40
 OTHER = "2" * 40
 CERT = "d11c6247e6d28c8293fdb61dc10ef62198667327fa83c2e3bb969d6fee818d5f"
 NAME, CODE = "0.2.0", 60
+LAST = (59, "0.1.9")        # the release before this one
 
 
 def job(name: str, conclusion: str | None = "success", steps: list[tuple[str, str]] = ()) -> dict:
@@ -40,7 +41,7 @@ class FakePc:
     """Set the fields to what a test needs, call release(...), then read calls, out and the release."""
 
     def __init__(self):
-        self.root = Path(tempfile.mkdtemp(prefix="release-test-"))
+        self.root = Path(tempfile.mkdtemp(prefix="release-test-")).resolve()
         shutil.copyfile(TOOLS / "release.py", self.file("tools/release.py"))
         if (TOOLS / "release_lib").is_dir():
             shutil.copytree(TOOLS / "release_lib", self.root / "tools/release_lib", ignore=shutil.ignore_patterns("__pycache__"))
@@ -59,6 +60,7 @@ class FakePc:
         self.gradle_exit = 0
         self.gradle_writes = True           # False: it ends well but leaves no APK
         self.gradle_env: dict[str, str] = {}
+        self.app_code = "one"               # another text here makes another file, as changed code does
         self.failing_scan = ""
         self.apk_min_sdk, self.apk_code, self.apk_extra, self.signer = 26, CODE, "", CERT
         self.apk_id = "io.github.spysyweeb.beamline"
@@ -72,8 +74,29 @@ class FakePc:
         self.release_data: dict | None = None    # {"isDraft": bool, "assets": {name: digest}}
         self.unfinished_upload = ""         # a file GitHub lists before it has all of it
         self.create = self.create_all       # what `gh release create` does
+        self.last_apk = b"the last release" # what `gh release download` brings
+        self.last_digest: str | None = "sha256:" + hashlib.sha256(self.last_apk).hexdigest()
         self.latest: list = [CODE - 1]      # answers of the latest address, the last one repeated
         self.serve_after_create = True
+
+        self.on_emulator: tuple[int, str] | None = LAST     # the app's version there; None: no app
+        self.emulator_exit = 0
+        self.emulator_stop_exit: int | None = 0     # None: it goes off, but the script gives no answer
+        self.emulator_up = False
+        self.emulator_env: dict[str, str] = {}
+        self.adb_hangs = False
+        self.adb_refuses = ""               # what adb says when it refuses the install
+        self.adb_forgets = False            # it says Success, but the old version stays
+        self.app_opens = "Status: ok"       # what `am start -W` says
+        self.app_dies_after = None          # seconds after its start, without a word in the log
+        self.app_comes_back = False         # as a new process, after it died
+        self.app_freezes_after = None       # seconds after its start; Android notices only when the app is given something to do
+        self.app_thaws_after = 1_000_000    # seconds after its start; it answers again
+        self.crashes_after = None           # seconds after its start; its process stays (the dialog is open)
+        self.crashes_on_step_up = False     # only at its first start over an older version
+        self.stepped_up = False
+        self.logged: list[tuple[int, str]] = []     # Android's log: (second, line)
+        self.started_at = 0
 
         self.calls: list[list[str]] = []
         self.slept = 0
@@ -138,12 +161,12 @@ class FakePc:
     def run(self, cmd, check=False, **kw):
         cmd = [str(c) for c in cmd]
         self.calls.append(cmd)
-        code, out, err = self.answer(cmd, kw.get("env"))
+        code, out, err = self.answer(cmd, kw.get("env"), kw.get("timeout"))
         if check and code:
             raise subprocess.CalledProcessError(code, cmd, out, err)
         return subprocess.CompletedProcess(cmd, code, out, err)
 
-    def answer(self, cmd, env) -> tuple[int, str, str]:
+    def answer(self, cmd, env, timeout) -> tuple[int, str, str]:
         program, words = Path(cmd[0]).name, cmd[1:]
         if program == "git":
             return self.git(words)
@@ -152,6 +175,18 @@ class FakePc:
         if cmd[:2] == ["sh", "tools/round/gradle.sh"]:
             self.gradle_env = env or {}
             return self.gradle(words)
+        if cmd[:3] == ["sh", "tools/round/emulator.sh", "r"]:
+            self.emulator_env = env or self.emulator_env
+            assert timeout, "without a time limit an emulator that hangs would hold the tool for ever"
+            if cmd[3] == "stop" and self.emulator_stop_exit is None:
+                self.emulator_up = False
+                raise subprocess.TimeoutExpired(cmd, timeout)
+            return self.emulator(*cmd[3:])
+        if cmd[:3] == ["sh", "tools/round/adb.sh", "r"]:
+            assert timeout, "without a time limit an emulator that hangs would hold the tool for ever"
+            if self.adb_hangs:
+                raise subprocess.TimeoutExpired(cmd, timeout)
+            return self.adb(*cmd[3:]) if self.emulator_up else (1, "", "adb: device 'emulator-5576' not found")
         if cmd[0] == sys.executable:
             bad = self.failing_scan and self.failing_scan in " ".join(words)
             return (1, "one breach\n", "") if bad else (0, "0 breaches\n", "")
@@ -184,9 +219,57 @@ class FakePc:
             return 0, "", ""
         abis = self.native["arm64-v8a" if "-Pbeamline.abi=arm64-v8a" in words else "universal"]
         with zipfile.ZipFile(self.file("data/gradle/i/build/app/outputs/apk/release/app-release.apk"), "w") as z:
+            # ZipInfo has a fixed date, so the same code always makes the same file
+            z.writestr(zipfile.ZipInfo("classes.dex"), self.app_code)
             for abi in abis:
-                z.writestr(f"lib/{abi}/libroutes.so", abi)
+                z.writestr(zipfile.ZipInfo(f"lib/{abi}/libroutes.so"), abi)
         return 0, "", ""
+
+    def emulator(self, what):
+        self.emulator_up = what == "start" and not self.emulator_exit
+        return self.emulator_exit if what == "start" else self.emulator_stop_exit, "", ""
+
+    def adb(self, *words) -> tuple[int, str, str]:
+        """The answers are shortened copies of what Android 16 says."""
+        if words[:2] == ("install", "-r"):
+            if self.adb_refuses:
+                return 1, "", self.adb_refuses
+            if not self.adb_forgets:
+                self.stepped_up = bool(self.on_emulator) and self.on_emulator[0] < self.apk_code
+                self.on_emulator = (self.apk_code, NAME) if words[2] == str(self.out / f"beamline-{NAME}.apk") else LAST
+            return 0, "Success\n", ""
+        assert words[0] == "shell" and len(words) == 2, f"the tests know no stand-in for adb {words}"
+        line = words[1]
+        if line.startswith("dumpsys package "):
+            if not self.on_emulator:
+                return 0, f"Unable to find package: {self.apk_id}\n", ""
+            return 0, "    versionCode={} minSdk=26 targetSdk=36\n    versionName={}\n".format(*self.on_emulator), ""
+        if line == "date +%s":
+            return 0, f"{int(self.slept)}\n", ""
+        if line.startswith("am start "):
+            self.started_at = self.slept
+            if self.crashes_on_step_up and self.stepped_up:
+                self.logged.append((self.slept + 2, self.crash()))
+            self.stepped_up = False
+            return 0, f"Stopping: {self.apk_id}\n{self.app_opens}\n", ""
+        if line.startswith("pidof "):
+            gone = self.app_dies_after is not None and self.slept - self.started_at >= self.app_dies_after
+            return 0, "4343\n" if gone and self.app_comes_back else "" if gone else "4242\n", ""
+        if line.startswith("input keyevent "):
+            since_start = self.slept - self.started_at
+            if self.app_freezes_after is not None and self.app_freezes_after <= since_start < self.app_thaws_after - 5:
+                self.logged.append((self.slept + 5, f"I am_anr  : [0,4242,{self.apk_id},552091204,Input dispatching timed out"))
+            return 0, "", ""
+        if line.startswith("logcat ") and " am_crash am_anr" in line:
+            log = list(self.logged)
+            if self.crashes_after is not None:
+                log.append((self.started_at + self.crashes_after, self.crash()))
+            since = float(line.split(" -T ")[1].split()[0])
+            return 0, "--------- beginning of events\n" + "".join(f"{text}\n" for second, text in log if since <= second <= self.slept), ""
+        raise AssertionError(f"the tests know no stand-in for adb {words}")
+
+    def crash(self) -> str:
+        return f"I am_crash: [4242,0,{self.apk_id},552091204,java.lang.NoSuchMethodError,no a(),b.java,1,0]"
 
     def gh(self, words):
         if words[:2] == ["release", "view"]:
@@ -197,11 +280,18 @@ class FakePc:
             return 0, json.dumps({"isDraft": self.release_data["isDraft"], "assets": assets}), ""
         if words[:2] == ["release", "create"]:
             return self.create([Path(w) for w in words if w.startswith(str(self.root))])
+        if words[:2] == ["release", "download"]:
+            assert words[2] == f"v{LAST[1]}", "another release was fetched"
+            (Path(words[words.index("--dir") + 1]) / words[words.index("--pattern") + 1]).write_bytes(self.last_apk)
+            return 0, "", ""
         if words[0] == "api":
             assert words[2:] == ["--method", "GET"], "only reading is allowed"
             if self.gh_nonsense:
                 return 0, "<html>", ""
             path = words[1].split("?")[0].split("/")
+            if path[-2:] == ["releases", "latest"]:
+                names = f"beamline-{LAST[1]}.apk", f"beamline-{LAST[1]}-arm64.apk", "update.json"
+                return 0, json.dumps({"tag_name": f"v{LAST[1]}", "assets": [{"name": n, "digest": self.last_digest} for n in names]}), ""
             if path[-1] == "runs":
                 assert words[1].split("head_sha=")[1].split("&")[0] == HEAD, "the checks of another commit were asked for"
                 return 0, json.dumps({"workflow_runs": [{"id": r["id"], "status": r["status"]} for r in self.runs]}), ""
