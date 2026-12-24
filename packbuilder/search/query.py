@@ -202,6 +202,7 @@ class SearchEngine:
         self.own_state = self.listed_states if ("pa",) in own else own
         self._state_is_town: dict[tuple, bool] = {}
         self._last_named = None              # the last question of _named_after_town and its answer
+        self._place_alts: set[str] | None = None   # _place_alt_keys, once read
         self.street_types = set(self.tb.get("street_types", []))
         # connector words are never typo-corrected ('near' must not become 'bear')
         self.no_fix = {w for words in self.tb["connectors"].values() for ph in words for w in ph.split()} | \
@@ -344,11 +345,12 @@ class SearchEngine:
             rows = self.db.execute(f"SELECT {ENTRY_COLS} FROM entry e WHERE e.name_key >= ? AND e.name_key < ? "
                                    "AND e.kind = 1 ORDER BY e.importance DESC LIMIT 10",
                                    (key, prefix_upper(key))).fetchall()
-        if not rows:
+        if not rows and key and key in self._place_alt_keys():
+            # reads every entry with these words ('street': tens of thousands), so only for a key it can find
             rows = self.db.execute(
                 f"SELECT {ENTRY_COLS} FROM entry_fts f JOIN entry e ON e.id = f.rowid "
                 "WHERE entry_fts MATCH ? AND e.kind = 1 ORDER BY e.importance DESC LIMIT 20",
-                (" AND ".join(fts_quote(t) for t in key.split()),)).fetchall() if key else []
+                (" AND ".join(fts_quote(t) for t in key.split()),)).fetchall()
             rows = [r for r in rows if key in (r[R_ALT] or "").split("|")]
 
         def k(r):  # most important first; nearer first among similar
@@ -356,6 +358,13 @@ class SearchEngine:
             return -(r[R_IMP] - min(d, 300) / 1000.0)
         rows.sort(key=k)
         return rows
+
+    def _place_alt_keys(self) -> set[str]:
+        """The keys of the places' other names (few places have any), read once while the file is open: at the first lookup that needs them."""
+        if self._place_alts is None:
+            self._place_alts = {k for alt, in self.db.execute("SELECT alt_keys FROM entry WHERE kind = 1 AND alt_keys IS NOT NULL")
+                                for k in alt.split("|")}
+        return self._place_alts
 
     def name_exists(self, key: str) -> bool:
         return self.db.execute("SELECT 1 FROM entry WHERE name_key = ? LIMIT 1", (key,)).fetchone() is not None
@@ -447,8 +456,7 @@ class SearchEngine:
         return toks
 
     def _named_after_town(self, rest: list[str], form: tuple, zipc: list[str]) -> bool:
-        """[_ask_named_after_town], not asked again for the same words: one search can read its text twice (crossings),
-        and where the words are no town the lookups read every entry that holds them."""
+        """[_ask_named_after_town], not asked again for the same words: one search can read its text twice (crossings)."""
         question = (rest, form, zipc)
         if self._last_named is None or self._last_named[0] != question:
             self._last_named = (question, self._ask_named_after_town(rest, form, zipc))
@@ -461,7 +469,7 @@ class SearchEngine:
         before a ZIP: a town or a part of one before it, not a hamlet or a neighbourhood ('central park new york'), and
         no category or brand ('hilton new york' is the hotel)."""
         towns = set(self.rk["search"]["context_place_types"]) - {"zip"}
-        # looked up once while the file is open: where no place has the name, the lookup reads every entry with the word
+        # looked up once while the file is open: the answer is the same for every search
         is_town = self._state_is_town.get(form)
         if is_town is None:
             is_town = any(r[R_TYPE] in towns for r in self.place_lookup(" ".join(form), suffixes=False))

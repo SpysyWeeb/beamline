@@ -12,6 +12,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
@@ -100,6 +101,48 @@ class StateWordsTest(unittest.TestCase):
             self.assertFalse(e.search("quokka chapel ohio", *AT)["own_state"])
             # this question names no position; the search's own lookups of a place do
             self.assertEqual([("ohio",), ("quokka chapel",), ("chapel",)], [x for x in looked_up if len(x) == 1])
+
+    def test_only_another_name_of_a_place_is_looked_for_among_all_the_entries(self):
+        """The step that reads every entry with a word ('street') runs only for the key of a place's other name, and
+        what those names are is read once, at the first lookup that needs it."""
+        ohio = next(s for s in DOC["states"] if s["state_name"] == "Ohio")
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+            path = os.path.join(d, "ohio.sqlite")
+            pack(path, {**ohio, "streets": [f"{n} Wombat Street" for n in ("First", "Second", "Third")]})
+            db = sqlite3.connect(path)
+            # the second place has the words of the first one's other name, but not that name
+            for eid, kind, name, others in ((901, 1, "Quokkaburg", "bilby hill|numbatville"), (902, 1, "Wombatburg", "hill bilby"),
+                                            (903, 2, "Dingo Road", "dingo trail")):
+                db.execute("INSERT INTO entry VALUES (?, ?, ?, ?, ?, 'hamlet', ?, ?, 0.5, NULL, NULL, NULL, '')",
+                           (eid, kind, name, normalize.key(name), others, *AT))
+                db.execute("INSERT INTO entry_fts(rowid, names) VALUES (?, ?)", (eid, normalize.key(name) + " " + others.replace("|", " ")))
+            db.commit()
+            db.close()
+            asked, connect = [], sqlite3.connect
+
+            def listening(*a, **k):
+                db = connect(*a, **k)
+                db.set_trace_callback(asked.append)
+                return db
+            with mock.patch.object(query.sqlite3, "connect", listening):
+                e = query.SearchEngine(path)
+            try:
+                def count(words):
+                    return sum(words in sql for sql in asked)
+                self.assertEqual(0, count("alt_keys IS NOT NULL"), "not read when the file is opened")
+                self.assertEqual("Exampleton", e.place_lookup("exampleton")[0][query.R_NAME])
+                self.assertEqual(0, count("alt_keys IS NOT NULL"), "not read for a place found by its name")
+                # 'dingo trail' is another name of a street, 'hill' a part of a place's other name
+                for key in ("street", "wombat street", "dingo trail", "hill", ""):
+                    self.assertEqual([], e.place_lookup(key), key)
+                self.assertEqual(0, count("entry_fts MATCH"), "no lookup of these reads the entries with the word")
+                for n, key in enumerate(("bilby hill", "numbatville"), 1):
+                    self.assertEqual(["Quokkaburg"], [r[query.R_NAME] for r in e.place_lookup(key)], key)
+                    self.assertEqual(n, count("entry_fts MATCH"))
+                self.assertEqual(1, count("alt_keys IS NOT NULL"), "the places' other names are read once")
+                self.assertTrue(e.search("pizza numbatville ohio", *AT)["own_state"])
+            finally:
+                e.db.close()
 
 
 if __name__ == "__main__":

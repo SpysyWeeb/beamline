@@ -105,6 +105,8 @@ class SearchEngine(
     private val stateIsTown = HashMap<List<String>, Boolean>()
     /** The last question of [namedAfterTown] and its answer, one value that never changes: threads need no lock for it. */
     @Volatile private var lastNamed: Pair<Triple<List<String>, List<String>, String?>, Boolean>? = null
+    /** [placeAltKeys], once read: like [lastNamed] a value that never changes, so two threads can only read it twice. */
+    @Volatile private var placeAlts: Set<String>? = null
     private val streetTypes = tables.streetTypes
     private val noFix: Set<String>
     var addrOk = false
@@ -493,11 +495,11 @@ class SearchEngine(
             rows = entries("SELECT $ENTRY_COLS FROM entry e WHERE e.name_key >= ? AND e.name_key < ? " +
                 "AND e.kind = 1 ORDER BY e.importance DESC LIMIT 10", key, prefixUpper(key))
         }
-        if (rows.isEmpty()) {
-            rows = if (key.isNotEmpty()) entries(
-                "SELECT $ENTRY_COLS FROM entry_fts f JOIN entry e ON e.id = f.rowid " +
-                    "WHERE entry_fts MATCH ? AND e.kind = 1 ORDER BY e.importance DESC LIMIT 20",
-                Py.split(key).joinToString(" AND ") { ftsQuote(it) }) else emptyList()
+        if (rows.isEmpty() && key.isNotEmpty() && key in placeAltKeys()) {
+            // reads every entry with these words ("street": tens of thousands), so only for a key it can find
+            rows = entries("SELECT $ENTRY_COLS FROM entry_fts f JOIN entry e ON e.id = f.rowid " +
+                "WHERE entry_fts MATCH ? AND e.kind = 1 ORDER BY e.importance DESC LIMIT 20",
+                Py.split(key).joinToString(" AND ") { ftsQuote(it) })
             rows = rows.filter { key in (it.alt ?: "").split("|") }
         }
         return rows.sortedBy { r ->
@@ -505,6 +507,11 @@ class SearchEngine(
             -(r.imp - minOf(d, 300.0) / 1000.0)
         }
     }
+
+    /** The keys of the places' other names (few places have any), read once while the file is open: at the first lookup that needs them. */
+    private fun placeAltKeys(): Set<String> = placeAlts
+        ?: db.query("SELECT alt_keys FROM entry WHERE kind = 1 AND alt_keys IS NOT NULL")
+            .flatMapTo(HashSet()) { (it[0] as String).split("|") }.also { placeAlts = it }
 
     private fun nameExists(key: String): Boolean = db.first("SELECT 1 FROM entry WHERE name_key = ? LIMIT 1", key) != null
 
@@ -602,10 +609,7 @@ class SearchEngine(
         return if (left.size > 1 && ZIP4_RE.matches(left.last()) && ZIP5_RE.matches(left[left.size - 2])) left.dropLast(1) else left
     }
 
-    /**
-     * [askNamedAfterTown], not asked again for the same words: one search can read its text twice ([crossings]), and where
-     * the words are no town the lookups read every entry that holds them.
-     */
+    /** [askNamedAfterTown], not asked again for the same words: one search can read its text twice ([crossings]). */
     private fun namedAfterTown(rest: List<String>, form: List<String>, zip: String?): Boolean {
         val question = Triple(rest, form, zip)
         lastNamed?.let { (asked, answer) -> if (asked == question) return answer }
@@ -621,7 +625,7 @@ class SearchEngine(
      */
     private fun askNamedAfterTown(rest: List<String>, form: List<String>, zip: String?): Boolean {
         val towns = rk.contextPlaceTypes - "zip"
-        // looked up once while the file is open: where no place has the name, the lookup reads every entry with the word
+        // looked up once while the file is open: the answer is the same for every search
         val isTown = synchronized(stateIsTown) { stateIsTown[form] }
             ?: placeLookup(form.joinToString(" "), null, suffixes = false).any { it.type in towns }
                 .also { synchronized(stateIsTown) { stateIsTown[form] = it } }

@@ -1,5 +1,6 @@
 package io.github.spysyweeb.beamline.search
 
+import androidx.sqlite.SQLiteException
 import java.io.File
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -12,6 +13,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -122,7 +124,7 @@ class StateWordsTest {
         SearchEngine(path).use { assertEquals(true, it.namesTheState("pizza tinyville ohio"), "a file opened anew is asked anew") }
     }
 
-    /** The other way round, as in most packs: there the lookup finds no such place, and that is the slow one. */
+    /** The other way round, as in most packs: there the lookup finds no such place, and that answer is kept too. */
     @Test
     fun aStatesWordThatIsNoTownIsLookedUpOnceWhileTheFileIsOpen() {
         val path = ohio()
@@ -143,6 +145,53 @@ class StateWordsTest {
             MiniPack.exec(File(path), "INSERT INTO entry VALUES (998, 1, 'Quokka', 'quokka', NULL, 'town', 41.0, -80.0, 0.5, NULL, NULL, NULL, '')")
             assertEquals(false, e.namesTheState("quokka ohio"), "the same words, not asked again")
             assertEquals(true, e.namesTheState("pizza quokka ohio"), "other words are asked")
+        }
+    }
+
+    /** A hamlet of the Ohio file with [others], the keys of its other names. */
+    private fun hamlet(id: Int, name: String, vararg others: String) = arrayOf(
+        "INSERT INTO entry VALUES ($id, 1, '$name', '${norm.key(name)}', '${others.joinToString("|")}', 'hamlet', 41.0, -80.0, 0.5, NULL, NULL, NULL, '')",
+        "INSERT INTO entry_fts(rowid, names) VALUES ($id, '${norm.key(name)} ${others.joinToString(" ")}')",
+    )
+
+    /**
+     * The step of the place lookup that reads every entry with a word: without the index behind it, it would fail.
+     * The ZIP at the end is in no file here, so only a place before the state's word can name the state.
+     */
+    @Test
+    fun aWordThatIsNoPlacesOtherNameIsNotLookedForAmongAllTheEntries() {
+        val path = ohio()
+        // "dingo trail" is another name of a street, "hill" a part of a place's other name
+        MiniPack.exec(File(path), *hamlet(901, "Quokkaburg", "bilby hill"),
+            "INSERT INTO entry VALUES (902, 2, 'Dingo Road', 'dingo road', 'dingo trail', 'residential', 41.0, -80.0, 0.5, NULL, NULL, NULL, '')")
+        SearchEngine(path).use { e ->
+            MiniPack.exec(File(path), "DROP TABLE entry_fts")
+            for (words in listOf("street", "ohio street", "dingo trail", "hill")) assertEquals(false, e.parse("$words ohio 88888").ownState, words)
+            assertThrows(SQLiteException::class.java, { e.parse("bilby hill ohio 88888") }, "a place's other name is looked for there")
+        }
+    }
+
+    /** The file is changed behind the open engine, and the ZIP is in no file here, as above. */
+    @Test
+    fun thePlacesOtherNamesAreReadOnceAtTheFirstLookupThatNeedsThem() {
+        val path = ohio()
+        SearchEngine(path).use { e ->
+            MiniPack.exec(File(path), *hamlet(901, "Quokkaburg", "bilby hill", "numbatville"))
+            for (words in listOf("bilby hill", "numbatville")) assertEquals(true, e.namesTheState("pizza $words ohio 88888"), "$words: not read when the file was opened")
+            MiniPack.exec(File(path), *hamlet(903, "Wombatburg", "dingoville"))
+            assertEquals(false, e.namesTheState("pizza dingoville ohio 88888"), "not read again")
+        }
+        SearchEngine(path).use { assertEquals(true, it.namesTheState("pizza dingoville ohio 88888"), "a file opened anew is asked anew") }
+    }
+
+    /** Each of the two places has the words of the other one's other name, but not that name. */
+    @Test
+    fun aPlaceIsFoundByItsOtherNameAndNotByTheSameWordsInAnotherOrder() {
+        val path = ohio()
+        MiniPack.exec(File(path), *hamlet(901, "Wombatburg", "hill bilby"), *hamlet(902, "Quokkaburg", "bilby hill"))
+        SearchEngine(path).use { e ->
+            for ((text, place) in listOf("pizza bilby hill ohio" to "Quokkaburg", "pizza hill bilby ohio" to "Wombatburg"))
+                assertEquals(place, e.search(text, at.lat, at.lon).namedPlace?.name, text)
         }
     }
 }
