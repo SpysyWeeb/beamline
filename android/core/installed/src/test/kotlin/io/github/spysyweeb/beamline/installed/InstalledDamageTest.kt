@@ -139,7 +139,7 @@ class InstalledDamageTest {
                 assertEquals(listOf("OH", "PA"), l.installed.value.routing!!.states)
                 assertRoutable(l.installed.value.routing, "oh")
                 assertEquals(tiles, tileSetFile(), "the road file is not written again")
-                // told as a state whose roads are missing is told: on the map, "Not used: us-oh: ..."
+                // these exact words: the map's notice, the States screen and the search know the damaged part by them
                 assertEquals(listOf(PackIssue("us-oh", "search part search.sqlite: install the state again")), l.installed.value.issues)
             }
         }

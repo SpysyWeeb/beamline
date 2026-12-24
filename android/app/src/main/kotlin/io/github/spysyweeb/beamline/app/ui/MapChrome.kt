@@ -42,9 +42,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.spysyweeb.beamline.api.data.InstalledSet
 import io.github.spysyweeb.beamline.api.data.PackIssue
 import io.github.spysyweeb.beamline.feature.states.MapChip
 import io.github.spysyweeb.beamline.feature.states.MapChipText
+import io.github.spysyweeb.beamline.feature.states.model.StatesPresenter
 
 /** The map's panels and round buttons, as the app shell had them (SP2: the pill uses the same panel). */
 internal fun panel(night: Boolean) = if (night) Color(0xF215191E) else Color(0xF2FFFFFF)
@@ -219,13 +221,24 @@ internal fun ChipLabel(chip: MapChip, night: Boolean) {
     }
 }
 
+/**
+ * The words of [issue] in the notice below, and the rows they may take: what a driver can do about a damaged search or
+ * house-number file is never cut off (at a large font it takes three rows and more), an installer's reason is.
+ */
+internal fun problemLine(issue: PackIssue, set: InstalledSet): Pair<String, Int> =
+    StatesPresenter.damageNotice(issue, set)?.let { it to Int.MAX_VALUE } ?: ("Not used: ${issue.folder}: ${issue.reason}" to 2)
+
 /** Installed folders that are not on the map: say so instead of leaving them out silently. */
 @Composable
-internal fun ProblemNotice(issues: List<PackIssue>, night: Boolean) {
+internal fun ProblemNotice(set: InstalledSet, night: Boolean) {
+    val issues = set.issues
     if (issues.isEmpty()) return
     Surface(shape = RoundedCornerShape(4.dp), color = panel(night), contentColor = panelText(night)) {
         Column(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
-            issues.take(3).forEach { Text("Not used: ${it.folder}: ${it.reason}", fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+            issues.take(3).forEach {
+                val (text, rows) = problemLine(it, set)
+                Text(text, fontSize = 12.sp, maxLines = rows, overflow = TextOverflow.Ellipsis)
+            }
             if (issues.size > 3) Text("and ${issues.size - 3} more", fontSize = 12.sp)
         }
     }

@@ -4,6 +4,7 @@ import io.github.spysyweeb.beamline.api.data.InstallStatus
 import io.github.spysyweeb.beamline.api.data.InstallStep
 import io.github.spysyweeb.beamline.api.data.InstalledSet
 import io.github.spysyweeb.beamline.api.data.PackInfo
+import io.github.spysyweeb.beamline.api.data.PackIssue
 import io.github.spysyweeb.beamline.download.AddOffer
 import io.github.spysyweeb.beamline.download.CatalogPack
 import io.github.spysyweeb.beamline.download.CatalogProblem
@@ -26,6 +27,7 @@ import io.github.spysyweeb.beamline.download.WaitReason
 import io.github.spysyweeb.beamline.download.spaceNeeded
 import io.github.spysyweeb.beamline.feature.states.StatesMode
 import io.github.spysyweeb.beamline.units.UnitFormatter
+import java.io.File
 import java.time.ZoneId
 
 /** Per-state status (6.7). */
@@ -344,6 +346,27 @@ object StatesPresenter {
         return text to Texts.chipDescription(text)
     }
 
+    /**
+     * The map's notice for an issue that one damaged file of a state in use makes (its search or its house numbers are
+     * off, its map and roads go on); null for any other issue.
+     */
+    fun damageNotice(issue: PackIssue, installed: InstalledSet): String? {
+        val name = installed.packs.firstOrNull { File(it.folder).name == issue.folder }?.name ?: return null
+        return damage(issue, Texts.searchDamagedNotice(name), Texts.houseNumbersDamagedNotice(name))
+    }
+
+    /** What the damaged files of [pack] switched off, in the words of its row and window; empty when none is damaged. */
+    private fun damageLines(pack: PackInfo, installed: InstalledSet): List<String> =
+        installed.issues.filter { it.folder == File(pack.folder).name }
+            .mapNotNull { damage(it, Texts.searchDamaged(pack.name), Texts.houseNumbersDamaged(pack.name)) }
+
+    /** [search] or [houseNumbers] for the installer's issue about that part's file ("search part search.sqlite: ..."); null for another issue. */
+    private fun damage(issue: PackIssue, search: String, houseNumbers: String): String? = when {
+        issue.reason.startsWith("search part ") -> search
+        issue.reason.startsWith("addresses part ") -> houseNumbers
+        else -> null
+    }
+
     fun status(code: String, input: StatesInput): StateStatus = status(code, input, offer(input))
 
     private fun status(code: String, input: StatesInput, offer: UpdateOffer): StateStatus {
@@ -606,6 +629,8 @@ object StatesPresenter {
         if (pack.addressesFile != null && input.changesOptionalParts && job == null) {
             hnAction = Action(Texts.REMOVE_HOUSE_NUMBERS, StatesEvent.RemoveHouseNumbers(pack.packId), enabled = !held)
         }
+        // not while the state's own job runs: an update brings the file back
+        val damage = if (job == null) damageLines(pack, input.installed) else emptyList()
         val removeBlock = when {
             held -> Texts.NO_REMOVE_DURING_TRIP
             job?.phase == JobPhase.PAUSED -> Texts.updatePaused(pack.name) // audit F70 part 2
@@ -623,8 +648,8 @@ object StatesPresenter {
         val oneAtATime = if (other != null && (actions.any { it.event is StatesEvent.Update || it.event == StatesEvent.UpdateAll } || hnAction?.event is StatesEvent.AddHouseNumbers)) oneAtATime(other) else null
         return StateRowUi(
             code = pack.state, name = pack.name, status = if (job != null) StateStatus.IN_PROGRESS else if (update) StateStatus.UPDATE_AVAILABLE else StateStatus.INSTALLED,
-            line = line, builtLine = built, houseNumbersLine = hn, houseNumbersAction = hnAction, note = listOfNotNull(note, removeBlock, oneAtATime).joinToString("\n").ifEmpty { null },
-            actions = actions, stateDescription = listOfNotNull(line, built, hn).joinToString(". "), progress = job?.let { fraction(it) }, packId = pack.packId,
+            line = line, builtLine = built, houseNumbersLine = hn, houseNumbersAction = hnAction, note = (damage + listOfNotNull(note, removeBlock, oneAtATime)).joinToString("\n").ifEmpty { null },
+            actions = actions, stateDescription = listOfNotNull(line, built, hn, damage.joinToString(" ").ifEmpty { null }).joinToString(". "), progress = job?.let { fraction(it) }, packId = pack.packId,
             highlighted = pack.state == input.selected,
         )
     }
@@ -639,21 +664,21 @@ object StatesPresenter {
 
     /**
      * A state on this phone the installer cannot use (its map, manifest or install record is damaged): it is among the
-     * issues, not the packs, but its folder and its roads still take room. The installer's reasons and Remove; its
-     * download stays among the states to add, and does not stop Remove, which can make the room for it. Null for any
-     * other state.
+     * issues, not the packs, but its folder and its roads still take room. What to do and Remove (the installer's
+     * reasons stay in the issues, which the notice on the map shows); its download stays among the states to add, and
+     * does not stop Remove, which can make the room for it. Null for any other state.
      */
     private fun refusedRow(code: String, name: String, status: StateStatus, input: StatesInput): StateRowUi? {
         if (input.installed.packs.any { it.state == code }) return null
         val id = packIdOf(code)
-        val reasons = input.installed.issues.filter { it.folder == id }.map { it.reason }
-        if (reasons.isEmpty()) return null
+        if (input.installed.issues.none { it.folder == id }) return null
+        val says = Texts.cantUse(name)
         val held = input.installed.changesHeldBy != null
         return StateRowUi(
             code = code, name = name, status = status, line = null,
-            note = (if (held) reasons + Texts.NO_REMOVE_DURING_TRIP else reasons).joinToString("\n"),
+            note = if (held) says + "\n" + Texts.NO_REMOVE_DURING_TRIP else says,
             actions = listOf(Action(Texts.REMOVE, StatesEvent.Remove(id), enabled = !held, destructive = true)),
-            stateDescription = reasons.joinToString(". "), packId = id, highlighted = code == input.selected,
+            stateDescription = says, packId = id, highlighted = code == input.selected,
         )
     }
 
@@ -863,8 +888,9 @@ object StatesPresenter {
     /**
      * P14: the window of a state on this phone: the row's lines (the first keeps "On this phone", which the
      * row leaves to its heading, P63), "Up to date. List checked ..." when the fetched list has nothing newer
-     * ("The update is waiting for Ohio." when its newer pack is kept back), the house-number line with its
-     * action beside it, and the row's actions. Laid out as the row is (P62): Remove apart from the others.
+     * and no file of the state is damaged (its note says that one; "The update is waiting for Ohio." when its newer
+     * pack is kept back), the house-number line with its action beside it, and the row's actions. Laid out as the row
+     * is (P62): Remove apart from the others.
      * Before: the first line, the build date and Close.
      */
     private fun installedSheet(pack: PackInfo, input: StatesInput, v: CatalogView?, offer: UpdateOffer): SheetUi {
@@ -873,6 +899,7 @@ object StatesPresenter {
         val waits = keptBack(offer, pack)
         val upToDate = when {
             waits != null -> Texts.updateWaits(waits.waitsFor.map { it.name })
+            damageLines(pack, input.installed).isNotEmpty() -> null
             row.status == StateStatus.INSTALLED && ready != null && ready.view.catalog.packs.any { it.id == pack.packId } -> Texts.upToDate(Texts.date(ready.view.checkedAtMs, input.zone))
             else -> null
         }

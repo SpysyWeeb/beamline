@@ -284,6 +284,7 @@ internal class InstalledCore(
             if (p.install?.routingMerged == true && !merged) {
                 issues += PackIssue(p.dir.name, NOT_IN_SET)
             }
+            // the screens tell these issues by their first words, "search part" and "addresses part"
             for (part in p.partProblems.keys) {
                 issues += PackIssue(p.dir.name, "$part part ${p.manifest.allParts.getValue(part).file}: $INSTALL_AGAIN")
             }

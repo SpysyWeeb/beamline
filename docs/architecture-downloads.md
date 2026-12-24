@@ -141,7 +141,8 @@ below are Pennsylvania's: 548 MB measured (appendix A) plus a placeholder of 31 
    - **Offline** (possible only with a cached list): "You're offline. The download starts when
      you're connected." and **[Download when online]**.
    - **Not enough space** (the estimate of 2.6 is above the free space): the "On this phone" line
-     becomes "Needs about 2.0 GB free. This phone has 0.8 GB free." and the button **[Free up
+     becomes "Needs about 2.0 GB free. This phone has 0.8 GB free." (when both sizes would read the
+     same: "Needs about 5.3 GB free. This phone is 45 MB short.") and the button **[Free up
      space]** (opens the system storage screen, `ACTION_MANAGE_STORAGE` with
      `EXTRA_REQUESTED_BYTES`); [Cancel]. Free up space asks Android for the whole need, the total its
      documentation asks for (not need less free); no such page: the storage settings; neither: the line
@@ -241,9 +242,16 @@ opened from Settings → States, from the map's chip (1.5), from search's `OpenS
   progress, not a job that was there when the screen opened, not a turn of the phone, not a change of
   the job while the driver scrolls or searches. Packs copied in
   other ways keep today's "copied outside the app, not checked" note.
+  A state with a damaged search or house-number file (its map and roads go on) says so in its row:
+  "Search doesn't work in Delaware. Remove it and download it again.", "House numbers don't work in
+  Delaware. Remove it and download it again."; in its window that takes the place of "Up to date. ...".
+  Not while a job of that state runs. The notice on the map says "Delaware: search doesn't work.
+  Remove the state and download it again." or "Delaware: house numbers don't work. Remove the state
+  and download it again."; any other issue has the installer's reason there.
   A state whose folder the installer refuses (a damaged map, manifest or install record: it is among
   `InstalledSet.issues`, not the packs) has a row here too, also while no list of states is known:
-  its name, the installer's reason and **Remove**. Its download stays under "Add a state", and a tap
+  its name, "Beamline can't use the files of Ohio. Remove it, or download it again." and
+  **Remove**. Its download stays under "Add a state", and a tap
   on the row opens the sheet of a state to add.
   Under the heading, before the rows, a **card** when the states on the phone are updated together
   (1.3, "Several states together"): "New map data for 2 states · 1.1 GB download" with the button

@@ -49,15 +49,26 @@ internal object Texts {
     const val SEARCH_FAILED = "Search could not read the map data. Try again."
     const val NO_SEARCH_DATA = "Search needs a state on this phone. Add a state to search its places and addresses."
     /**
-     * NO_SEARCH_DATA when states are installed but none can be searched (a search part P marked
-     * unusable, or one the search refused at open: another address normaliser, no fingerprint, a
-     * file that cannot be opened). The button stays "Add a state" (3.8 S7): the States screen is
-     * where a state is updated or added. S's words.
+     * NO_SEARCH_DATA when states are installed but none can be searched and none has a damaged
+     * search file, which [searchSkips] names (a search part made for another version, or one the
+     * search refused at open: another address normaliser, no fingerprint, a file that cannot be
+     * opened). The button stays "Add a state" (3.8 S7): the States screen is where a state is
+     * updated or added. S's words.
      */
     const val SEARCH_UNUSABLE = "Search can't use the installed maps. Update them, or add a state, on the States screen."
-    /** Audit F57 part 1 (S3): the packs refused for the generation while others answer. */
-    fun searchSkips(names: List<String>) = if (names.size == 1) "Search can't use the ${names[0]} map. Update it on the States screen."
-        else "Search can't use ${names.size} installed maps. Update them on the States screen."
+    /** Audit F57 part 1 (S3): the packs refused for the generation, by what helps; null without one. */
+    fun searchSkips(names: UnusableNames): String? = listOfNotNull(
+        when (names.damaged.size) {
+            0 -> null
+            1 -> "Search doesn't work in ${names.damaged[0]}. Remove it on the States screen and download it again."
+            else -> "Search doesn't work in ${names.damaged.size} installed states. Remove them on the States screen and download them again."
+        },
+        when (names.toUpdate.size) {
+            0 -> null
+            1 -> "Search can't use the ${names.toUpdate[0]} map. Update it on the States screen."
+            else -> "Search can't use ${names.toUpdate.size} installed maps. Update them on the States screen."
+        },
+    ).joinToString(" ").ifEmpty { null }
     const val BROKEN_NOTICE = "Your saved places could not be read, so the list starts empty. The old file is kept on this phone."
     const val NEWER_NOTICE = "These saved places were made by a newer Beamline. Update the app to see and change them."
     const val WRITE_FAILED = "Could not save. The phone may be out of space."

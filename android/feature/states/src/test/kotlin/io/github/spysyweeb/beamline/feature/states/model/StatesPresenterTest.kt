@@ -437,6 +437,65 @@ class StatesPresenterTest {
         assertTrue(removed.available.any { it.code == "PA" }, "once removed it is offered for download again")
     }
 
+    /** A damaged search or house-number file: the row and the window of that state say what does not work and what helps, a screen reader too. */
+    @Test
+    fun aDamagedSearchOrAddressFileIsSaidOnTheRowAndInTheWindow() {
+        val search = PackIssue("us-pa", "search part search.sqlite: install the state again")
+        val houses = PackIssue("us-pa", "addresses part addresses.sqlite: install the state again")
+        val noSearch = "Search doesn't work in Pennsylvania. Remove it and download it again."
+        val noHouses = "House numbers don't work in Pennsylvania. Remove it and download it again."
+        val pack = installedPa().copy(searchFile = null, searchProblem = "search part search.sqlite: missing")
+        fun shown(p: PackInfo, vararg issues: PackIssue, held: String? = null, job: DownloadJob? = null) = StatesPresenter.present(input(
+            mode = StatesMode.MANAGE, selected = "PA", sheet = true, job = job,
+            installed = InstalledSet(scanned = true, packs = listOf(p), issues = issues.toList(), changesHeldBy = held)))
+
+        val row = shown(pack, search).onPhone.single()
+        assertEquals(noSearch, row.note)
+        assertEquals("Data from Nov 14, 2026 · 1.1 GB. Built Nov 15, 2026. House numbers: included. $noSearch", row.stateDescription)
+        assertEquals("Data from Nov 14, 2026 · 1.1 GB", row.line, "the rest of the row stays")
+        // in the window it takes the place of "Up to date. ..."
+        assertEquals(listOf("On this phone · data from Nov 14, 2026 · 1.1 GB", "Built Nov 15, 2026", noSearch), shown(pack, search).sheet!!.lines)
+
+        assertEquals(noHouses, shown(installedPa(addresses = null), houses).onPhone.single().note)
+        assertEquals("$noSearch\n$noHouses", shown(pack.copy(addressesFile = null), search, houses).onPhone.single().note, "both damaged: both sentences")
+        assertEquals("$noSearch\nYou can't remove a state during a trip.", shown(pack, search, held = "Not while guiding").onPhone.single().note)
+        assertEquals(noSearch, shown(pack.copy(packVersion = 1), search).onPhone.single().note, "also while an update is offered")
+
+        // not while its own update runs, which brings the file back
+        val updating = shown(pack.copy(packVersion = 1), search, job = job(JobPhase.DOWNLOADING, kind = JobKind.UPDATE)).onPhone.single()
+        assertEquals("Pennsylvania is being updated. Cancel the update to remove it.", updating.note)
+        // nothing is said of another issue of a state in use, of another state's file, or of a search part an update repairs
+        val built = installedPa().copy(searchFile = null, searchProblem = "built with another address normaliser")
+        for (other in listOf(shown(installedPa(), PackIssue("us-pa", "its routing tiles are not in the routing set: install the state again")),
+            shown(installedPa(), search.copy(folder = "us-oh")), shown(built))) {
+            assertNull(other.onPhone.single { it.code == "PA" }.note)
+            assertTrue("Up to date. List checked Nov 16, 2026." in other.sheet!!.lines, "${other.sheet!!.lines}")
+        }
+    }
+
+    /**
+     * Just short of space: when the two sizes read the same, the sheet says how much is missing; in every other case what is free.
+     * The need: 1,952,464,828 bytes with house numbers.
+     */
+    @Test
+    fun aSheetJustShortOfSpaceSaysHowMuchIsMissing() {
+        val need = 1_952_464_828L
+        fun line(free: Long, installed: PackInfo? = null, kind: SheetKind = SheetKind.STATE) = StatesPresenter.present(input(selected = "PA", sheet = true, free = free, kind = kind,
+            mode = if (installed == null) StatesMode.FIRST_RUN else StatesMode.MANAGE, installed = InstalledSet(scanned = true, packs = listOfNotNull(installed)))).sheet!!.spaceLine
+        assertEquals("Needs about 2.0 GB free. This phone is 1.5 MB short.", line(need - 1_500_000))
+        assertEquals("Needs about 2.0 GB free. This phone is less than 1 MB short.", line(need - 1))
+        assertEquals("Needs about 2.0 GB free. This phone has 1.9 GB free.", line(need - 45_000_000))
+        assertEquals("On this phone: 1.1 GB. Free now: 2.0 GB.", line(need), "exactly enough")
+        assertEquals("Needs about 2.0 GB free. This phone is 1.5 MB short.", line(need - 1_500_000, installedPa(version = 1), SheetKind.UPDATE), "an update")
+        // whole gigabytes from 10 GB on
+        assertEquals("Needs about 5.3 GB free. This phone is 45 MB short.", Texts.needsSpace(5_340_000_000, 5_295_000_000))
+        assertEquals("Needs about 12 GB free. This phone is 600 MB short.", Texts.needsSpace(12_300_000_000, 11_700_000_000))
+        assertEquals("Needs about 10 GB free. This phone has 9.9 GB free.", Texts.needsSpace(9_960_000_000, 9_940_000_000))
+        // the card of a job that stopped has a sentence of its own, which stays
+        assertEquals("Pennsylvania needs 1.9 GB free. This phone has 1.9 GB free.",
+            StatesPresenter.jobUi(job(JobPhase.PAUSED, pause = PauseReason.NO_SPACE).copy(freeBytes = 1_899_000_000), input()).line)
+    }
+
     /**
      * A damaged map, manifest or install record: the installer lists such a state among its issues only, but its folder
      * and its roads are still on the phone. Here it can be removed, whatever is known of the list of states.
@@ -444,12 +503,13 @@ class StatesPresenterTest {
     @Test
     fun aStateTheInstallerCannotUseIsListedWithRemove() {
         val why = "map part map.pmtiles: not a PMTiles file"
+        val says = "Beamline can't use the files of Ohio. Remove it, or download it again."   // the installer's reason stays in the issues
         val ohio = InstalledSet(scanned = true, packs = listOf(installedPa()), issues = listOf(PackIssue("us-oh", why)))
         for (list in listOf(catalog(pa(), pa(id = "us-oh", state = "OH", name = "Ohio")), CatalogState.Off, CatalogState.Loading(null), CatalogState.Failed(CatalogProblem.NO_NETWORK, null))) {
             val ui = StatesPresenter.present(input(catalog = list, mode = StatesMode.MANAGE, installed = ohio))
             assertEquals(listOf("Ohio", "Pennsylvania"), ui.onPhone.map { it.name }, "$list")
             val row = ui.onPhone.first()
-            assertEquals(listOf("OH", null, why, why), listOf(row.code, row.line, row.note, row.stateDescription))
+            assertEquals(listOf("OH", null, says, says), listOf(row.code, row.line, row.note, row.stateDescription))
             assertEquals(listOf(Action("Remove", StatesEvent.Remove("us-oh"), destructive = true)), row.actions)
             val keys = listEntries(ui, withMap = true).map { it.key }
             assertEquals(keys.distinct(), keys, "a list with one key twice cannot be drawn")
@@ -462,7 +522,7 @@ class StatesPresenterTest {
         val alone = InstalledSet(scanned = true, issues = listOf(PackIssue("us-oh", why), PackIssue("us-oh", "its roads are gone")))
         val only = StatesPresenter.present(input(mode = StatesMode.MANAGE, installed = alone))
         assertEquals("On this phone", only.onPhoneTitle)
-        assertEquals("$why\nits roads are gone", only.onPhone.single().note)
+        assertEquals(says, only.onPhone.single().note, "one sentence, however many reasons")
         assertEquals(listOf("OH"), StatesPresenter.present(input(mode = StatesMode.MANAGE, installed = ohio, query = "ohi")).onPhone.map { it.code })
         assertEquals(listOf("PA"), StatesPresenter.present(input(mode = StatesMode.MANAGE, installed = ohio, query = "penn")).onPhone.map { it.code })
         assertTrue(StatesPresenter.present(input(installed = ohio)).onPhone.isEmpty(), "the first run has no such section")
@@ -485,7 +545,7 @@ class StatesPresenterTest {
 
         val trip = StatesPresenter.present(input(mode = StatesMode.MANAGE, installed = ohio.copy(changesHeldBy = "Not while guiding"))).onPhone.first()
         assertFalse(trip.actions.single().enabled)
-        assertEquals("no manifest.json\nYou can't remove a state during a trip.", trip.note)
+        assertEquals("Beamline can't use the files of Ohio. Remove it, or download it again.\nYou can't remove a state during a trip.", trip.note)
         // while it is downloaded again (paused for lack of space, say) Remove stays: it makes room
         val again = job(JobPhase.PAUSED, pause = PauseReason.NO_SPACE).copy(packId = "us-oh", name = "Ohio", state = "OH")
         val ui = StatesPresenter.present(input(mode = StatesMode.MANAGE, installed = ohio, job = again))

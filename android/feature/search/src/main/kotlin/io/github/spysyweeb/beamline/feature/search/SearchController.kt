@@ -43,6 +43,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.time.LocalDateTime
 import java.time.ZoneId
 import kotlin.math.floor
@@ -70,8 +71,14 @@ internal interface PackSearcher {
     /** Audit F54: the installed set is now [set] (a new generation, or the first): let go of what an older one held. */
     fun installedChanged(set: InstalledSet) {}
     /** Audit F57: the names of the packs of [set] with search data that are refused for this generation; empty when none. */
-    fun unusable(set: InstalledSet): List<String> = emptyList()
+    fun unusable(set: InstalledSet): UnusableNames = UnusableNames()
 }
+
+/**
+ * The states whose search is refused for the generation, by what helps: [damaged], removed and downloaded again (its
+ * search file is damaged); [toUpdate], updated (its search part was made for another version of the search).
+ */
+internal data class UnusableNames(val damaged: List<String> = emptyList(), val toUpdate: List<String> = emptyList())
 
 /** [SearchHub] made on first use, on the search thread (its fingerprint is computed there, not at app start). */
 internal class HubSearcher(make: () -> SearchHub = { SearchHub() }) : PackSearcher {
@@ -122,12 +129,16 @@ internal class HubSearcher(make: () -> SearchHub = { SearchHub() }) : PackSearch
         /**
          * Audit F57 part 1: the packs of [set] with search data refused for the generation: a search part the installed
          * list says cannot be used ([PackInfo.searchProblem]; it then has no search file, and the hub never opens it), or
-         * a [problems] text other than the two tried again after 30 s (CANNOT_OPEN, CANNOT_READ).
+         * a [problems] text other than the two tried again after 30 s (CANNOT_OPEN, CANNOT_READ). A damaged search file is one
+         * the installer has an issue for in the state's folder ("search part search.sqlite: ..."); no other cause has one.
          */
-        internal fun unusableNames(set: InstalledSet, problems: Map<String, String>): List<String> = set.packs.filter { p ->
-            p.searchProblem != null ||
-                problems[p.packId]?.let { it != SearchHub.CANNOT_OPEN && it != SearchHub.CANNOT_READ } == true
-        }.map { it.name }
+        internal fun unusableNames(set: InstalledSet, problems: Map<String, String>): UnusableNames {
+            val (damaged, toUpdate) = set.packs.filter { p ->
+                p.searchProblem != null ||
+                    problems[p.packId]?.let { it != SearchHub.CANNOT_OPEN && it != SearchHub.CANNOT_READ } == true
+            }.partition { p -> set.issues.any { it.folder == File(p.folder).name && it.reason.startsWith("search part ") } }
+            return UnusableNames(damaged.map { it.name }, toUpdate.map { it.name })
+        }
     }
 }
 
@@ -166,7 +177,7 @@ internal class SearchController(
     /** The set [noData] was learned on had packs: installed, but none searchable (its own line). */
     private var noDataWithPacks = false
     /** Audit F57 part 1: the packs refused for this generation ([PackSearcher.unusable]), learned in [prepare]; reset on open. */
-    private var unusableNames: List<String> = emptyList()
+    private var unusableNames = UnusableNames()
     private var engineRows: List<Pair<ResultRowUi, Place>> = emptyList()
     /** The text [engineRows] answer (null: none yet), so Enter can show the list's own rows on the map. */
     private var engineRowsText: String? = null
@@ -299,7 +310,7 @@ internal class SearchController(
         query = ""
         noData = false
         noDataWithPacks = false
-        unusableNames = emptyList()
+        unusableNames = UnusableNames()
         engineRows = emptyList()
         rowsText = null
         answered = false
@@ -345,7 +356,7 @@ internal class SearchController(
                     val has = searcher.hasSearchData(set, near)
                     has to searcher.unusable(set)
                 } catch (_: Exception) {
-                    true to emptyList()   // decided again by the first search; never kept as a message (PV2)
+                    true to UnusableNames()   // decided again by the first search; never kept as a message (PV2)
                 }
             }
             // the refused names hold for the set, however much was typed meanwhile
@@ -1410,11 +1421,16 @@ internal class SearchController(
             else -> SearchPhase.RESULTS
         }
         // audit F57 part 1: the packs refused for the generation, when nothing else claims the line
-        val skips = unusableNames.takeIf { it.isNotEmpty() }?.let(Texts::searchSkips)
+        val skips = Texts.searchSkips(unusableNames)
         val msg = message ?: when (phase) {
             // nothing installed: add a state; installed but none searchable: telling the driver to
             // add the state they already have would send them in a circle (review finding)
-            SearchPhase.NO_SEARCH_DATA -> if (noDataWithPacks) Texts.SEARCH_UNUSABLE else Texts.NO_SEARCH_DATA
+            // (a state with a damaged search file is named, with what helps)
+            SearchPhase.NO_SEARCH_DATA -> when {
+                !noDataWithPacks -> Texts.NO_SEARCH_DATA
+                unusableNames.damaged.isNotEmpty() -> skips
+                else -> Texts.SEARCH_UNUSABLE
+            }
             SearchPhase.NO_RESULTS -> if (skips != null) "${Texts.NO_RESULTS}. $skips" else Texts.NO_RESULTS
             else -> skips
         }

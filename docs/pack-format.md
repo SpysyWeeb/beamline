@@ -296,8 +296,9 @@ unexpected exception gives a fixed sentence with at most its class name.
   JSON object for the routing index.
 
 A search or address file that fails switches off only the search, or only the house numbers, of that
-state: its map and roads go on, and the app says to install the state again. A pack that fails in
-any other part is not used; the app shows its folder and the reason. As long as its `routing.json`
+state: its map and roads go on, and the app says to remove the state and download it again. A pack
+that fails in any other part is not used; the States screen says to remove it or download it again,
+and the notice on the map shows its folder and the reason. As long as its `routing.json`
 is whole its roads stay in the merged set, until packs of another road build are installed. At
 install every part must pass.
 

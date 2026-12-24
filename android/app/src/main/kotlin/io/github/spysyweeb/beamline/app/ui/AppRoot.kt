@@ -364,7 +364,7 @@ fun AppRoot(g: AppGraph, flows: AppFlows, frameRate: FrameRateRequest, screenMax
                         results?.let { r -> flows.areaSearch?.let { a ->
                             if (TripGates.areaChipActs(a)) ChipButton(areaChip(a, r.query), night) { flows.onSearchArea() } else ChipLabel(areaChip(a, r.query), night)
                         } }
-                        ProblemNotice(set.issues, night)
+                        ProblemNotice(set, night)
                         chip?.let { c -> ChipButton(c, night) { flows.openStates() } }
                         // outside every installed state, zoomed in: say why the map is plain, one tap to States
                         if (chip == null && flows.noMapHere) ChipButton(NO_MAP_HERE, night) { flows.openStates() }

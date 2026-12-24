@@ -4140,8 +4140,12 @@ Every rule id below needs at least one JVM test in `:nav:session` (N's definitio
   installed list marks unusable, which is never opened) is named on the search screen when no other
   line claims it: "Search can't use the Pennsylvania map. Update it on the States screen." (two or
   more: "Search can't use 2 installed maps. Update them on the States screen."; after no places, "No
-  places found. " before it) (0.1.44, audit F57); a pack that only failed to open or read for now
-  stays unnamed while another answers.
+  places found. " before it) (0.1.44, audit F57). One whose search file is damaged (the installed
+  list has an issue for its search part) may have no update to repair it, so its line is "Search
+  doesn't work in Delaware. Remove it on the States screen and download it again." (two or more:
+  "Search doesn't work in 2 installed states. Remove them on the States screen and download them
+  again."), also when no state can be searched; with states of both kinds, both sentences. A pack
+  that only failed to open or read for now stays unnamed while another answers.
 - **S4** Merge: if all asked packs have the same `searchRankingSha256`, results are merged by
   score; otherwise the pack containing the position first, then the others. Duplicates (same kind,
   same folded title, within `merge.dedupe_m` = 100 m) keep the higher score. Limit `merge.limit` (10).

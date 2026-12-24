@@ -1,6 +1,7 @@
 package io.github.spysyweeb.beamline.feature.search
 
 import io.github.spysyweeb.beamline.api.data.InstalledSet
+import io.github.spysyweeb.beamline.api.data.PackIssue
 import io.github.spysyweeb.beamline.api.model.Bounds
 import io.github.spysyweeb.beamline.api.model.GeoPoint
 import io.github.spysyweeb.beamline.search.RecentPlaces
@@ -93,12 +94,13 @@ class StatesNearTest {
     @Test
     fun aStateWithoutASearchFileIsNamedAndNotOpened() {
         val pa = SearchFeatureTest.pa(searchFile = null)
-        val set = InstalledSet(7, true, listOf(pa.copy(searchProblem = "damaged"), pa.copy(packId = "us-oh", name = "Ohio")), null)
+        val set = InstalledSet(7, true, listOf(pa.copy(searchProblem = "damaged"), pa.copy(packId = "us-oh", name = "Ohio", folder = "packs/us-oh")), null,
+            listOf(PackIssue("us-pa", "search part search.sqlite: install the state again")))
         var opened = 0
         val hub = HubSearcher { SearchHub(expectedFingerprint = null, opener = { opened++; throw IllegalStateException("busy") }, warmUp = false) }
         hub.prepare(set, SearchFeatureTest.ZOO)
         assertFalse(hub.hasSearchData(set, SearchFeatureTest.ZOO))
-        assertEquals(listOf("Pennsylvania"), hub.unusable(set))
+        assertEquals(UnusableNames(damaged = listOf("Pennsylvania")), hub.unusable(set))
         assertEquals(0, opened)
     }
 

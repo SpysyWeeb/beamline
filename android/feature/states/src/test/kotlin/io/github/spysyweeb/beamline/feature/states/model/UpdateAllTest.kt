@@ -241,6 +241,8 @@ class UpdateAllTest {
         assertNull(short.connectionLine)
         assertEquals(Action("Free up space", StatesEvent.FreeUpSpace(need)), short.primary)
         assertEquals(Action("Cancel", StatesEvent.CloseSheet), short.secondary)
+        // just short: both sizes would read 3.6 GB
+        assertEquals("Needs about 3.6 GB free. This phone is 2.0 MB short.", sheet(free = need - 2_000_000).spaceLine)
     }
 
     /**
@@ -419,6 +421,8 @@ class UpdateAllTest {
         val need = spaceNeeded(listOf(PackChoice(oh(), JobKind.INSTALL, true), PackChoice(pa(), JobKind.UPDATE, true)), true, roads(phone), 0, margin)
         val short = present(input(list, phone, selected = "OH", sheet = true, free = 2_100_000_000)).sheet!!
         assertEquals("Needs about 3.7 GB free. This phone has 2.1 GB free.", short.spaceLine)
+        assertEquals("Needs about 3.7 GB free. This phone is 2.0 MB short.",
+            present(input(list, phone, selected = "OH", sheet = true, free = need - 2_000_000)).sheet!!.spaceLine, "both sizes would read 3.7 GB")
         assertNull(short.connectionLine)
         assertEquals(Action("Free up space", StatesEvent.FreeUpSpace(need)), short.primary)
         assertEquals(Action("Cancel", StatesEvent.CloseSheet), short.secondary)

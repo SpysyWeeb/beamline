@@ -93,7 +93,9 @@ object Texts {
     const val USE_MOBILE_DATA = "Use mobile data"
     const val OFFLINE_SHEET = "You're offline. The download starts when you're connected."
     const val WHEN_ONLINE = "Download when online"
-    fun needsSpace(need: Long, free: Long) = "Needs about ${space(need)} free. This phone has ${space(free)} free."
+    /** Just short of space both sizes can read the same: then what is missing, not what is free. */
+    fun needsSpace(need: Long, free: Long) = "Needs about ${space(need)} free. " +
+        if (space(need) == space(free)) "This phone is ${size(need - free)} short." else "This phone has ${space(free)} free."
     const val FREE_UP_SPACE = "Free up space"
     const val FREE_UP_FAILED = "Couldn't open the phone's storage settings. Free up space in the phone's Settings app."
     fun oneAtATime(downloading: String) = "One state at a time. $downloading is downloading."
@@ -218,6 +220,13 @@ object Texts {
     const val HOUSE_NUMBERS_INCLUDED = "House numbers: included"
     const val HOUSE_NUMBERS_NOT_INCLUDED = "House numbers: not included"
     const val NOT_CHECKED = "copied outside the app, not checked"
+    /** A state on this phone whose folder the installer refuses. */
+    fun cantUse(name: String) = "Beamline can't use the files of $name. Remove it, or download it again."
+    /** A damaged search or house-number file: the state's row and window, then the notice on the map. */
+    fun searchDamaged(name: String) = "Search doesn't work in $name. Remove it and download it again."
+    fun houseNumbersDamaged(name: String) = "House numbers don't work in $name. Remove it and download it again."
+    fun searchDamagedNotice(name: String) = "$name: search doesn't work. Remove the state and download it again."
+    fun houseNumbersDamagedNotice(name: String) = "$name: house numbers don't work. Remove the state and download it again."
     const val REMOVE = "Remove"
     const val KEEP = "Keep"
     fun removeTitle(name: String) = "Remove $name?"

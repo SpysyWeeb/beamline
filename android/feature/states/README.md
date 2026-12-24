@@ -71,7 +71,7 @@ sh tools/round/gradle.sh g :feature:states:testDebugUnitTest
 sh tools/round/gradle.sh g :feature:states:connectedDebugAndroidTest     # emulator beamline_g up (sh tools/round/emulator.sh g start)
 ```
 
-JVM tests of 10.2 (121): `StateShapesTest` (the real asset, the taps at a 393 dp card, the inside
+JVM tests of 10.2 (123): `StateShapesTest` (the real asset, the taps at a 393 dp card, the inside
 rule and each of its differences from 6.8), `StatesPresenterTest` (the texts of section 1 by
 status, phase and reason; sheets, the window of a state on this phone; the search, its X "Clear
 text" and "No state matches"; destructive actions; the chip, its end and its count from three
@@ -150,5 +150,5 @@ The other device checks of 10.3 run in `:demo:states`.
   names are shortened; after Update all the banner is "Ohio and Pennsylvania are ready." with OK
   only; a state added with updates ends as a state added alone ("Ohio is ready." with Show on map,
   and its notification).
-- A state whose folder the installer refuses is listed under "On this phone" with the installer's
-  reason and Remove, also while no list of states is known.
+- A state whose folder the installer refuses is listed under "On this phone" with what to do (remove
+  it, or download it again) and Remove, also while no list of states is known.

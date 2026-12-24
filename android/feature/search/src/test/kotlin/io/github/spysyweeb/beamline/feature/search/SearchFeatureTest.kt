@@ -2,6 +2,7 @@ package io.github.spysyweeb.beamline.feature.search
 
 import io.github.spysyweeb.beamline.api.data.InstalledSet
 import io.github.spysyweeb.beamline.api.data.PackInfo
+import io.github.spysyweeb.beamline.api.data.PackIssue
 import io.github.spysyweeb.beamline.api.data.RoutingSet
 import io.github.spysyweeb.beamline.api.model.Bounds
 import io.github.spysyweeb.beamline.api.model.GeoPoint
@@ -83,7 +84,7 @@ internal class FakeSearcher : PackSearcher {
     /** Audit F45: while set, every details read (details, detailsAt, detailsOf) fails as a busy file does. */
     var failDetails = false
     /** Audit F57: the names of the packs refused for this generation (HubSearcher.unusable). */
-    var unusableNames: List<String> = emptyList()
+    var unusableNames = UnusableNames()
     override fun unusable(set: InstalledSet) = unusableNames
     /** Audit F54: the generations installedChanged was told of, with the thread it ran on. */
     val changed = ArrayList<Pair<Long, String>>()
@@ -856,7 +857,7 @@ class SearchFeatureTest {
     @Test
     fun aRefusedPackIsNamedOnTheSearchScreen() {
         val skips = "Search can't use the Pennsylvania map. Update it on the States screen."
-        fake.unusableNames = listOf("Pennsylvania")
+        fake.unusableNames = UnusableNames(toUpdate = listOf("Pennsylvania"))
         f.open(SearchMode.GO_TO, gps)
         settle()
         assertEquals(SearchPhase.START, ui.phase)
@@ -871,11 +872,11 @@ class SearchFeatureTest {
         settle()
         assertEquals(SearchPhase.NO_RESULTS, ui.phase)
         assertEquals("No places found. $skips", ui.message)
-        fake.unusableNames = listOf("Pennsylvania", "Ohio")
+        fake.unusableNames = UnusableNames(toUpdate = listOf("Pennsylvania", "Ohio"))
         f.open(SearchMode.GO_TO, gps)
         settle()
         assertEquals("Search can't use 2 installed maps. Update them on the States screen.", ui.message)
-        fake.unusableNames = emptyList()
+        fake.unusableNames = UnusableNames()
         f.open(SearchMode.GO_TO, gps)
         settle()
         assertNull(ui.message)
@@ -888,12 +889,12 @@ class SearchFeatureTest {
         val de = pa().copy(packId = "us-de", name = "Delaware", state = "DE", folder = "packs/us-de", searchFile = null,
             searchProblem = "built with another address normaliser")   // as the installer makes it: the reason, and no search file
         val set = InstalledSet(5, true, listOf(pa(), oh, de), null)
-        assertEquals(listOf("Pennsylvania", "Delaware"), HubSearcher.unusableNames(set, mapOf("us-pa" to SearchHub.OTHER_NORMALISER, "us-oh" to SearchHub.CANNOT_OPEN)))
-        assertEquals(listOf("Pennsylvania", "Delaware"), HubSearcher.unusableNames(set, mapOf("us-pa" to SearchHub.NO_FINGERPRINT, "us-oh" to SearchHub.CANNOT_READ)))
+        assertEquals(UnusableNames(toUpdate = listOf("Pennsylvania", "Delaware")), HubSearcher.unusableNames(set, mapOf("us-pa" to SearchHub.OTHER_NORMALISER, "us-oh" to SearchHub.CANNOT_OPEN)))
+        assertEquals(UnusableNames(toUpdate = listOf("Pennsylvania", "Delaware")), HubSearcher.unusableNames(set, mapOf("us-pa" to SearchHub.NO_FINGERPRINT, "us-oh" to SearchHub.CANNOT_READ)))
         // a real hub whose packs cannot be opened for now: only the pack marked unusable is named
         val hub = HubSearcher { SearchHub(expectedFingerprint = null, opener = { throw IllegalStateException("busy") }, warmUp = false) }
         hub.prepare(set)
-        assertEquals(listOf("Delaware"), hub.unusable(set))
+        assertEquals(UnusableNames(toUpdate = listOf("Delaware")), hub.unusable(set))
     }
 
     /**
@@ -922,6 +923,46 @@ class SearchFeatureTest {
             problems = mapOf("us-oh" to forNow)
             assertNull(messageAfterASearch(), forNow)
         }
+    }
+
+    /**
+     * What helps a state the search cannot use: one whose search file is damaged (the installed list has an issue for its search
+     * part) is removed and downloaded again; one built for another version of the search is updated.
+     */
+    @Test
+    fun aDamagedSearchFileSaysRemoveAndDownloadAgain() {
+        fun damaged(id: String, name: String) = pa(searchFile = null).copy(packId = id, name = name, folder = "packs/$id", searchProblem = "search part search.sqlite: missing") to
+            PackIssue(id, "search part search.sqlite: install the state again")
+        val (de, deIssue) = damaged("us-de", "Delaware")
+        val (dc, dcIssue) = damaged("us-dc", "District of Columbia")
+        val f = SearchFeature(installed, recents, saved, MutableStateFlow(units), scope, dispatcher, object : PackSearcher by fake {
+            override fun unusable(set: InstalledSet) = HubSearcher.unusableNames(set, emptyMap())
+        })
+        fun message(packs: List<PackInfo>, issues: List<PackIssue>): String? {
+            installed.value = InstalledSet(installed.value.generation + 1, true, packs, null, issues)
+            f.open(SearchMode.GO_TO, gps)
+            settle()
+            return f.ui.value.message
+        }
+        val again = "Search doesn't work in Delaware. Remove it on the States screen and download it again."
+        assertEquals(again, message(listOf(pa(), de), listOf(deIssue)))
+        assertEquals("Search doesn't work in 2 installed states. Remove them on the States screen and download them again.",
+            message(listOf(pa(), de, dc), listOf(dcIssue, deIssue)))
+
+        // an update is the cure of these: today's words stay, also when that state has another issue
+        val houses = PackIssue("us-oh", "addresses part addresses.sqlite: install the state again")
+        for (why in listOf("built with another address normaliser", "search part is beamline-search-sqlite v1; this app reads beamline-search-sqlite v2")) {
+            val oh = pa(searchFile = null).copy(packId = "us-oh", name = "Ohio", folder = "packs/us-oh", searchProblem = why)
+            assertEquals("Search can't use the Ohio map. Update it on the States screen.", message(listOf(pa(), oh), emptyList()), why)
+            assertEquals("Search can't use the Ohio map. Update it on the States screen.", message(listOf(pa(), oh), listOf(houses)), why)
+            assertEquals("$again Search can't use the Ohio map. Update it on the States screen.", message(listOf(pa(), de, oh), listOf(deIssue)), "one of each: both sentences")
+        }
+
+        // no other state answers: the damaged one is still named, with "Add a state" under it
+        fake.hasData = false
+        assertEquals(again, message(listOf(de), listOf(deIssue)))
+        assertEquals(SearchPhase.NO_SEARCH_DATA, f.ui.value.phase)
+        assertEquals(Texts.SEARCH_UNUSABLE, message(listOf(de.copy(searchProblem = "built with another address normaliser")), emptyList()))
     }
 
     /** Audit F57 part 2 (0.1.44): the lookup's guess in another town or state says so, not "Exact address". */
