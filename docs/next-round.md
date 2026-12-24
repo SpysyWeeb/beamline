@@ -1725,7 +1725,7 @@ not break across two lines in the banner; the results view shows at most the 20 
     - *A damaged file of one state costs only what it holds.* When the check of a state's search
       file or house-number file failed, the whole state left the phone's roads. Now only that
       state's search, or its house numbers, is switched off and routes still plan; a state the app
-      cannot use at all stays on the States screen with the reason and Remove.
+      cannot use at all stays on the States screen with what to do and Remove.
     - *The search screen names a state whose search is switched off*, beside the rows of the states
       that work.
     - *After an app update the route engine's settings file is written anew* when it is missing or
@@ -1735,6 +1735,13 @@ not break across two lines in the banner; the results view shows at most the 20 
       asked about 12.7 GB.
     - *Search opens only the states it needs*, chosen by their map boxes, and closes a state not
       used for two minutes. Before, it opened every installed state and never closed one.
+    - *A damaged file is told in words a driver can act on* (the owner's wording, 2026-12-23). The
+      States screen, the notice on the map and the search screen name the state, what does not
+      work (search, or house numbers) and what helps: "Search doesn't work in Delaware. Remove it
+      and download it again." A state the app cannot use at all reads "Beamline can't use the
+      files of Delaware. Remove it, or download it again." A download sheet that is just short of
+      space says what is missing ("This phone is 45 MB short.") where it showed the same size
+      twice.
 
     *Tried on emulators, 2026-12-23:* a state with a damaged search file kept its routes and was
     named on the search screen; one with a damaged map file was removed and downloaded again with
@@ -1744,12 +1751,21 @@ not break across two lines in the banner; the results view shows at most the 20 
     Update all for three states ran to its end with 100 MB more free than the 5.3 GB it asked for:
     no message about space, and 0.6 GB was still free at its tightest moment; with too little
     space it refused before any download, and every state went on working.
+    *The new texts on an emulator, 2026-12-24:* each read as worded on its screen; the notice on
+    the map and the state's row were whole also at twice the font size; with the search file
+    damaged, Remove and a new download of the state (six taps from the map) brought its search
+    back; 45 MB short the sheet said "This phone is 45 MB short."
     *Open:*
-    - Texts a driver cannot act on: for a damaged search file the search screen says "Update it on
-      the States screen." where nothing can be updated; the notices on the map name files; the
-      States screen shows nothing for a state whose search file is damaged; with too little free
-      space the update sheet names no way out inside the app, and 45 MB short it reads "Needs
-      about 5.3 GB free. This phone has 5.3 GB free."
+    - Texts a driver cannot act on: the notice on the map still names folder and file for a state
+      the app cannot use at all or whose roads are missing; a state whose files are newer than the
+      app is told to download it again, where only an update of Beamline helps; with too little
+      free space the sheet names no way out inside the app, and the card of a stopped download
+      and the sheet of a chosen file can still show the same size twice.
+    - A state with a damaged file: the search screen names it only once something is typed, and
+      the "Gas" button then lists places of the other states without a word; a search for a house
+      number in a state whose house-number file is damaged gives the street without saying why;
+      with search and house numbers both damaged the notice on the map is two sentences with the
+      same advice.
     - Opening the search screen reads the opening hours of every row under Recent, which opens
       the search files of those rows' states for two minutes; the search itself keeps to the
       states around the place searched from.
