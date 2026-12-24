@@ -4153,6 +4153,16 @@ Every rule id below needs at least one JVM test in `:nav:session` (N's definitio
   or a category, but a guessed spelling of the same kind and name as such a brand or category row
   counts as one of its branches. A search along a route uses only the answers that asked the named
   state's pack.
+  Without a town ("walmart ohio") the state's word is taken off when no entry of the pack has one name
+  that holds all the typed words, the state's among them ("pizza ohio" keeps it: a shop has both
+  words); an "in" before it goes too, unless it belongs to a category word or a brand ("dine in pa"),
+  or a name ends in it ("drive in ohio") and the words before it are no category or brand. That
+  state's rows are then used alone when one of them is more than a shared word or a guessed spelling,
+  or is a guessed spelling of the same kind and name as a brand or category row of another asked pack,
+  unless another asked pack has a name that holds the state's word: then the words are a name and name
+  no state, also for the other points of a search along a route. Where the state's word is itself a
+  town ("new york") this holds only after a smaller place with words before it, and never after a
+  category or a brand: "hilton new york" is the city.
   Exact addresses first (next run, part 1): the engine adds `ranking.json` `weights.house_located`
   (1.0) times the tier value of the street's name match and the distance decay of the house from the
   anchor to a street whose typed house number it located (nothing outside a place the query names,

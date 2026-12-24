@@ -69,15 +69,16 @@ class MultiPackTest {
     }
 
     // ---------------------------------------------------------------- the state named after a town
+    private val words = listOf("quokka", "museum", "ohio")
     private val exampleton = NamedPlace("Exampleton", 41.0, -80.6)
     private val twoStates = listOf(pack("us-pa", "PA", PA_BOUNDS, null), pack("us-oh", "OH", OH_BOUNDS, null))
 
     /** Pennsylvania's answer (it read another place of the name) and Ohio's, whose state the text names; what [MultiPackSearch.ofNamedState] makes of them. */
     private fun namedOhio(vararg ohio: SearchResult, place: NamedPlace? = exampleton, what: String? = "diner", again: List<SearchResult>? = null):
-        Pair<List<Pair<PackInfo, SearchResponse>>, List<Triple<String, String, NamedPlace>>> {
+        Pair<List<Pair<PackInfo, SearchResponse>>, List<Triple<String, String, NamedPlace?>>> {
         val pa = answer(row(1, "Diner of the wrong town", 40.0, -76.0, 9.0).copy(inPlace = true)).copy(namedPlace = NamedPlace("Ohio", 40.0, -76.0))
-        val oh = answer(*ohio).copy(namedPlace = place, ownState = true, what = what)
-        val asked = ArrayList<Triple<String, String, NamedPlace>>()
+        val oh = answer(*ohio).copy(query = "quokka museum ohio", namedPlace = place, ownState = true, what = what, upToState = words)
+        val asked = ArrayList<Triple<String, String, NamedPlace?>>()
         return MultiPackSearch.ofNamedState(twoStates.zip(listOf(pa, oh))) { p, w, at ->
             asked += Triple(p.packId, w, at)
             again
@@ -167,6 +168,45 @@ class MultiPackTest {
         assertEquals(setOf(6L, 4L), listed(namedOhio(town, what = "example mart", again = listOf(name)).first).results.map { it.result.id }.toSet())
         // no pack has it: the rows that share a word are all there is
         assertEquals(setOf(4L, 10L), listed(namedOhio(town, what = "example mart", again = listOf(halls[0])).first).results.map { it.result.id }.toSet())
+    }
+
+    /** "quokka museum ohio", no town typed: Ohio's rows alone when it has one, all when it has none or when the words are a name in Pennsylvania. */
+    @Test
+    fun withoutAPlaceTheNamedStateAnswersAloneWhenItHasTheThing() {
+        val museum = row(2, "Quokka Museum", 41.0, -80.6, 1.0).copy(tier = "exact")
+        assertEquals(listOf("us-oh"), namedOhio(museum, place = null, what = null).first.map { it.first.packId })
+        for (tier in listOf("any_word", "fuzzy", "fuzzy_word", "fuzzy_prefix")) {
+            val (used, asked) = namedOhio(museum.copy(tier = tier), place = null, what = null)
+            assertEquals(listOf("us-pa", "us-oh"), used.map { it.first.packId }, tier)
+            assertEquals(0, asked.size, "nothing to ask again for")
+            assertTrue(used.any { it.second.ownState })
+        }
+        // a guess with the name of a branch of Pennsylvania's is the thing, known in Ohio only by its name; another name, a street or a shared word is not
+        val branch = row(5, "QUOKKA MUSEUM", 41.0, -80.5, 1.12).copy(tier = "brand")
+        val guess = museum.copy(tier = "fuzzy")
+        for ((guessed, used) in listOf(guess to listOf(2L), guess.copy(title = "Quokka Hall") to listOf(5L, 2L),
+            guess.copy(kind = SearchResult.Kind.STREET) to listOf(5L, 2L), guess.copy(tier = "any_word") to listOf(5L, 2L))) {
+            val both = twoStates.zip(listOf(answer(branch), answer(guessed).copy(query = "qokka museum ohio", ownState = true, upToState = listOf("qokka", "museum", "ohio"))))
+            assertEquals(used, MultiPackSearch.ofNamedState(both) { _, _, _ -> error("asked again") }.flatMap { it.second.results }.map { it.id }, guessed.toString())
+        }
+        fun beside(vararg pa: SearchResult) = MultiPackSearch.ofNamedState(
+            twoStates.zip(listOf(answer(*pa), answer(museum).copy(query = "Quokka Museum, Ohio", ownState = true, upToState = words)))) { _, _, _ -> error("asked again") }
+        val name = row(1, "Quokka Museum Ohio", 41.0, -80.4, 1.2)
+        for (tier in listOf("exact", "prefix", "word_prefix", "contains")) {
+            val used = beside(name.copy(tier = tier))
+            assertEquals(listOf(1L, 2L), used.flatMap { it.second.results }.map { it.id }, tier)
+            assertTrue(used.none { it.second.ownState }, "the words are a name: no state is named")
+        }
+        // rows that share a word, a shop of a chain, and a name without the state's word are no such name
+        assertEquals(listOf("us-oh"), beside(name.copy(tier = "any_word"), name.copy(tier = "brand"), museum).map { it.first.packId })
+        // a country after the state's word: Pennsylvania is asked again without it, and its name is found
+        val copied = twoStates.zip(listOf(answer(name.copy(tier = "any_word")), answer(museum).copy(query = "Quokka Museum, Ohio, USA", ownState = true, upToState = words)))
+        val used = MultiPackSearch.ofNamedState(copied) { p, text, at ->
+            assertEquals(Triple("us-pa", "quokka museum ohio", null), Triple(p.packId, text, at))
+            listOf(name.copy(tier = "exact"))
+        }
+        assertEquals(listOf(1L, 2L), used.flatMap { it.second.results }.map { it.id })
+        assertEquals(listOf("us-oh"), MultiPackSearch.ofNamedState(copied) { _, _, _ -> null }.map { it.first.packId }, "the pack cannot be asked again")
     }
 
     // ---------------------------------------------------------------- fingerprint

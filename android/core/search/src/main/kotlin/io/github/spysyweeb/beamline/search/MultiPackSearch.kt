@@ -24,6 +24,8 @@ data class MultiSearchResponse(
     val namedPlace: NamedPlace? = null,
     /** An asked pack's own state is named ([SearchResponse.ownState]): the answer is made by [MultiPackSearch.ofNamedState]. */
     val ownState: Boolean = false,
+    /** The text ends in the word of an asked pack's state, but it is a name in another asked pack ("Quokka MD"): no state is named. */
+    val stateWordInName: Boolean = false,
 )
 
 /**
@@ -55,8 +57,8 @@ object MultiPackSearch {
     }
 
     /**
-     * S4, before [merge]: the answers to use when the text names the state of an asked pack after a town or before a ZIP
-     * of that pack ("pizza akron ohio", [SearchResponse.ownState]); [answers] as they are when it names none. The place is the named
+     * S4, before [merge]: the answers to use when the text names the state of an asked pack ("pizza akron ohio",
+     * [SearchResponse.ownState]); [answers] as they are when it names none. The place is the named
      * state's: another pack may have a town of that name, or one called like the state. That state's answer is used alone
      * when a row of it lies in the place (or is the place, when nothing else was typed), not one that only shares a word
      * with the text: the town itself, for a brand that state does not have. Else the other packs' rows stay beside it, so
@@ -67,27 +69,51 @@ object MultiPackSearch {
      * the nearest branch) or say that the place has it. A guess with the name of such a row ("panra bread") is a branch its
      * pack knows only by name: it stays, with that row's tier, so that the list puts it among the branches, nearest first.
      * Beside rows of another pack that match by name they all stay: the text may be a name in the place, one word off.
+     *
+     * With no place in the text ("walmart ohio") the named state's answer is used alone when it has the thing: a row that
+     * is no guess and more than a shared word, or a guess with the name of a brand or category row of another pack. But when
+     * another pack has an entry whose name holds all the words, the state's among them, they are a name and name no state.
+     * What a copied text has after the state's word ("Quokka MD, USA") is in no name: the other packs are asked [again] for
+     * the words before it, with no place.
      */
     fun ofNamedState(
-        answers: List<Pair<PackInfo, SearchResponse>>, again: (PackInfo, String, NamedPlace) -> List<SearchResult>?,
+        answers: List<Pair<PackInfo, SearchResponse>>, again: (PackInfo, String, NamedPlace?) -> List<SearchResult>?,
     ): List<Pair<PackInfo, SearchResponse>> {
         val named = answers.firstOrNull { it.second.ownState } ?: return answers
         val (place, what) = named.second.let { it.namedPlace to it.what }
         val sharesAWord = { r: SearchResult -> r.tier == "any_word" }
+        val aGuess = { r: SearchResult -> r.tier?.startsWith("fuzzy") == true }
+        val matches = { r: SearchResult -> !sharesAWord(r) && !aGuess(r) }
+        val name = { r: SearchResult -> r.kind to foldText(r.title) }
+        val branchesIn = { of: List<Pair<PackInfo, SearchResponse>> ->
+            of.flatMap { it.second.results }.filter { it.tier in ListRule.CLASS_TIERS }.associate { name(it) to it.tier }
+        }
         val inPlace = { r: SearchResult -> !sharesAWord(r) && (r.inPlace == true || (place == null && r.kind == SearchResult.Kind.PLACE)) }
         if (named.second.results.any(inPlace)) return listOf(named)
+        val known = branchesIn(answers)
+        if (place == null && named.second.results.any { matches(it) || (aGuess(it) && name(it) in known) }) {
+            val typed = named.second.upToState.joinToString(" ")
+            val without = if (foldText(named.second.query) == typed) answers else answers.map { a ->
+                if (a === named) a else a.first to a.second.copy(results = again(a.first, typed, null) ?: a.second.results)
+            }
+            // the state's word is looked for in the name: the other pack may have taken it off too ("pa")
+            val word = typed.substringAfterLast(' ')
+            val aName = without.any { (_, r) ->
+                !r.ownState && r.results.any { matches(it) && it.tier !in ListRule.CLASS_TIERS && word in foldText(it.title).split(' ') }
+            }
+            return if (aName) without.map { (pack, r) -> pack to r.copy(ownState = false) } else listOf(named)
+        }
         val used = answers.map { a ->
             if (a === named) return@map a
             val (pack, r) = a
             val rows = (if (place != null && what != null) again(pack, what, place) else null) ?: r.results
             pack to r.copy(results = rows.map { it.copy(inPlace = false) }, namedPlace = null)
         }
-        val name = { r: SearchResult -> r.kind to foldText(r.title) }
-        val branches = used.flatMap { it.second.results }.filter { it.tier in ListRule.CLASS_TIERS }.associate { name(it) to it.tier }
+        val branches = branchesIn(used)
         if (what == null || branches.isEmpty()) return used
         return used.map { (pack, r) ->
             pack to r.copy(results = r.results.filterNot(sharesAWord).mapNotNull { row ->
-                if (row.tier?.startsWith("fuzzy") == true) branches[name(row)]?.let { row.copy(tier = it) } else row
+                if (aGuess(row)) branches[name(row)]?.let { row.copy(tier = it) } else row
             })
         }
     }

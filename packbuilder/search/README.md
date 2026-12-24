@@ -268,22 +268,31 @@ street with `house_located: false`.
    "7 eleven", "84 lumber").
    The state's word: Pennsylvania's ("erie pa", "pittsburgh, pa") goes in every
    pack. A pack's own state (`state` and `state_name` of `meta`; a pack without
-   them reads none) goes only when it stands after a place of the pack or
-   before a ZIP of the pack: "pizza akron ohio", "akron oh 44308", not "pizza
-   ohio" or "orthopedics northwest ohio" (one word of direction or middle is not
-   a place here). A ZIP the pack does not have names no state: "in" of "pizza in
+   them reads none) goes only when it stands after a place of the pack ("pizza
+   akron ohio"), before a ZIP of the pack ("akron oh 44308"), or when no entry of
+   the pack has one name that holds all the typed words, the state's among them:
+   "walmart ohio" and "columbus zoo ohio" lose it, "pizza ohio" keeps it (a shop
+   there has both words in its name). An "in" before it goes with it ("walmart in
+   ohio"), unless it belongs to a category word or a brand ("dine in ohio") or to
+   a name: an entry has a name that ends in the words up to the "in" ("drive in
+   ohio"), and those before the "in" are not a category or a brand. A house number is in no name and is not asked for. Without a place the
+   word stays after "near" or "on", and after a word of direction or middle that
+   stands alone, after "in", or after a category or a brand ("pizza northwest
+   ohio"). A ZIP the pack does not have names no state: "in" of "pizza in
    45202" is not Indiana. "West" before "Virginia" names the other state, also
    before a ZIP that both have. Where the state's word is itself a town
    ("new york"), a town or a part of one must stand before it, also before a ZIP,
    and the words before it must not be a category or a brand: "pizza buffalo new
-   york" loses it, "pizza new york" and "hilton new york" keep it. The word always
+   york" loses it, "pizza new york", "hilton new york" and "central park new york"
+   keep it; after a smaller place with words before it ("pizza flushing new
+   york") it goes when no name holds all the words. The word always
    stays when the whole phrase is a known name ("university of pennsylvania", "bank of
    ohio"). What a copied address has after the state goes with it: four more
    digits of the ZIP, and "USA", "U.S.A." or "United States". A state of
    several words may be written with its initials apart ("N.Y."), West Virginia
    also as "W.Va."; "M.D." is not read as Maryland, it is a doctor's title. The
-   response says in `own_state` whether the pack's own state was named after a
-   place or before a ZIP of the pack, and in `what` what the text looks for in the
+   response says in `own_state` whether the pack's own state was named in one
+   of these ways, and in `what` what the text looks for in the
    place it names ("pizza"; null without a place or with a house number).
    A connector splits nothing when all the words left are themselves a known name, a
    brand alias or a category word: "cornwall-on-hudson", "university at buffalo",

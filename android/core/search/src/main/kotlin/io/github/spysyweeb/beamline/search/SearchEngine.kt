@@ -77,6 +77,7 @@ class SearchEngine(
     data class Parsed(
         val tokens: List<String>, val head: List<String>, val tail: List<String>, val conn: String?, val alsoName: Boolean,
         val nearMe: Boolean, val house: String?, val partial: Boolean, val stateDropped: Boolean, val ownState: Boolean,
+        val upToState: List<String> = emptyList(),
     )
 
     private val db: SqlDb = SqlDb.openReadOnly(dbPath)
@@ -101,9 +102,9 @@ class SearchEngine(
     private val listedStates = tables.stateNames.map { listOf(it) }
     /** The words of the pack's own state ([ownStateForms]). */
     private val ownState: List<List<String>>
-    /** The state's words asked so far, and whether each is itself a town of the pack ([askNamedAfterTown]). */
+    /** The state's words asked so far, and whether each is itself a town of the pack ([askNamesTheState]). */
     private val stateIsTown = HashMap<List<String>, Boolean>()
-    /** The last question of [namedAfterTown] and its answer, one value that never changes: threads need no lock for it. */
+    /** The last question of [namesTheState] and its answer, one value that never changes: threads need no lock for it. */
     @Volatile private var lastNamed: Pair<Triple<List<String>, List<String>, String?>, Boolean>? = null
     /** [placeAltKeys], once read: like [lastNamed] a value that never changes, so two threads can only read it twice. */
     @Volatile private var placeAlts: Set<String>? = null
@@ -567,7 +568,7 @@ class SearchEngine(
                 tail = emptyList()
             }
         }
-        return Parsed(toks, head, tail, conn, alsoName, nearMe, house, partial, state.dropped, state.own)
+        return Parsed(toks, head, tail, conn, alsoName, nearMe, house, partial, state.dropped, state.upTo.isNotEmpty(), state.upTo)
     }
 
     private fun knownPhrase(key: String): Boolean {
@@ -576,14 +577,17 @@ class SearchEngine(
         return db.first("SELECT 1 FROM brand_alias WHERE alias IN (?, ?) LIMIT 1", key, key.replace(" ", "")) != null
     }
 
-    /** What [dropState] leaves: [finished]: the last word left was finished; [own]: the pack's own state was named after a town or before a ZIP of the pack. */
-    private class WithoutState(val toks: List<String>, val dropped: Boolean = false, val finished: Boolean = false, val own: Boolean = false)
+    /**
+     * What [dropState] leaves. [finished]: the last word left was finished; [upTo]: when the pack's own state was named
+     * ([namesTheState]), the words up to its word, that word among them; else empty.
+     */
+    private class WithoutState(val toks: List<String>, val dropped: Boolean = false, val finished: Boolean = false, val upTo: List<String> = emptyList())
 
     /**
      * Takes the state's word off the end, also before a ZIP and with what a copied address has after it ("erie, pa
      * 16501-1234, usa"), unless the whole phrase is itself known ("university of pennsylvania"). The words of [listedStates]
-     * always go; those of the pack's own state only after a town or before a ZIP of the pack ("pizza akron ohio", not
-     * "pizza ohio").
+     * always go; those of the pack's own state only when they name it ([namesTheState]: "pizza akron ohio", "walmart ohio",
+     * not "pizza ohio"), and with them the "in" before them ("walmart in ohio"; [withoutStateIn]).
      */
     private fun dropState(toks: List<String>): WithoutState {
         val end = withoutCopiedEnd(toks)
@@ -596,9 +600,10 @@ class SearchEngine(
             // the state's word as typed: expanded, "co" would be "county" and "ct" "court"
             val whole = if (listed) norm.key(end.joinToString(" ")) else (listOf(norm.key(rest.joinToString(" "))) + form).joinToString(" ")
             if (knownPhrase(whole) || (end != toks && knownPhrase(norm.key(toks.joinToString(" "))))) break
-            val named = namedAfterTown(rest, form, zip.firstOrNull())
+            val named = form in ownState && namesTheState(rest, form, zip.firstOrNull())
             if (!listed && !named) break
-            return WithoutState(rest + zip, true, zip.isEmpty() || end != toks, named && form in ownState)
+            val left = if (named && zip.isEmpty()) withoutStateIn(rest) else rest
+            return WithoutState(left + zip, true, zip.isEmpty() || end != toks, if (named) words else emptyList())
         }
         return WithoutState(toks)
     }
@@ -609,21 +614,22 @@ class SearchEngine(
         return if (left.size > 1 && ZIP4_RE.matches(left.last()) && ZIP5_RE.matches(left[left.size - 2])) left.dropLast(1) else left
     }
 
-    /** [askNamedAfterTown], not asked again for the same words: one search can read its text twice ([crossings]). */
-    private fun namedAfterTown(rest: List<String>, form: List<String>, zip: String?): Boolean {
+    /** [askNamesTheState], not asked again for the same words: one search can read its text twice ([crossings]). */
+    private fun namesTheState(rest: List<String>, form: List<String>, zip: String?): Boolean {
         val question = Triple(rest, form, zip)
         lastNamed?.let { (asked, answer) -> if (asked == question) return answer }
-        return askNamedAfterTown(rest, form, zip).also { lastNamed = question to it }
+        return askNamesTheState(rest, form, zip).also { lastNamed = question to it }
     }
 
     /**
      * Whether the state's word [form] after the words [rest] names the state: [rest] ends in a place of the pack, or
      * [zip], the ZIP after it, is one of the pack ("in" of "pizza in 45202" is not Indiana; nor is "west virginia" before a
-     * ZIP that both states have Virginia). A state's word that is itself a town ("new york") needs more, also before a
-     * ZIP: a town or a part of one before it, not a hamlet or a neighbourhood ("central park new york"), and no category
-     * or brand ("hilton new york" is the hotel).
+     * ZIP that both states have Virginia), or no ZIP is typed and no entry has a name that holds all the words ([inNoName]:
+     * "walmart ohio"). A state's word that is itself a town ("new york") needs more, also before a ZIP: a town or a part of one
+     * before it, not a neighbourhood ("central park new york"), and no category or brand ("hilton new york" is the hotel);
+     * after a hamlet with words before it no name may hold all the words ("pizza flushing new york").
      */
-    private fun askNamedAfterTown(rest: List<String>, form: List<String>, zip: String?): Boolean {
+    private fun askNamesTheState(rest: List<String>, form: List<String>, zip: String?): Boolean {
         val towns = rk.contextPlaceTypes - "zip"
         // looked up once while the file is open: the answer is the same for every search
         val isTown = synchronized(stateIsTown) { stateIsTown[form] }
@@ -636,13 +642,68 @@ class SearchEngine(
             val whole = Phrase(rest, false, stop, norm).key
             if (categoryLookup(whole).isNotEmpty() || brandLookup(whole).isNotEmpty()) return false
         }
+        var hamlet = false
         for (k in intArrayOf(3, 2, 1)) {
             val key = Phrase(rest.takeLast(k), false, stop, norm).key
             if (rest.size < k || key.length < 3 || key in REGION) continue
-            if (placeLookup(key, null).any { if (isTown) it.type in towns else it.type != "zip" }) return true
+            val places = placeLookup(key, null).filter { it.type != "zip" }
+            if (places.any { !isTown || it.type in towns }) return true
+            hamlet = hamlet || (places.isNotEmpty() && rest.size > k)
         }
-        return false
+        return zip == null && !westVirginia && (hamlet || !isTown) && inNoName(rest, form)
     }
+
+    /**
+     * Whether no entry of the pack has a name that holds all the typed words, [rest] and the state's word [form]: then
+     * "ohio" of "walmart ohio" is the state, where that of "pizza ohio" may be part of a shop's name. Two names of one entry
+     * do not add up ("Chase Street", also "NY 17", is no "chase ny"). A house number is in no name and is not asked for.
+     * Never after "near" or "on" ("on ohio" is a street), nor when the words name a part of the state ([partOfState]).
+     */
+    private fun inNoName(rest: List<String>, form: List<String>): Boolean {
+        if (withoutIn(rest).isEmpty() || partOfState(rest) || connWords.any { (ph, kind) -> kind != "in" && rest.takeLast(ph.size) == ph }) return false
+        val typed = rest + form
+        val words = if (HOUSE_RE.matches(typed[0]) && !numberStartsName(typed)) rest.drop(1) else rest
+        // the state's word as typed, and as an entry has it: "ct" is "court" there
+        return setOf(Phrase(words, false, stop, norm).exp + form, Phrase(words + form, false, stop, norm).exp).none { namesHolding(it).any() }
+    }
+
+    /** The names of the pack's entries, each as its words, that hold all of [words], in any order. */
+    private fun namesHolding(words: List<String>): Sequence<List<String>> =
+        db.query("SELECT e.name_key, e.alt_keys FROM entry_fts f JOIN entry e ON e.id = f.rowid WHERE entry_fts MATCH ?",
+            words.joinToString(" AND ") { ftsQuote(it) }).asSequence()
+            .flatMap { (key, alt) -> "$key|${alt ?: ""}".split("|") }.map { Py.split(it.trimStart('~')) }.filter { it.containsAll(words) }
+
+    private fun categoryOrBrand(words: List<String>): Boolean =
+        Phrase(words, false, stop, norm).key.let { categoryLookup(it).isNotEmpty() || brandLookup(it).isNotEmpty() }
+
+    /**
+     * Whether the last word is one of direction that names a part of the state: alone ("northwest ohio"), after "in", or
+     * after a category or a brand ("pizza northwest ohio"; not "garden center ohio", itself a category).
+     */
+    private fun partOfState(rest: List<String>): Boolean {
+        val before = rest.dropLast(1)
+        if (rest.last() !in REGION) return false
+        if (before.isEmpty() || withoutIn(before) != before) return true
+        return categoryOrBrand(before) && !knownPhrase(Phrase(rest, false, stop, norm).key)
+    }
+
+    /**
+     * The words before the state's word without the "in" that led to it ("walmart in ohio"). An "in" that is part of a
+     * category word or a brand stays ("dine in ohio"), and so does one that is part of a name: an entry has a name that ends
+     * in these words ("drive in ohio"), and those before the "in" are no category or brand (one shop called "... Pizza In"
+     * does not change "pizza in ohio").
+     */
+    private fun withoutStateIn(rest: List<String>): List<String> {
+        if (categoryOrBrand(rest)) return rest
+        val before = withoutIn(rest)
+        if (before == rest || categoryOrBrand(before)) return before
+        val words = Phrase(rest, false, stop, norm).exp
+        return if (namesHolding(words).any { it.takeLast(words.size) == words }) rest else before
+    }
+
+    /** The words without an "in" at the end. */
+    private fun withoutIn(toks: List<String>): List<String> =
+        connWords.firstOrNull { (ph, kind) -> kind == "in" && toks.takeLast(ph.size) == ph }?.let { toks.dropLast(it.first.size) } ?: toks
 
     private fun numberStartsName(toks: List<String>): Boolean {
         var head = toks
@@ -1544,7 +1605,7 @@ class SearchEngine(
         val ms = Py.round((System.nanoTime() - t0) / 1e6, 2)
         // P6 (0.1.40): the place the words name is the anchor the results were ranked around
         val named = ctxPlaces.firstOrNull()?.let { NamedPlace(it.name, it.lat, it.lon) }
-        return SearchResponse(text, labels, results, ms, outCov, positionIgnored, p.house, named, p.ownState, what)
+        return SearchResponse(text, labels, results, ms, outCov, positionIgnored, p.house, named, p.ownState, what, p.upToState)
     }
 
     // ------------------------------------------------------------------ helpers

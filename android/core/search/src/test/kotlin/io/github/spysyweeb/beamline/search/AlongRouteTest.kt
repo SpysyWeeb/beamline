@@ -117,6 +117,23 @@ class AlongRouteTest {
         assertEquals(listOf("us-pa", "us-oh"), r.packsAsked)
     }
 
+    /**
+     * "quokka md" on a trip that begins in the state with a place of that name: the points that asked both states know that the
+     * words are a name, the last one asks Maryland alone, which reads them as its own. Every answer counts, and no state is named.
+     */
+    @Test
+    fun whenOnePointKnowsTheWordsAsANameEveryAnswerCounts() {
+        var n = 0
+        val r = AlongRoute.search(road(25), rules, limit = 10) { _ ->
+            if (n++ < 2) answer(listOf(row(1, 1.0, 0.0, "exact", score = 9.0, pack = "us-nj"))).copy(stateWordInName = true)
+            else answer(listOf(row(2, 20.0, 1.0, "prefix", pack = "us-md"))).copy(ownState = true)
+        }.response
+        assertEquals(3, n)
+        assertEquals(listOf(1L, 2L), r.results.map { it.result.id })
+        assertFalse(r.ownState)
+        assertTrue(r.stateWordInName)
+    }
+
     @Test
     fun aNameKeepsScoreOrderAndItsLimitWithoutACorridor() {
         var n = 0

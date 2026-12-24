@@ -1,5 +1,5 @@
 {
-  "_doc": "Cases for the state's word at the end of a typed text ('pizza akron ohio'), and for a name with a connecting word inside ('Mill-on-River'), read by test_state_words.py and by the app's StateWordsTest.kt, so both search engines are held to the same answers. Each state is a small made-up search file: the tables of 'schema' filled with its places [name, type], streets, pois [name, category word or null, the place it is in or null, and its point where that is another], category words ('terms') and brands. 'cases' are [text, the words left, the state's word was dropped, the pack's own state was named after a town or before a ZIP of the pack]: what parse() makes of the text. 'answers' are [text, own_state, what, the place named or null, the title of the first result, and of those after it where they matter]: what search() answers.",
+  "_doc": "Cases for the state's word at the end of a typed text ('pizza akron ohio'), and for a name with a connecting word inside ('Mill-on-River'), read by test_state_words.py and by the app's StateWordsTest.kt, so both search engines are held to the same answers. Each state is a small made-up search file: the tables of 'schema' filled with its places [name, type], streets, pois [name, category word or null, the place it is in or null, its point where that is another (or null), another name it has; the last two may be left out], category words ('terms') and brands. 'cases' are [text, the words left, the state's word was dropped, the pack's own state was named: after a town, before a ZIP of the pack, or after anything else when no entry has one name that holds all the words]: what parse() makes of the text. 'answers' are [text, own_state, what, the place named or null, the title of the first result, and of those after it where they matter]: what search() answers.",
   "schema": [
     "CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT)",
     "CREATE TABLE entry(id INTEGER PRIMARY KEY, kind INTEGER, name TEXT, name_key TEXT, alt_keys TEXT, type TEXT, lat REAL, lon REAL, importance REAL, muni_id INTEGER, county_id INTEGER, brand_id INTEGER, subtitle TEXT)",
@@ -21,9 +21,13 @@
       "state": "OH", "state_name": "Ohio",
       "places": [["Exampleton", "city"], ["Delaware", "city"], ["Ohio City", "village"], ["Perry Township", "township"], ["Tinyville", "hamlet"],
                  ["Northwest", "village"], ["Center", "village"], ["North Exampleton", "village"], ["99990", "zip"]],
-      "streets": ["Ohio Street", "Pennsylvania Avenue"],
-      "pois": [["Bank of Ohio", null, null], ["Example Pizza", "pizza", "Exampleton"], ["Miss Ohio USA", null, null]],
-      "terms": ["pizza"], "brands": ["Ohio Tire"],
+      "streets": ["Ohio Street", "Pennsylvania Avenue", "Elm Drive"],
+      "pois": [["Bank of Ohio", null, null], ["Example Pizza", "pizza", "Exampleton"], ["Miss Ohio USA", null, null], ["Pizza House of Ohio", null, null],
+               ["Quokka Museum", null, "Exampleton"], ["Quokka Hall Northwest Ohio", null, null], ["Example Barn of Ohio", null, null],
+               ["Quokka Drive-In", null, null], ["Quokka Screen", null, null, null, "Wombat Drive In"], ["Wombat in Quokka", null, null],
+               ["Quokka Pizza In", null, null], ["Quokka Example Mart In", null, null], ["Example Diner", "snack in", null],
+               ["Numbat at Wombat Drive-In", null, null]],
+      "terms": ["pizza", "garden", "garden center", "snack in"], "brands": ["Ohio Tire", "Example Mart", "7 Example", "Zebra In"],
       "cases": [
         ["pizza exampleton ohio", ["pizza", "exampleton"], true, true],
         ["pizza exampleton oh", ["pizza", "exampleton"], true, true],
@@ -46,6 +50,7 @@
         ["pizza ohio", ["pizza", "ohio"], false, false],
         ["pizza northwest ohio", ["pizza", "northwest", "ohio"], false, false],
         ["pizza center ohio", ["pizza", "center", "ohio"], false, false],
+        ["garden center ohio", ["garden", "center"], true, true],
         ["ohio street", ["ohio", "street"], false, false],
         ["exampleton ohio st", ["exampleton", "ohio", "st"], false, false],
         ["pennsylvania avenue", ["pennsylvania", "avenue"], false, false],
@@ -65,7 +70,44 @@
         ["exampleton ohio u.s.a.", ["exampleton"], true, true],
         ["miss ohio usa", ["miss", "ohio", "usa"], false, false],
         ["exampleton usa", ["exampleton", "usa"], false, false],
-        ["pizza 99999-1234", ["pizza", "99999", "1234"], false, false]
+        ["pizza 99999-1234", ["pizza", "99999", "1234"], false, false],
+        ["quokka museum ohio", ["quokka", "museum"], true, true],
+        ["quokka museum oh", ["quokka", "museum"], true, true],
+        ["Quokka Museum, OH, USA", ["quokka", "museum"], true, true],
+        ["quoka museum ohio", ["quoka", "museum"], true, true],
+        ["quokka museum ohio 99999", ["quokka", "museum", "ohio", "99999"], false, false],
+        ["quokka museum indiana", ["quokka", "museum", "indiana"], false, false],
+        ["example mart ohio", ["example", "mart"], true, true],
+        ["7 example ohio", ["7", "example"], true, true],
+        ["hall ohio", ["hall", "ohio"], false, false],
+        ["hall northwest ohio", ["hall", "northwest", "ohio"], false, false],
+        ["museum northwest ohio", ["museum", "northwest"], true, true],
+        ["northwest ohio", ["northwest", "ohio"], false, false],
+        ["example mart northwest ohio", ["example", "mart", "northwest", "ohio"], false, false],
+        ["museum in northwest ohio", ["museum", "in", "northwest", "ohio"], false, false],
+        ["quokka museum in ohio", ["quokka", "museum"], true, true],
+        ["pizza in ohio", ["pizza"], true, true],
+        ["pizza in ohio 99990", ["pizza", "in", "99990"], true, true],
+        ["in ohio", ["in", "ohio"], false, false],
+        ["drive in ohio", ["drive", "in"], true, true],
+        ["Drive-In, OH, USA", ["drive", "in"], true, true],
+        ["quokka drive in ohio", ["quokka", "drive", "in"], true, true],
+        ["wombat drive in ohio", ["wombat", "drive", "in"], true, true],
+        ["elm drive in ohio", ["elm", "drive"], true, true],
+        ["wombat in ohio", ["wombat"], true, true],
+        ["wombat in quokka ohio", ["wombat", "in", "quokka"], true, true],
+        ["wombat in quokka in ohio", ["wombat", "in", "quokka"], true, true],
+        ["numbat at wombat drive in ohio", ["numbat", "at", "wombat", "drive", "in"], true, true],
+        ["example mart in ohio", ["example", "mart"], true, true],
+        ["snack in ohio", ["snack", "in"], true, true],
+        ["Snack-In, OH, USA", ["snack", "in"], true, true],
+        ["snack in in ohio", ["snack", "in"], true, true],
+        ["zebra in ohio", ["zebra", "in"], true, true],
+        ["pizza near ohio", ["pizza", "near", "ohio"], false, false],
+        ["pizza on ohio", ["pizza", "on", "ohio"], false, false],
+        ["quokka museum of ohio", ["quokka", "museum", "of", "ohio"], false, false],
+        ["1600 ohio", ["ohio"], false, false],
+        ["1600 elm street ohio", ["elm", "street"], true, true]
       ],
       "answers": [
         ["pizza exampleton ohio", true, "pizza", "Exampleton", "Example Pizza"],
@@ -73,7 +115,15 @@
         ["delaware ohio", true, null, null, "Delaware"],
         ["pizza exampleton", false, "pizza", "Exampleton", "Example Pizza"],
         ["12 pizza exampleton ohio", true, null, "Exampleton", "Example Pizza"],
-        ["bank of ohio", false, null, null, "Bank of Ohio"]
+        ["bank of ohio", false, null, null, "Bank of Ohio"],
+        ["quokka museum ohio", true, null, null, "Quokka Museum"],
+        ["pizza in ohio", true, null, null, "Example Pizza"],
+        ["pizza ohio", false, null, null, "Pizza House of Ohio"],
+        ["drive in ohio", true, null, null, "Quokka Drive-In"],
+        ["snack in ohio", true, null, null, "Example Diner"],
+        ["wombat in quokka ohio", true, null, null, "Wombat in Quokka"],
+        ["wombat in quokka in oh", true, null, null, "Wombat in Quokka"],
+        ["numbat at wombat drive in ohio", true, null, null, "Numbat at Wombat Drive-In"]
       ]
     },
     {
@@ -81,7 +131,7 @@
       "places": [["New York", "city"], ["Exampleton", "town"], ["Tinyville", "hamlet"], ["Hilton", "village"], ["East", "hamlet"], ["East New York", "quarter"],
                  ["Central Park", "neighbourhood"], ["Western", "municipality"], ["Central", "suburb"],
                  ["Milltown", "town"], ["Mill-on-River", "village"], ["99990", "zip"]],
-      "streets": ["New York Avenue", "River Road", "Milltown Road"], "pois": [["College at Milltown", null, "Milltown"]],
+      "streets": ["New York Avenue", "River Road", "Milltown Road"], "pois": [["College at Milltown", null, "Milltown"], ["Tinyville Hall of New York", null, null], ["Quokka at Tinyville", null, null]],
       "terms": ["pizza"], "brands": ["Hilton"],
       "cases": [
         ["pizza new york", ["pizza", "new", "york"], false, false],
@@ -91,7 +141,13 @@
         ["pizza exampleton new york", ["pizza", "exampleton"], true, true],
         ["pizza exampleton n.y.", ["pizza", "exampleton"], true, true],
         ["Exampleton, N.Y. 99999-1234", ["exampleton", "99999"], true, true],
-        ["pizza tinyville new york", ["pizza", "tinyville", "new", "york"], false, false],
+        ["pizza tinyville new york", ["pizza", "tinyville"], true, true],
+        ["tinyville new york", ["tinyville", "new", "york"], false, false],
+        ["quokka museum new york", ["quokka", "museum", "new", "york"], false, false],
+        ["pizza ny", ["pizza"], true, true],
+        ["quokka museum ny", ["quokka", "museum"], true, true],
+        ["pizza in new york", ["pizza", "in", "new", "york"], false, false],
+        ["hall tinyville new york", ["hall", "tinyville", "new", "york"], false, false],
         ["pizza tinyville ny", ["pizza", "tinyville"], true, true],
         ["pizza western new york", ["pizza", "western", "new", "york"], false, false],
         ["pizza central ny", ["pizza", "central", "ny"], false, false],
@@ -108,7 +164,8 @@
       ],
       "answers": [
         ["mill-on-river new york", true, null, null, "Mill-on-River"],
-        ["college at milltown new york", true, null, null, "College at Milltown"]
+        ["college at milltown new york", true, null, null, "College at Milltown"],
+        ["quokka at tinyville new york", true, null, null, "Quokka at Tinyville"]
       ]
     },
     {
@@ -118,11 +175,15 @@
       "pois": [["College at Milltown", null, "Milltown"], ["Example Pizza", "pizza", "Milltown"], ["Example Clinic", "walk in clinic", null],
                ["Pizza on Main", "pizza", null, [41.5, -80.0]], ["Example Library", "library", "Milltown"],
                ["Library in Milltown", "library", null, [41.5, -80.0]], ["Example Inn by Milltown", null, null, [41.5, -80.0]],
-               ["Example Office", "attorney at law", null], ["Example Attorney", "attorney", null]],
+               ["Example Office", "attorney at law", null], ["Example Attorney", "attorney", null],
+               ["Quokka Harbor New Jersey", null, null, null, "Wombat Flags"], ["Wombat Hall", null, null, null, "Quokka Pier New Jersey"]],
       "terms": ["pizza", "walk in clinic", "library", "attorney", "attorney at law"], "brands": ["Example Inn", "Example Inn by Milltown"],
       "cases": [
         ["mill-on-river new jersey", ["mill", "on", "river"], true, true],
-        ["College at Milltown, NJ 99990", ["college", "at", "milltown", "99990"], true, true]
+        ["College at Milltown, NJ 99990", ["college", "at", "milltown", "99990"], true, true],
+        ["quokka new jersey", ["quokka", "new", "jersey"], false, false],
+        ["wombat flags new jersey", ["wombat", "flags"], true, true],
+        ["pier new jersey", ["pier", "new", "jersey"], false, false]
       ],
       "answers": [
         ["mill-on-river", false, null, null, "Mill-on-River"],
@@ -137,12 +198,16 @@
         ["pizza in milltown", false, "pizza", "Milltown", "Example Pizza"],
         ["pizza near milltown", false, "pizza", "Milltown", "Example Pizza"],
         ["walk in clinic", false, null, null, "Example Clinic"],
+        ["walk in clinic nj", true, null, null, "Example Clinic"],
         ["pizza on main", false, null, null, "Pizza on Main", "Example Pizza"],
+        ["pizza on main nj", true, null, null, "Pizza on Main", "Example Pizza"],
+        ["pizza on main in new jersey", true, null, null, "Pizza on Main", "Example Pizza"],
         ["library in milltown", false, "library", "Milltown", "Library in Milltown", "Example Library"],
         ["example inn by milltown", false, null, null, "Example Inn by Milltown"],
         ["example inn by milltown nj", true, null, null, "Example Inn by Milltown"],
         ["example inn near milltown", false, "example inn", "Milltown"],
-        ["attorney at law", false, null, null, "Example Office"]
+        ["attorney at law", false, null, null, "Example Office"],
+        ["attorney at law nj", true, null, null, "Example Office"]
       ]
     },
     {
@@ -166,6 +231,8 @@
         ["pizza exampleton w va", ["pizza", "exampleton"], true, true],
         ["pizza exampleton w.v.", ["pizza", "exampleton"], true, true],
         ["exampleton virginia", ["exampleton", "virginia"], false, false],
+        ["quokka museum west virginia", ["quokka", "museum"], true, true],
+        ["quokka museum w.va.", ["quokka", "museum"], true, true],
         ["elm street west west virginia 99990", ["elm", "street", "west", "99990"], true, true],
         ["elm street w wv 99990", ["elm", "street", "w", "99990"], true, true],
         ["pizza west west virginia", ["pizza", "west", "west", "virginia"], false, false]
@@ -178,6 +245,9 @@
         ["sampleville virginia 99999", ["sampleville", "99999"], true, true],
         ["pizza virginia 99990", ["pizza", "99990"], true, true],
         ["elm street sw virginia 99990", ["elm", "street", "sw", "99990"], true, true],
+        ["quokka museum virginia", ["quokka", "museum"], true, true],
+        ["quokka museum west virginia", ["quokka", "museum", "west", "virginia"], false, false],
+        ["quokka museum w va", ["quokka", "museum", "w", "va"], false, false],
         ["exampleton west virginia 99999", ["exampleton", "west", "virginia", "99999"], false, false],
         ["exampleton west virginia 99990", ["exampleton", "west", "virginia", "99990"], false, false],
         ["exampleton w va 99999", ["exampleton", "w", "va", "99999"], false, false],
@@ -203,10 +273,12 @@
     },
     {
       "state": "CT", "state_name": "Connecticut",
-      "places": [["Exampleton", "city"]], "streets": ["Exampleton Court", "Elm Court"], "pois": [], "terms": [], "brands": [],
+      "places": [["Exampleton", "city"]], "streets": ["Exampleton Court", "Elm Court"], "pois": [["CT Scan Quokka", null, null]], "terms": [], "brands": [],
       "cases": [
         ["exampleton ct", ["exampleton"], true, true],
-        ["elm ct", ["elm", "ct"], false, false]
+        ["elm ct", ["elm", "ct"], false, false],
+        ["birch ct", ["birch"], true, true],
+        ["quokka scan ct", ["quokka", "scan", "ct"], false, false]
       ]
     },
     {
@@ -215,7 +287,7 @@
       "cases": [
         ["exampleton me", ["exampleton"], true, true],
         ["lunch near me", ["lunch"], false, false],
-        ["lunch me", ["lunch", "me"], false, false]
+        ["lunch me", ["lunch"], true, true]
       ]
     },
     {
@@ -223,7 +295,7 @@
       "places": [["Exampleton", "city"], ["99990", "zip"]], "streets": [], "pois": [], "terms": ["lunch"], "brands": [],
       "cases": [
         ["exampleton in", ["exampleton"], true, true],
-        ["lunch in", ["lunch", "in"], false, false],
+        ["lunch in", ["lunch"], true, true],
         ["lunch in 99999", ["lunch", "in", "99999"], false, false],
         ["lunch in 99990", ["lunch", "99990"], true, true],
         ["exampleton in 99999", ["exampleton", "99999"], true, true],
@@ -236,7 +308,7 @@
       "places": [["Exampleton", "city"]], "streets": [], "pois": [], "terms": ["lunch"], "brands": [],
       "cases": [
         ["lunch exampleton or", ["lunch", "exampleton"], true, true],
-        ["lunch or", ["lunch", "or"], false, false]
+        ["lunch or", ["lunch"], true, true]
       ]
     },
     {
@@ -244,7 +316,7 @@
       "places": [["Exampleton", "city"]], "streets": [], "pois": [], "terms": ["lunch"], "brands": [],
       "cases": [
         ["lunch exampleton ok", ["lunch", "exampleton"], true, true],
-        ["lunch ok", ["lunch", "ok"], false, false]
+        ["lunch ok", ["lunch"], true, true]
       ]
     },
     {
@@ -252,13 +324,14 @@
       "places": [["Exampleton", "city"]], "streets": [], "pois": [], "terms": ["lunch"], "brands": [],
       "cases": [
         ["lunch exampleton hi", ["lunch", "exampleton"], true, true],
-        ["lunch hi", ["lunch", "hi"], false, false]
+        ["lunch hi", ["lunch"], true, true]
       ]
     },
     {
       "state": "PA", "state_name": "Pennsylvania",
       "places": [["Exampleton", "borough"], ["Indiana", "borough"], ["York", "city"], ["Washington", "city"], ["California", "borough"]],
-      "streets": [], "pois": [["University of Pennsylvania", null, null], ["Miss Pennsylvania USA", null, null]], "terms": ["pizza"], "brands": [],
+      "streets": ["Elm Drive"], "pois": [["University of Pennsylvania", null, null], ["Miss Pennsylvania USA", null, null], ["Quokka Drive-In", null, null], ["Example Diner", "snack in", null]],
+      "terms": ["pizza", "snack in"], "brands": ["Zebra In"],
       "cases": [
         ["exampleton pa", ["exampleton"], true, true],
         ["exampleton penna", ["exampleton"], true, true],
@@ -267,7 +340,14 @@
         ["washington pa", ["washington"], true, true],
         ["california pa", ["california"], true, true],
         ["new york pa", ["new", "york"], true, true],
-        ["pizza pa", ["pizza"], true, false],
+        ["pizza pa", ["pizza"], true, true],
+        ["pizza in pa", ["pizza"], true, true],
+        ["drive in pa", ["drive", "in"], true, true],
+        ["drive in pennsylvania", ["drive", "in"], true, true],
+        ["elm drive in pa", ["elm", "drive"], true, true],
+        ["snack in pa", ["snack", "in"], true, true],
+        ["snack in pennsylvania", ["snack", "in"], true, true],
+        ["zebra in pa", ["zebra", "in"], true, true],
         ["western pennsylvania", ["western"], true, false],
         ["pizza exampleton pa usa", ["pizza", "exampleton"], true, true],
         ["Exampleton, PA 99999-1234", ["exampleton", "99999"], true, true],
@@ -275,6 +355,10 @@
         ["university of pennsylvania", ["university", "of", "pennsylvania"], false, false],
         ["exampleton ohio", ["exampleton", "ohio"], false, false],
         ["pizza indiana", ["pizza", "indiana"], false, false]
+      ],
+      "answers": [
+        ["drive in pa", true, null, null, "Quokka Drive-In"],
+        ["snack in pa", true, null, null, "Example Diner"]
       ]
     },
     {

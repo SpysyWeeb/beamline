@@ -88,12 +88,18 @@ data class SearchResponse(
     /** 0.1.40 (P6): the place the words name, when they name one ("coffee in corry"); null otherwise. */
     val namedPlace: NamedPlace? = null,
     /**
-     * The text names the pack's own state after a town or before a ZIP of the pack ("pizza akron ohio" asked of Ohio's
-     * pack; not "pizza ohio"). Python's own_state.
+     * The text names the pack's own state: after a town, before a ZIP of the pack, or after anything else when no entry of
+     * the pack has one name that holds all the words ("pizza akron ohio" and "walmart ohio" asked of Ohio's pack; not
+     * "pizza ohio"). Python's own_state.
      */
     val ownState: Boolean = false,
     /** What the text looks for in [namedPlace] ("pizza"); null without a place or with a house number. Python's what. */
     val what: String? = null,
+    /**
+     * When [ownState]: the typed words up to the state's, that among them, folded, without the ZIP or the country after it
+     * ("quokka", "md" of "Quokka MD, USA"); else empty. They may be a name in another pack ([MultiPackSearch.ofNamedState]).
+     */
+    val upToState: List<String> = emptyList(),
 )
 
 /**

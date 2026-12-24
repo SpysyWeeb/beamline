@@ -13,7 +13,8 @@ Pipeline for one query string (README.md has the long version):
      the cut text; a position that is missing, not finite or out of range is
      ignored (position_ignored); one far outside the pack is flagged out_of_coverage;
   1. normalise (normalize.py); split off 'near me', the state's word at the end
-     ('erie pa'; the pack's own state after a town or before a ZIP of the pack: 'akron ohio'),
+     ('erie pa'; the pack's own state after a town, before a ZIP of the pack: 'akron ohio',
+     or when no entry has one name that holds all the words: 'walmart ohio'),
      a connector ('near X', 'in X', 'on X'; not one inside a known name: 'mentor-on-the-lake')
      and a leading house number (unless the number starts a brand or name: '7 eleven', '84 lumber');
   2. analyse the remaining words: whole phrase = category term? brand alias?
@@ -201,7 +202,7 @@ class SearchEngine:
         self.listed_states = [(w,) for w in self.tb.get("state_names", [])]
         self.own_state = self.listed_states if ("pa",) in own else own
         self._state_is_town: dict[tuple, bool] = {}
-        self._last_named = None              # the last question of _named_after_town and its answer
+        self._last_named = None              # the last question of _names_the_state and its answer
         self._place_alts: set[str] | None = None   # _place_alt_keys, once read
         self.street_types = set(self.tb.get("street_types", []))
         # connector words are never typo-corrected ('near' must not become 'bear')
@@ -423,9 +424,9 @@ class SearchEngine:
     def _drop_state(self, toks: list[str]):
         """Takes the state's word off the end, also before a ZIP and with what a copied address has after it ('erie pa',
         'erie, pa 16501-1234, usa'), unless the whole phrase is itself known ('university of pennsylvania'). The words of
-        state_names always go; those of the pack's own state only after a town or before a ZIP of the pack ('pizza akron
-        ohio', not 'pizza ohio'). Returns (tokens, dropped, the last word left was finished, the pack's own state was
-        named after a town or before a ZIP of the pack)."""
+        state_names always go; those of the pack's own state only when they name it (_names_the_state: 'pizza akron ohio',
+        'walmart ohio', not 'pizza ohio'), and with them the 'in' before them ('walmart in ohio'; _without_state_in). Returns
+        (tokens, dropped, the last word left was finished, the pack's own state was named)."""
         end = self._without_copied_end(toks)
         zipc = end[-1:] if end and re.fullmatch(r"\d{5}", end[-1]) else []
         words = end[:len(end) - len(zipc)]
@@ -438,10 +439,12 @@ class SearchEngine:
             whole = normalize.key(" ".join(end)) if listed else " ".join((normalize.key(" ".join(rest)), *form))
             if self._known_phrase(whole) or (end != toks and self._known_phrase(normalize.key(" ".join(toks)))):
                 break
-            named = self._named_after_town(rest, form, zipc)
+            named = form in self.own_state and self._names_the_state(rest, form, zipc)
             if not (listed or named):
                 break
-            return rest + zipc, True, not zipc or end != toks, named and form in self.own_state
+            if named and not zipc:
+                rest = self._without_state_in(rest)
+            return rest + zipc, True, not zipc or end != toks, named
         return toks, False, False, False
 
     @staticmethod
@@ -455,19 +458,20 @@ class SearchEngine:
             toks = toks[:-1]
         return toks
 
-    def _named_after_town(self, rest: list[str], form: tuple, zipc: list[str]) -> bool:
-        """[_ask_named_after_town], not asked again for the same words: one search can read its text twice (crossings)."""
+    def _names_the_state(self, rest: list[str], form: tuple, zipc: list[str]) -> bool:
+        """[_ask_names_the_state], not asked again for the same words: one search can read its text twice (crossings)."""
         question = (rest, form, zipc)
         if self._last_named is None or self._last_named[0] != question:
-            self._last_named = (question, self._ask_named_after_town(rest, form, zipc))
+            self._last_named = (question, self._ask_names_the_state(rest, form, zipc))
         return self._last_named[1]
 
-    def _ask_named_after_town(self, rest: list[str], form: tuple, zipc: list[str]) -> bool:
+    def _ask_names_the_state(self, rest: list[str], form: tuple, zipc: list[str]) -> bool:
         """Whether the state's word [form] after the words [rest] names the state: [rest] ends in a place of the pack, or
         [zipc], the ZIP after it, is one of the pack ('in' of 'pizza in 45202' is not Indiana; nor is 'west virginia'
-        before a ZIP that both states have Virginia). A state's word that is itself a town ('new york') needs more, also
-        before a ZIP: a town or a part of one before it, not a hamlet or a neighbourhood ('central park new york'), and
-        no category or brand ('hilton new york' is the hotel)."""
+        before a ZIP that both states have Virginia), or no ZIP is typed and no entry has a name that holds all the words
+        (_in_no_name: 'walmart ohio'). A state's word that is itself a town ('new york') needs more, also before a ZIP: a town or a part
+        of one before it, not a neighbourhood ('central park new york'), and no category or brand ('hilton new york' is
+        the hotel); after a hamlet with words before it no name may hold all the words ('pizza flushing new york')."""
         towns = set(self.rk["search"]["context_place_types"]) - {"zip"}
         # looked up once while the file is open: the answer is the same for every search
         is_town = self._state_is_town.get(form)
@@ -484,13 +488,76 @@ class SearchEngine:
             whole = Phrase(rest, False, self.stop).key
             if self.category_lookup(whole) or self.brand_lookup(whole):
                 return False
+        hamlet = False
         for k in (3, 2, 1):
             key = Phrase(rest[-k:], False, self.stop).key
             if len(rest) < k or len(key) < 3 or key in REGION:
                 continue
-            if any((r[R_TYPE] in towns) if is_town else (r[R_TYPE] != "zip") for r in self.place_lookup(key)):
+            types = {r[R_TYPE] for r in self.place_lookup(key)} - {"zip"}
+            if types & towns if is_town else types:
                 return True
-        return False
+            hamlet = hamlet or (bool(types) and len(rest) > k)
+        return not zipc and not west_virginia and (hamlet or not is_town) and self._in_no_name(rest, form)
+
+    def _in_no_name(self, rest: list[str], form: tuple) -> bool:
+        """Whether no entry of the pack has a name that holds all the typed words, [rest] and the state's word [form]: then
+        'ohio' of 'walmart ohio' is the state, where that of 'pizza ohio' may be part of a shop's name. Two names of one
+        entry do not add up ('Chase Street', also 'NY 17', is no 'chase ny'). A house number is in no name and is not
+        asked for. Never after 'near' or 'on' ('on ohio' is a street), nor when the words name a part of the state
+        (_part_of_state)."""
+        if not self._without_in(rest) or self._part_of_state(rest) or \
+                any(tuple(rest[-len(ph):]) == ph for ph, kind in self.conn_words if kind != "in"):
+            return False
+        typed = rest + list(form)
+        if HOUSE_RE.match(typed[0]) and not self._number_starts_name(typed):
+            rest = rest[1:]
+        # the state's word as typed, and as an entry has it: 'ct' is 'court' there
+        whole = {(*Phrase(rest, False, self.stop).exp, *form), tuple(Phrase(rest + list(form), False, self.stop).exp)}
+        return all(next(self._names_holding(words), None) is None for words in whole)
+
+    def _names_holding(self, words):
+        """The names of the pack's entries, each as its words, that hold all of [words], in any order."""
+        rows = self.db.execute("SELECT e.name_key, e.alt_keys FROM entry_fts f JOIN entry e ON e.id = f.rowid "
+                               "WHERE entry_fts MATCH ?", (" AND ".join(fts_quote(w) for w in words),))
+        for key, alt in rows:
+            for name in (key, *(alt or "").split("|")):
+                name = name.lstrip("~").split()
+                if set(words) <= set(name):
+                    yield name
+
+    def _category_or_brand(self, words: list[str]) -> bool:
+        key = Phrase(words, False, self.stop).key
+        return bool(self.category_lookup(key) or self.brand_lookup(key))
+
+    def _part_of_state(self, rest: list[str]) -> bool:
+        """Whether the last word is one of direction that names a part of the state: alone ('northwest ohio'), after 'in',
+        or after a category or a brand ('pizza northwest ohio'; not 'garden center ohio', itself a category)."""
+        before = rest[:-1]
+        if rest[-1] not in REGION:
+            return False
+        if not before or self._without_in(before) != before:
+            return True
+        return self._category_or_brand(before) and not self._known_phrase(Phrase(rest, False, self.stop).key)
+
+    def _without_state_in(self, rest: list[str]) -> list[str]:
+        """The words before the state's word without the 'in' that led to it ('walmart in ohio'). An 'in' that is part of a
+        category word or a brand stays ('dine in ohio'), and so does one that is part of a name: an entry has a name that
+        ends in these words ('drive in ohio'), and those before the 'in' are no category or brand (one shop called
+        '... Pizza In' does not change 'pizza in ohio')."""
+        if self._category_or_brand(rest):
+            return rest
+        before = self._without_in(rest)
+        if before == rest or self._category_or_brand(before):
+            return before
+        words = Phrase(rest, False, self.stop).exp
+        return rest if any(name[-len(words):] == words for name in self._names_holding(words)) else before
+
+    def _without_in(self, toks: list[str]) -> list[str]:
+        """The words without an 'in' at the end."""
+        for ph, kind in self.conn_words:
+            if kind == "in" and tuple(toks[-len(ph):]) == ph:
+                return toks[:-len(ph)]
+        return toks
 
     def _number_starts_name(self, toks: list[str]) -> bool:
         """A leading number is a house number ('4319 peach st') unless it begins a

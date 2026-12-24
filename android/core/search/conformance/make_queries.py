@@ -14,7 +14,7 @@ seeded sample of extra queries that the test sets do not cover well:
   hostile           FTS5 syntax, quotes, SQL, control characters, non-Latin scripts, long input
   position          ordinary queries with missing, non-finite, out-of-range or far-away positions
   cap               texts longer than ranking.json max_query_chars (rule S5), cut by both engines
-  state             the state's word after a town, for a run on the pack of Ohio, New York or Pennsylvania
+  state             the state's word after a town or a place, for a run on the pack of Ohio, New York or Pennsylvania
   name_word         a town or a public building with a connecting word ('on', 'at', 'in') in its name, in the same packs
 Standard library only; reads the database read-only. Deterministic (seed 20261115).
 """
@@ -45,6 +45,18 @@ STATE = [
         "new york pa", "pizza conneaut oh")),
     # a ZIP of the state, and one of another; a street that ends in a word of direction before the state and its ZIP
     *((CLEVELAND, t) for t in ("pizza ohio 44308", "pizza ohio 15222", "Cleveland Ave SW, OH 44702")),
+    # no town and no ZIP: the state is named when no entry has one name that holds all the words
+    *((CLEVELAND, t) for t in (
+        "columbus zoo ohio", "walmart ohio", "Walmart, OH, USA", "walmrt oh", "walmart in ohio", "pizza in ohio", "pizza near ohio",
+        "hotels ohio", "1600 ohio", "7 eleven ohio", "route 8 ohio", "pizza northwest ohio", "convention center ohio", "walmart west virginia")),
+    *((NEW_YORK, t) for t in ("walmart ny", "walmart new york", "pizza flushing new york", "flushing new york", "pizza in new york")),
+    *((ERIE, t) for t in ("walmart pa", "walmart in pa", "hersheypark pennsylvania")),
+    # an "in" that belongs to a name, and one after a category that also ends a name
+    *((ERIE, t) for t in ("drive in pa", "funeral homes in pa")),
+    (CLEVELAND, "drive in ohio"),
+    # an "in" that belongs to a category word
+    *((ERIE, t) for t in ("dine in pa", "plug in pa")),
+    (CLEVELAND, "dine in ohio"),
 ]
 NAME_WORD = [
     *((CLEVELAND, t) for t in (

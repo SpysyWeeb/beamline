@@ -133,8 +133,8 @@ class SearchHub(
         for (p in asked) ask(p, text, near)?.let { answers += p to it }
         failure?.let { if (answers.isEmpty()) throw it }
         val used = MultiPackSearch.ofNamedState(answers) { p, what, place ->
-            // the space: these words are finished, a town stood after them; a row's distance stays the one from the position
-            ask(p, "$what ", GeoPoint(place.lat, place.lon))?.results?.map { r ->
+            // the space: these words are finished, a town or the country stood after them; a row's distance stays the one from the position
+            ask(p, "$what ", place?.let { GeoPoint(it.lat, it.lon) } ?: near)?.results?.map { r ->
                 r.copy(distanceKm = near?.let { Py.round(Geo.haversineKm(it.lat, it.lon, r.lat, r.lon), 2) })
             }
         }
@@ -153,6 +153,7 @@ class SearchHub(
             ms = Py.round((System.nanoTime() - t0) / 1e6, 2),
             namedPlace = used.firstNotNullOfOrNull { it.second.namedPlace },
             ownState = used.any { it.second.ownState },
+            stateWordInName = answers.any { it.second.ownState } && used.none { it.second.ownState },
         )
     }
 

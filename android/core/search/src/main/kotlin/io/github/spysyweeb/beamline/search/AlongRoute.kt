@@ -57,13 +57,16 @@ object AlongRoute {
      * when none is within the corridor, the [SearchAppRules.alongNearestWhenNone] nearest the line anyway, in
      * order along it, and [Along.widened] is true. Any other answer (a name, a street, an address): the rows by
      * score, the best [limit], in that order (no corridor: a store named by the user a few miles off the road
-     * still shows). When the text names a state after a town ([MultiSearchResponse.ownState]), only the answers that
-     * asked that state's pack count: a point too far from it asked packs that do not know the town.
+     * still shows). When the text names a state ([MultiSearchResponse.ownState]), only the answers that asked that
+     * state's pack count: a point too far from it asked packs that do not know the state's word.
+     * But when one point's packs know the words as a name ([MultiSearchResponse.stateWordInName]) no state is named, and every
+     * answer counts: a point too far from that name's pack asked only the pack that reads them as its state.
      */
     fun search(line: List<GeoPoint>, rules: SearchAppRules, limit: Int, ask: (GeoPoint) -> MultiSearchResponse): Along {
         val pts = thin(line)
         val answers = anchors(pts, rules.alongSampleKm, rules.alongAheadKm).map(ask)
-        val used = answers.filter { it.ownState }.ifEmpty { answers }
+        val inName = answers.any { it.stateWordInName }
+        val used = if (inName) answers else answers.filter { it.ownState }.ifEmpty { answers }
         val seen = HashSet<String>()
         val rows = used.flatMap { it.results }.filter { seen.add("${it.packId}:${it.result.id}") }
         val lead = used.firstNotNullOfOrNull { a -> a.results.firstOrNull() }?.result?.tier
@@ -91,7 +94,8 @@ object AlongRoute {
             },
             ms = answers.sumOf { it.ms },
             namedPlace = used.firstNotNullOfOrNull { it.namedPlace },
-            ownState = used.any { it.ownState },
+            ownState = !inName && used.any { it.ownState },
+            stateWordInName = inName,
         )
         return Along(response, widened)
     }

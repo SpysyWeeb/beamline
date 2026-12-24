@@ -51,10 +51,11 @@ class StateWordsTest {
             sql += "INSERT INTO brand_alias VALUES (${q(norm.key(b.text()))}, ${i + 1}, 50)"
         }
         var id = 0
-        fun entry(kind: Int, name: String, type: String?, muni: Int?, at: LatLon = this.at) {
+        fun entry(kind: Int, name: String, type: String?, muni: Int?, at: LatLon = this.at, other: String? = null) {
             id++
-            sql += "INSERT INTO entry VALUES ($id, $kind, ${q(name)}, ${q(norm.key(name))}, NULL, ${q(type)}, ${at.lat}, ${at.lon}, 0.5, $muni, NULL, NULL, '')"
-            sql += "INSERT INTO entry_fts(rowid, names) VALUES ($id, ${q(norm.key(name))})"
+            val alt = other?.let { norm.key(it) }
+            sql += "INSERT INTO entry VALUES ($id, $kind, ${q(name)}, ${q(norm.key(name))}, ${q(alt)}, ${q(type)}, ${at.lat}, ${at.lon}, 0.5, $muni, NULL, NULL, '')"
+            sql += "INSERT INTO entry_fts(rowid, names) VALUES ($id, ${q("${norm.key(name)} ${alt ?: ""}")})"
             sql += "INSERT INTO entry_rtree VALUES ($id, ${at.lat}, ${at.lat}, ${at.lon}, ${at.lon})"
             if (kind == 3 && type != null) sql += "INSERT INTO poi_cat VALUES (${terms.indexOf(type) + 1}, $id)"
         }
@@ -62,7 +63,7 @@ class StateWordsTest {
         for ((i, p) in s.list("places").withIndex()) entry(1, towns[i], p.jsonArray[1].text(), i + 1)
         for (n in s.list("streets")) entry(2, n.text()!!, "residential", null)
         for (p in s.list("pois")) entry(3, p.jsonArray[0].text()!!, p.jsonArray[1].text(), p.jsonArray[2].text()?.let { towns.indexOf(it) + 1 },
-            p.jsonArray.getOrNull(3)?.jsonArray?.let { LatLon(it[0].jsonPrimitive.double, it[1].jsonPrimitive.double) } ?: at)
+            (p.jsonArray.getOrNull(3) as? JsonArray)?.let { LatLon(it[0].jsonPrimitive.double, it[1].jsonPrimitive.double) } ?: at, p.jsonArray.getOrNull(4)?.text())
         val f = File(dir, name)
         MiniPack.exec(f, *sql.toTypedArray())
         return f.path
@@ -109,8 +110,9 @@ class StateWordsTest {
     private fun SearchEngine.namesTheState(text: String) = search(text, at.lat, at.lon).ownState
 
     /**
-     * The file is changed behind the open engine: one that looked again would see it. With a town "Ohio" in the pack, a
-     * hamlet before the word does not name the state. The second text is another one: the answer to the same words is kept too.
+     * The file is changed behind the open engine: one that looked again would see it. With a town "Ohio" in the pack, neither
+     * a hamlet alone nor words that are no place name the state. The second text is another one: the answer to the same words
+     * is kept too.
      */
     @Test
     fun aStatesWordThatIsATownIsLookedUpOnceWhileTheFileIsOpen() {
@@ -119,9 +121,9 @@ class StateWordsTest {
             MiniPack.exec(File(path), townOhio)
             assertEquals(false, e.namesTheState("tinyville ohio"), "looked up at the first search, not when the file was opened")
             MiniPack.exec(File(path), "DELETE FROM entry WHERE id = 999")
-            assertEquals(false, e.namesTheState("pizza tinyville ohio"), "not looked up again")
+            assertEquals(false, e.namesTheState("quokka chapel ohio"), "not looked up again")
         }
-        SearchEngine(path).use { assertEquals(true, it.namesTheState("pizza tinyville ohio"), "a file opened anew is asked anew") }
+        SearchEngine(path).use { assertEquals(true, it.namesTheState("quokka chapel ohio"), "a file opened anew is asked anew") }
     }
 
     /** The other way round, as in most packs: there the lookup finds no such place, and that answer is kept too. */
@@ -131,9 +133,9 @@ class StateWordsTest {
         SearchEngine(path).use { e ->
             assertEquals(true, e.namesTheState("tinyville ohio"))
             MiniPack.exec(File(path), townOhio)
-            assertEquals(true, e.namesTheState("pizza tinyville ohio"), "not looked up again")
+            assertEquals(true, e.namesTheState("quokka chapel ohio"), "not looked up again")
         }
-        SearchEngine(path).use { assertEquals(false, it.namesTheState("pizza tinyville ohio"), "a file opened anew is asked anew") }
+        SearchEngine(path).use { assertEquals(false, it.namesTheState("quokka chapel ohio"), "a file opened anew is asked anew") }
     }
 
     /** One search can read its text twice, the first time for two streets that meet: the second time asks nothing. */
@@ -144,7 +146,7 @@ class StateWordsTest {
             assertEquals(false, e.namesTheState("quokka ohio"))
             MiniPack.exec(File(path), "INSERT INTO entry VALUES (998, 1, 'Quokka', 'quokka', NULL, 'town', 41.0, -80.0, 0.5, NULL, NULL, NULL, '')")
             assertEquals(false, e.namesTheState("quokka ohio"), "the same words, not asked again")
-            assertEquals(true, e.namesTheState("pizza quokka ohio"), "other words are asked")
+            assertEquals(true, e.namesTheState("hall quokka ohio"), "other words are asked")
         }
     }
 

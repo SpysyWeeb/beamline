@@ -363,6 +363,70 @@ class HubStatesTest {
         }
     }
 
+    /** A place and the state, no town: the state that is named answers when it has the place, though the neighbour has one too. */
+    @Test
+    fun theStateNamedAfterAPlaceAnswers() {
+        val set = MiniPack.set(1, state("us-aa", 0.0, *named("NJ", "New Jersey"), *poi(301, "Quokka Museum", 0.0)),
+            state("us-oh", 0.3, *named("OH", "Ohio"), *poi(302, "Quokka Museum", 0.3), *poi(303, "Wombat Hall", 0.3)))
+        hub().use { hub ->
+            for (text in listOf("quokka museum ohio", "Quokka Museum, OH, USA", "quokka museum in ohio")) {
+                val r = hub.search(set, text, home)
+                assertEquals(listOf("us-aa", "us-oh"), r.packsAsked, text)
+                assertEquals(listOf("us-oh" to 302L), r.results.map { it.packId to it.result.id }, text)
+                assertTrue(r.ownState, text)
+            }
+            assertEquals(listOf("us-aa" to 301L), hub.search(set, "quokka museum nj", home).results.map { it.packId to it.result.id })
+            // no state named: both, as before; a state that does not have it: the neighbour's is still found
+            assertEquals(setOf("us-aa", "us-oh"), hub.search(set, "quokka museum", home).results.map { it.packId }.toSet())
+            assertTrue(hub.search(set, "wombat hall new jersey", home).results.any { it.result.id == 303L })
+        }
+    }
+
+    /** Pennsylvania's word is taken off in every state's file; named, Pennsylvania answers alone like any other state. */
+    @Test
+    fun pennsylvaniaNamedAfterAPlaceAnswers() {
+        val set = MiniPack.set(1, state("us-aa", 0.0, *named("OH", "Ohio"), *poi(301, "Quokka Museum", 0.0), *poi(303, "Wombat PA", 0.0)),
+            state("us-pa", 0.3, *poi(302, "Quokka Museum", 0.3), *poi(304, "Wombat Hall", 0.3)))
+        hub().use { hub ->
+            for (text in listOf("quokka museum pa", "Quokka Museum, PA, USA", "quokka museum in pa"))
+                assertEquals(listOf("us-pa" to 302L), hub.search(set, text, home).results.map { it.packId to it.result.id }, text)
+            assertEquals(setOf(303L, 304L), hub.search(set, "wombat pa", home).results.map { it.result.id }.toSet(), "a name in the other state")
+        }
+    }
+
+    /** "Quokka MD" is a name in one state; the letters are also another's: both answer, the name first. */
+    @Test
+    fun aNameThatEndsInTheLettersOfAnotherStateIsFound() {
+        val set = MiniPack.set(1, state("us-aa", 0.0, *named("NJ", "New Jersey"), *poi(301, "Quokka MD", 0.0)),
+            state("us-md", 0.3, *named("MD", "Maryland"), *poi(302, "Quokka Museum", 0.3)))
+        hub().use { hub ->
+            for (text in listOf("quokka md", "Quokka MD, USA", "quokka md u.s.a.", "quokka md united states", "quokka md near me")) {
+                val r = hub.search(set, text, home)
+                assertEquals(listOf("us-aa" to 301L, "us-md" to 302L), r.results.map { it.packId to it.result.id }, text)
+                assertFalse(r.ownState, text)
+            }
+        }
+    }
+
+    /** The same name typed on a trip: the last point along the route is too far from the state that has it and asks the other one alone. */
+    @Test
+    fun aNameThatEndsInTheLettersOfAnotherStateIsFoundAlongARoute() {
+        val md = state("us-md", 0.3, *named("MD", "Maryland"), *poi(302, "Quokka Museum", 0.3))
+        val set = MiniPack.set(1, state("us-aa", 0.0, *named("NJ", "New Jersey"), *poi(301, "Quokka MD", 0.0)),
+            md.copy(bounds = md.bounds.copy(east = md.bounds.east + 1.0)))
+        val east = (0..80).map { GeoPoint(MiniPack.LAT, MiniPack.LON + it * 0.01) }
+        hub().use { hub ->
+            val asked = ArrayList<List<String>>()
+            fun along(text: String) = AlongRoute.search(east, SearchAppRules.bundled(), 10) { at -> hub.search(set, text, at).also { asked += it.packsAsked } }.response
+            val r = along("quokka md")
+            assertEquals(listOf("us-md"), asked.last())
+            assertEquals(setOf("us-aa" to 301L, "us-md" to 302L), r.results.map { it.packId to it.result.id }.toSet())
+            assertFalse(r.ownState)
+            // a place and the state: the state named answers alone, also along a route
+            assertEquals(listOf("us-md" to 302L), along("quokka museum md").results.map { it.packId to it.result.id })
+        }
+    }
+
     /** The named town has no such place: the neighbour's nearer one is found, by its own words and around the town. */
     @Test
     fun aNearerPlaceOfTheNeighbourShowsWhenTheNamedTownHasNone() {
@@ -426,6 +490,12 @@ class HubStatesTest {
             val r = ListRule.shaped(hub.search(set, "quoka exampleton new york", home), SearchAppRules.bundled())
             assertEquals(listOf("us-bb" to 302L, "us-aa" to 301L), r.results.map { it.packId to it.result.id })
             assertTrue(ListRule.noneIn(r))
+        }
+        // no town typed: the state named has the place, so it answers alone, as when the brand is typed right
+        val pa = MiniPack.set(3, set.packs[0], state("us-pa", 0.3, *poi(304, "Quokka", 0.3), *word))
+        hub().use { hub ->
+            for (text in listOf("quokka pa", "quoka pa", "quoka pennsylvania"))
+                assertEquals(listOf("us-pa" to 304L), hub.search(pa, text, home).results.map { it.packId to it.result.id }, text)
         }
     }
 

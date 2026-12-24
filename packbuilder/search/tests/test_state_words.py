@@ -38,12 +38,12 @@ def pack(path: str, s: dict) -> None:
         db.execute("INSERT INTO brand VALUES (?, NULL, ?, 50)", (i, b))
         db.execute("INSERT INTO brand_alias VALUES (?, ?, 50)", (normalize.key(b), i))
     town = {name: i for i, (name, _) in enumerate(s["places"], 1)}
-    rows = [(1, n, t, town[n], AT) for n, t in s["places"]] + [(2, n, "residential", None, AT) for n in s["streets"]] + \
-           [(3, n, c, town.get(place), *(point or [AT])) for n, c, place, *point in s["pois"]]
-    for i, (kind, name, typ, muni, at) in enumerate(rows, 1):
-        key = normalize.key(name)
-        db.execute("INSERT INTO entry VALUES (?, ?, ?, ?, NULL, ?, ?, ?, 0.5, ?, NULL, NULL, '')", (i, kind, name, key, typ, *at, muni))
-        db.execute("INSERT INTO entry_fts(rowid, names) VALUES (?, ?)", (i, key))
+    rows = [(1, n, t, town[n], None, None) for n, t in s["places"]] + [(2, n, "residential", None, None, None) for n in s["streets"]] + \
+           [(3, n, c, town.get(place), *more, *[None] * (2 - len(more))) for n, c, place, *more in s["pois"]]
+    for i, (kind, name, typ, muni, at, other) in enumerate(rows, 1):
+        key, alt, at = normalize.key(name), other and normalize.key(other), at or AT
+        db.execute("INSERT INTO entry VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0.5, ?, NULL, NULL, '')", (i, kind, name, key, alt, typ, *at, muni))
+        db.execute("INSERT INTO entry_fts(rowid, names) VALUES (?, ?)", (i, f"{key} {alt or ''}"))
         db.execute("INSERT INTO entry_rtree VALUES (?, ?, ?, ?, ?)", (i, at[0], at[0], at[1], at[1]))
         if kind == 3 and typ:
             db.execute("INSERT INTO poi_cat VALUES (?, ?)", (s["terms"].index(typ) + 1, i))
@@ -98,9 +98,12 @@ class StateWordsTest(unittest.TestCase):
             e.has_lines, e.street_lines = True, lambda eid: []
             looked_up, lookup = [], e.place_lookup
             e.place_lookup = lambda key, *a, **k: looked_up.append((key, *a)) or lookup(key, *a, **k)
-            self.assertFalse(e.search("quokka chapel ohio", *AT)["own_state"])
+            read, holding = [], e._names_holding
+            e._names_holding = lambda words: read.append(tuple(words)) or holding(words)
+            self.assertTrue(e.search("quokka chapel ohio", *AT)["own_state"])
             # this question names no position; the search's own lookups of a place do
             self.assertEqual([("ohio",), ("quokka chapel",), ("chapel",)], [x for x in looked_up if len(x) == 1])
+            self.assertEqual([("quokka", "chapel", "ohio")], read)
 
     def test_only_another_name_of_a_place_is_looked_for_among_all_the_entries(self):
         """The step that reads every entry with a word ('street') runs only for the key of a place's other name, and
