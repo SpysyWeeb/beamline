@@ -108,12 +108,16 @@ run: it publishes nothing and leaves the files in `data/releases/v<name>/`. Its 
 3. **Build and record.** Both APKs are built, and `build.json` beside them records the commit, the files that
    differed from it before or after the build, and the SHA-256 of both APKs. APKs without this record, or that
    do not fit it, or that were built from another commit are refused, also with `--skip-build`, which takes the
-   APKs of an earlier run of the same commit. APKs built while files differed pass in a dry run only. What
+   APKs of an earlier run of the same commit. APKs built while files differed pass in a dry run only, and after
+   such a run the version code must be raised before publishing. What
    git ignores is not covered: the overview map, the settings in `android/local.properties`, and a new source
    file that an ignore rule hides.
 4. **The finished APKs.** Both must carry the owner's certificate, the right native code, the app's package
-   name and the version, and be release builds. `update.json` is written from what the APKs say.
-   *Not built yet:* the finished app is not started before it is published. The script says so in every run.
+   name and the version, and be release builds. Then the universal APK is installed over the build on the
+   emulator `beamline_r` and started. It must live for 20 seconds, without a crash or a "not responding" in
+   Android's log. `starts.json` keeps the result. A version that failed is not started again, and only a file
+   that went over a lower version code itself is published; otherwise the version code must be raised. The
+   phone-only APK cannot be started on a PC. Only then `update.json` is written from what the APKs say.
 5. **Publishing.** The release is made at that commit. The script then asks GitHub what is there (the release,
    its tag, its files with their checksums) and waits, for about 10 minutes at most, until the address phones
    read serves the new version.

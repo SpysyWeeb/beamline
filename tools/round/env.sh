@@ -10,7 +10,8 @@
 #   JAVA_HOME from beamline.jdk in android/local.properties, only when the PC has no JAVA_HOME and
 #                                    no java on PATH (Gradle's wrapper and avdmanager need one to start)
 #
-# Keys and ports: p 5560, n 5562, s 5564, d 5566, m 5568, a 5570, i 5572, g 5574; 0b 5598 is
+# Keys and ports: p 5560, n 5562, s 5564, d 5566, m 5568, a 5570, i 5572, g 5574; r 5576 only ever
+# holds builds signed for release (tools/release.py starts a finished one there); 0b 5598 is
 # the orchestrator's key and names an emulator that is never started.
 
 case "${1:-}" in
@@ -22,8 +23,9 @@ case "${1:-}" in
   a) BL_PORT=5570 ;;
   i) BL_PORT=5572 ;;
   g) BL_PORT=5574 ;;
+  r) BL_PORT=5576 ;;
   0b) BL_PORT=5598 ;;
-  *) echo "env.sh: unknown track key '${1:-}' (p n s d m a i g 0b)" >&2; return 2 2>/dev/null || exit 2 ;;
+  *) echo "env.sh: unknown track key '${1:-}' (p n s d m a i g r 0b)" >&2; return 2 2>/dev/null || exit 2 ;;
 esac
 BL_KEY=$1
 BL_AVD=beamline_$BL_KEY

@@ -2,6 +2,7 @@
 
     python -m unittest discover -s tools/release_tests
 """
+import hashlib
 import http.client
 import json
 import os
@@ -26,10 +27,14 @@ class OnAPretendPc(unittest.TestCase):
         """The tool stops with exit code 1 and these words, and never reached GitHub's release."""
         code = self.pc.release(*args)
         self.assertEqual([], self.pc.called("gh", "release", "create"), "a release was made")
-        self.assertEqual(built, bool(self.pc.called("sh")), "built or not")
+        self.assertEqual(built, bool(self.builds()), "built or not")
+        self.assertFalse(self.pc.emulator_up, "the emulator still runs")
         self.assertEqual(1, code, self.pc.printed)
         self.assertIn(says, self.pc.printed)
         self.assertIn(NOTHING, self.pc.printed)
+
+    def builds(self) -> list[list[str]]:
+        return self.pc.called("sh", "tools/round/gradle.sh")
 
     def built_before(self):
         """An earlier dry run of the same commit left its files."""
@@ -43,7 +48,7 @@ class TheWholeWay(OnAPretendPc):
         [create] = self.pc.called("gh", "release", "create")
         self.assertEqual(HEAD, create[create.index("--target") + 1])
         self.assertEqual({"update.json", f"beamline-{NAME}.apk", f"beamline-{NAME}-arm64.apk"}, set(self.pc.release_files()))
-        self.assertEqual(2, len(self.pc.called("sh")))
+        self.assertEqual(2, len(self.builds()))
 
     def test_a_dry_run_builds_and_publishes_nothing(self):
         self.assertEqual(0, self.pc.release(), self.pc.printed)
@@ -54,7 +59,7 @@ class TheWholeWay(OnAPretendPc):
     def test_the_scans_come_first_then_the_checks_then_the_build(self):
         self.pc.release("--publish")
         order = [i for i, c in enumerate(self.pc.calls) if c[0] == sys.executable][-1], \
-            self.pc.calls.index(self.pc.called("gh", "api")[0]), self.pc.calls.index(self.pc.called("sh")[0])
+            self.pc.calls.index(self.pc.called("gh", "api")[0]), self.pc.calls.index(self.builds()[0])
         self.assertEqual(sorted(order), list(order))
 
     def test_a_dry_run_says_how_to_go_on(self):
@@ -63,11 +68,7 @@ class TheWholeWay(OnAPretendPc):
         self.pc.changed = [" M android/app/build.gradle.kts"]
         self.assertEqual(0, self.pc.release(), self.pc.printed)
         self.assertNotIn("--skip-build", self.pc.printed.splitlines()[-1])
-        self.assertIn("commit and push first", self.pc.printed.splitlines()[-1])
-
-    def test_the_output_says_that_nobody_started_the_app(self):
-        self.pc.release()
-        self.assertIn("was not started", self.pc.printed)
+        self.assertIn("commit, push, raise versionCode above 60", self.pc.printed.splitlines()[-1])
 
 
 class RedChecks(OnAPretendPc):
@@ -197,7 +198,7 @@ class WhichCode(OnAPretendPc):
     def test_files_of_an_earlier_run_of_this_commit_can_be_published(self):
         self.built_before()
         self.assertEqual(0, self.pc.release("--publish", "--skip-build"), self.pc.printed)
-        self.assertEqual([], self.pc.called("sh"))
+        self.assertEqual([], self.builds())
         record = json.loads((self.pc.out / "build.json").read_text())
         self.assertEqual((HEAD, []), (record["commit"], record["differed"]))
 
@@ -243,14 +244,14 @@ class TheBuildAndItsFiles(OnAPretendPc):
         self.pc.gradle_writes = False
         self.refused("wrote no app-release.apk", "--publish", built=True)
 
-    def test_the_build_waits_an_hour_for_its_slot_unless_told_otherwise(self):
+    def test_the_build_and_the_emulator_wait_an_hour_for_their_slots_unless_told_otherwise(self):
         with mock.patch.dict(os.environ):
             os.environ.pop("BL_SLOT_WAIT", None)
             self.pc.release()
-            self.assertEqual("3600", self.pc.gradle_env["BL_SLOT_WAIT"])
+            self.assertEqual(("3600", "3600"), (self.pc.gradle_env["BL_SLOT_WAIT"], self.pc.emulator_env["BL_SLOT_WAIT"]))
             os.environ["BL_SLOT_WAIT"] = "5"
             self.pc.release()
-            self.assertEqual("5", self.pc.gradle_env["BL_SLOT_WAIT"])
+            self.assertEqual(("5", "5"), (self.pc.gradle_env["BL_SLOT_WAIT"], self.pc.emulator_env["BL_SLOT_WAIT"]))
 
     def test_the_minimum_android_version_comes_from_the_apk(self):
         self.pc.apk_min_sdk = 29
@@ -288,6 +289,217 @@ class TheBuildAndItsFiles(OnAPretendPc):
         self.assertEqual(1, code)
         self.assertIn("--notes", self.pc.printed)
         self.assertEqual([], self.pc.calls)
+
+
+class TheFinishedAppIsStarted(OnAPretendPc):
+    """On the emulator that only holds builds signed for release, before anything is published."""
+
+    def installed(self) -> list[str]:
+        return [Path(c[-1]).name for c in self.pc.called("sh", "tools/round/adb.sh", "r", "install", "-r")]
+
+    def starts(self) -> list[dict]:
+        return json.loads((self.pc.out / "starts.json").read_text())
+
+    def forget_the_starts(self):
+        """For a test that goes on with another fault, as if of another version."""
+        (self.pc.out / "starts.json").unlink(missing_ok=True)
+
+    def not_released(self, says: str):
+        self.refused(says, "--publish", built=True)
+        self.assertNotIn("and started", self.pc.printed)
+        self.assertFalse((self.pc.out / "update.json").exists(), "update.json was written")
+
+    def test_an_app_that_lives_is_published_after_its_start(self):
+        self.assertEqual(0, self.pc.release("--publish"), self.pc.printed)
+        self.assertEqual([f"beamline-{NAME}.apk"], self.installed())
+        started = [i for i, c in enumerate(self.pc.calls) if "am start" in c[-1]]
+        self.assertEqual(1, len(started))
+        self.assertLess(started[0], self.pc.calls.index(self.pc.called("gh", "release", "create")[0]))
+        self.assertGreaterEqual(self.pc.slept, 20)
+        self.assertFalse(self.pc.emulator_up, "the emulator still runs")
+
+    def test_the_output_names_the_file_that_was_started_and_the_one_that_was_not(self):
+        self.assertEqual(0, self.pc.release(), self.pc.printed)
+        # not_released() looks for the end of this line
+        self.assertIn(f"beamline-{NAME}.apk was installed over 0.1.9 (59) and started", self.pc.printed)
+        self.assertIn(f"beamline-{NAME}-arm64.apk was not started", self.pc.printed)
+
+    def test_an_app_whose_process_is_gone_is_not_released(self):
+        for seconds in (0, 15):
+            with self.subTest(seconds):
+                self.pc.app_dies_after = seconds
+                self.not_released("did not stay alive")
+                self.forget_the_starts()
+
+    def test_an_app_that_came_back_as_a_new_process_did_not_live(self):
+        self.pc.app_dies_after, self.pc.app_comes_back = 5, True
+        self.not_released("did not stay alive")
+
+    def test_a_logged_crash_is_shown_and_stops_the_release(self):
+        self.pc.crashes_after = 3
+        self.not_released("java.lang.NoSuchMethodError")
+
+    def test_a_frozen_app_is_given_something_to_do_and_stops_the_release(self):
+        for freezes, thaws in ((0, 1000), (5, 18), (12, 1000), (19, 1000)):
+            with self.subTest(freezes=freezes, thaws=thaws):
+                self.pc.app_freezes_after, self.pc.app_thaws_after = freezes, thaws
+                self.not_released("Input dispatching timed out")
+                self.forget_the_starts()
+
+    def test_a_crash_that_comes_only_after_the_last_release_is_not_forgotten(self):
+        self.pc.crashes_on_step_up = True
+        self.not_released("raise versionCode above 60")
+        [start] = self.starts()
+        self.assertEqual((CODE, "0.1.9 (59)"), (start["version_code"], start["over"]))
+        self.assertEqual(hashlib.sha256((self.pc.out / f"beamline-{NAME}.apk").read_bytes()).hexdigest(), start["sha256"])
+        for again in (["--skip-build"], []):    # the same files, then a new build of the same version
+            with self.subTest(again):
+                self.pc.calls.clear()
+                self.refused("java.lang.NoSuchMethodError", "--publish", *again, built=not again)
+                self.assertIn("so it is not started again", self.pc.printed)
+                self.assertIn("raise versionCode above 60", self.pc.printed)
+                self.assertEqual([], self.installed())
+
+    def test_every_way_the_app_can_fail_is_remembered(self):
+        for field, value, says in (("app_dies_after", 5, "did not stay alive"), ("app_freezes_after", 5, "Input dispatching timed out"),
+                                   ("app_opens", "Status: timeout", "Status: timeout")):
+            with self.subTest(field):
+                well = getattr(self.pc, field)
+                setattr(self.pc, field, value)
+                self.not_released(says)
+                setattr(self.pc, field, well)
+                self.not_released("so it is not started again")
+                self.forget_the_starts()
+
+    def test_a_repaired_version_with_a_higher_code_is_started(self):
+        self.pc.crashes_after = 3
+        self.not_released("java.lang.NoSuchMethodError")
+        self.pc.crashes_after, self.pc.apk_code = None, CODE + 1
+        self.pc.file("android/app/build.gradle.kts").write_text(f'    versionCode = {CODE + 1}\n    versionName = "{NAME}"\n')
+        self.assertEqual(0, self.pc.release(), self.pc.printed)
+        self.assertEqual([(CODE, True), (CODE + 1, False)], [(s["version_code"], bool(s["trouble"])) for s in self.starts()])
+
+    def test_a_changed_build_of_a_version_that_was_started_before_is_not_published(self):
+        """It goes over the earlier build, so a crash of its first start over the last release stays unseen."""
+        self.pc.changed = [" M android/app/src/a.kt"]
+        self.built_before()
+        self.pc.changed, self.pc.app_code, self.pc.crashes_on_step_up = [], "two", True
+        (self.pc.out / "update.json").unlink()
+        self.not_released("never went over an older version")
+        self.assertIn("raise versionCode above 60", self.pc.printed)
+        self.pc.apk_code = CODE + 1
+        self.pc.file("android/app/build.gradle.kts").write_text(f'    versionCode = {CODE + 1}\n    versionName = "{NAME}"\n')
+        self.pc.calls.clear()
+        self.not_released("java.lang.NoSuchMethodError")
+
+    def test_a_first_start_that_was_interrupted_is_not_made_good_by_a_second_one(self):
+        def interrupt():
+            raise KeyboardInterrupt
+        self.pc.on_sleep, self.pc.crashes_on_step_up = interrupt, True
+        self.assertEqual(1, self.pc.release(), self.pc.printed)
+        self.pc.on_sleep = lambda: None
+        self.pc.calls.clear()
+        self.refused("never went over an older version", "--publish", "--skip-build")
+        self.assertEqual(0, self.pc.release("--skip-build"), self.pc.printed)
+        self.assertIn("cannot be published", self.pc.printed.splitlines()[-1])
+        self.assertIn("raise versionCode above 60", self.pc.printed.splitlines()[-1])
+        self.refused("never went over an older version", "--publish", "--skip-build")
+
+    def test_a_new_build_that_is_the_same_file_can_be_published(self):
+        self.built_before()
+        self.assertEqual(0, self.pc.release("--publish"), self.pc.printed)
+        self.assertEqual(2, len(self.builds()))
+
+    def test_trouble_with_the_emulator_is_not_held_against_the_app(self):
+        self.pc.on_sleep = lambda: setattr(self.pc, "emulator_up", False)
+        self.not_released("device 'emulator-5576' not found")
+        self.pc.on_sleep = lambda: None
+        self.assertEqual(0, self.pc.release(), self.pc.printed)
+
+    def test_an_emulator_that_does_not_stop_is_named_and_hides_no_crash(self):
+        for code in (1, None):
+            with self.subTest(code):
+                self.pc.emulator_stop_exit, self.pc.crashes_after = code, 3
+                self.not_released("java.lang.NoSuchMethodError")
+                self.assertIn("beamline_r did not stop: sh tools/round/emulator.sh r stop", self.pc.printed)
+                self.forget_the_starts()
+                self.pc.crashes_after = None
+                self.assertEqual(0, self.pc.release(), self.pc.printed)
+                self.assertIn("beamline_r did not stop: sh tools/round/emulator.sh r stop", self.pc.printed)
+                (self.pc.out / "update.json").unlink()
+                self.pc.calls.clear()
+
+    def test_an_app_that_shows_no_screen_is_not_released(self):
+        self.pc.app_opens = "Status: timeout"
+        self.not_released("Status: timeout")
+
+    def test_an_earlier_crash_and_one_of_another_app_do_not_count(self):
+        self.pc.slept = 100
+        self.pc.logged = [(50, f"I am_crash: [1,0,{self.pc.apk_id},0,java.lang.Error,,a.java,1,0]"),
+                          (105, "I am_crash: [2,0,org.example.other,0,java.lang.Error,,a.java,1,0]")]
+        self.assertEqual(0, self.pc.release(), self.pc.printed)
+
+    def test_no_release_goes_out_when_the_emulator_does_not_start(self):
+        for code, says in ((1, "did not start (exit 1)"), (75, "no emulator slot became free")):
+            with self.subTest(code):
+                self.pc.emulator_exit = code
+                self.not_released(says)
+                self.assertEqual([], self.pc.called("sh", "tools/round/adb.sh"))
+
+    def test_no_release_goes_out_when_the_emulator_cannot_be_reached(self):
+        self.pc.on_sleep = lambda: setattr(self.pc, "emulator_up", False)
+        self.not_released("device 'emulator-5576' not found")
+        self.pc.on_sleep, self.pc.adb_hangs = lambda: None, True
+        self.not_released("gave no answer")
+
+    def test_a_refused_install_is_a_refusal_in_androids_words(self):
+        self.pc.adb_refuses = "adb: failed to install: Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: signatures do not match]"
+        self.not_released("INSTALL_FAILED_UPDATE_INCOMPATIBLE")
+
+    def test_another_version_on_the_emulator_than_the_finished_one_is_a_refusal(self):
+        self.pc.adb_forgets = True
+        self.not_released("0.1.9 (59) is installed")
+        self.pc.on_emulator = None
+        self.not_released("Android does not list it")
+
+    def test_without_an_app_on_the_emulator_the_last_release_goes_on_it_first(self):
+        self.pc.on_emulator = None
+        self.assertEqual(0, self.pc.release(), self.pc.printed)
+        self.assertEqual(["beamline-0.1.9.apk", f"beamline-{NAME}.apk"], self.installed())
+        self.assertIn(f"beamline-{NAME}.apk was installed over 0.1.9 (59) and started", self.pc.printed)
+
+    def test_a_fetched_file_that_is_not_the_released_one_is_not_installed(self):
+        self.pc.on_emulator = None
+        for digest, says in (("sha256:" + "0" * 64, "is not the file GitHub names"), (None, "no checksum")):
+            self.pc.last_digest = digest
+            self.not_released(says)
+            self.assertEqual([], self.installed())
+
+    def test_a_newer_version_on_the_emulator_is_a_refusal_with_the_way_out(self):
+        self.pc.on_emulator = (CODE + 1, "0.2.1")
+        self.not_released(f"raise versionCode above {CODE + 1}")
+        self.assertEqual([], self.installed())
+
+    def test_a_version_code_used_by_another_version_is_a_refusal_too(self):
+        self.pc.on_emulator = (CODE, "0.1.99")
+        self.not_released(f"raise versionCode above {CODE}")
+        self.assertEqual([], self.installed())
+
+    def test_a_second_run_starts_the_app_again_and_says_what_it_did_not_show(self):
+        self.built_before()
+        self.assertEqual(0, self.pc.release("--publish", "--skip-build"), self.pc.printed)
+        self.assertEqual([f"beamline-{NAME}.apk"], self.installed())
+        self.assertIn("does not show the step up from an older version", self.pc.printed)
+
+    def test_an_interrupted_wait_stops_the_emulator(self):
+        def interrupt():
+            raise KeyboardInterrupt
+        self.pc.on_sleep = interrupt
+        self.not_released("interrupted")
+
+    def test_a_reason_to_go_on_despite_the_checks_does_not_let_a_crash_out(self):
+        self.pc.crashes_after = 3
+        self.refused("java.lang.NoSuchMethodError", "--publish", "--despite-checks", "a made-up address in a test", built=True)
 
 
 class BeforePublishing(OnAPretendPc):

@@ -18,10 +18,15 @@ only way one is made. Its steps, each a function below or in tools/release_lib/:
     and after publishing the tag and update.json, prove which commit an APK was built from. What git
     ignores is not covered: the overview map, the settings in local.properties, and any new source file
     that an ignore rule hides (as in a folder named build);
- 4. both APKs must be signed by the owner's certificate, hold the right native code and carry the
-    version; update.json (format beamline-update/1, read by the app's AppUpdate.parse) is written from
-    what the APKs say;
- 5. with --publish the release is created at the commit, and the tool then asks GitHub what is there.
+ 4. both APKs must be signed by the owner's certificate, hold the right native code and carry the version;
+ 5. the universal APK is installed over the version on the emulator beamline_r (the last release, or one
+    of an earlier run) and started: it must live for 20 seconds, without a crash or a "not responding" in
+    Android's log. starts.json keeps the result, and a version that failed is refused from then on: a
+    repaired one needs a higher versionCode. With --publish this very file must have gone over a lower
+    version code, in this run or an earlier one: another build of a version that is on the emulator
+    already needs a higher versionCode too. Only then update.json (format beamline-update/1, read by the
+    app's AppUpdate.parse) is written from what the APKs say;
+ 6. with --publish the release is created at the commit, and the tool then asks GitHub what is there.
 
 Exit code: 0 all is well, 1 this run published nothing, 3 something is, or may be, on GitHub and needs
 a look (the last lines say what and how to go on). The build reads the key and its password from
@@ -38,7 +43,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from release_lib import apks, checks, publish, source, update
+from release_lib import apks, checks, emulator, publish, source, update
 from release_lib.outside import GH_REPO, REPO, Refused
 
 
@@ -51,6 +56,7 @@ class Ready:
     notes: str
     files: list[Path]
     from_commit_alone: bool
+    step_up_seen: bool
 
     @property
     def tag(self) -> str:
@@ -80,11 +86,16 @@ def main() -> int:
         print(f"stopped: {what_stopped(e)}\nThis run published nothing: it made no release and no tag and uploaded no file.")
         return 1
     if not a.publish:
-        how = ("publish with --publish --skip-build once this commit is pushed and its checks are green" if ready.from_commit_alone
-               else "to publish, commit and push first, then build again with --publish")
-        print(f"dry run: files in {ready.files[0].parent}; {how}")
+        print(f"dry run: files in {ready.files[0].parent}; {how_to_go_on(ready)}")
         return 0
     return publish_release(ready)
+
+
+def how_to_go_on(ready: Ready) -> str:
+    if ready.from_commit_alone and ready.step_up_seen:
+        return "publish with --publish --skip-build once this commit is pushed and its checks are green"
+    # The files of this run stay on the emulator, so a changed build of the same version would go over them.
+    return f"these files cannot be published. To publish: commit, push, {emulator.raise_code(ready.code)}, then build again with --publish"
 
 
 def what_stopped(e: BaseException) -> str:
@@ -98,7 +109,7 @@ def what_stopped(e: BaseException) -> str:
 
 
 def prepare(a: argparse.Namespace) -> Ready:
-    """Steps 1 to 4. Nothing here changes anything outside this PC."""
+    """Steps 1 to 5. Nothing here changes anything outside this PC."""
     update.check_notes(a.notes)
     code, name = source.declared_version()
     print(f"version {name} ({code})")
@@ -114,9 +125,9 @@ def prepare(a: argparse.Namespace) -> Ready:
         apks.build(files)
     from_commit_alone = apks.check_record(files, commit, a.publish)
     facts = apks.check_apks(files, code, name)
-    start_finished_app(files)
+    step_up_seen = start_finished_app(files, facts, a.publish)
     update_json = write_update(out, facts, a.notes, files)
-    return Ready(name, code, commit, a.notes, [update_json, *files.values()], from_commit_alone)
+    return Ready(name, code, commit, a.notes, [update_json, *files.values()], from_commit_alone, step_up_seen)
 
 
 def check_version_is_free(code: int, tag: str, to_publish: bool) -> None:
@@ -149,10 +160,27 @@ def require_checks(out: Path, commit: str, to_publish: bool, reason: str | None)
     (out / "checks.json").write_text(json.dumps(kept, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
-def start_finished_app(files: dict[str, Path]) -> None:
-    """The place for trying the finished APKs on an emulator before anything is published: raise Refused
-    when the app does not start. Not built yet, and the output says so."""
-    print("  note: the finished app was not started by this tool; nothing here proves that it opens")
+def start_finished_app(files: dict[str, Path], facts: apks.Facts, to_publish: bool) -> bool:
+    """Refused unless the finished app, installed over the one on the emulator, starts and lives; refused too
+    when its version failed at this before. True when this very file went over a lower version code, now or in
+    an earlier run; when not, only a dry run may go on. The emulator has a PC's processor, so only the
+    universal APK runs there."""
+    apk = files[apks.UNIVERSAL]
+    emulator.refuse_a_failed_version(apk, facts)
+    print(f"starting {apk.name} on the emulator {emulator.AVD} ...", flush=True)
+    with emulator.running():
+        before = emulator.install_over_a_release(apk, facts)
+        trouble = emulator.start_and_watch(apk)
+        emulator.keep_start(apk, facts, before, trouble)
+    if trouble:
+        raise Refused(f"{trouble}\n{emulator.way_out(facts.code)}")
+    step_up_seen = emulator.step_up_was_seen(apk, facts)
+    if to_publish and not step_up_seen:
+        raise Refused(f"this {apk.name} never went over an older version: {emulator.AVD} already held {emulator.in_words(before)}, from another build "
+                      f"or from a run that broke off. So nobody saw what a phone does with it: {emulator.raise_code(facts.code)} and build again")
+    print(f"  {apk.name} was installed over {emulator.in_words(before)} and started: after {emulator.WATCH_S} s it still ran, and Android logged no crash and no \"not responding\"\n"
+          f"  note: {files[apks.ARM64].name} was not started: it is for phones only and does not run on this PC. The same build step shrinks both")
+    return step_up_seen
 
 
 def write_update(out: Path, facts: apks.Facts, notes: str, files: dict[str, Path]) -> Path:
@@ -165,7 +193,7 @@ def write_update(out: Path, facts: apks.Facts, notes: str, files: dict[str, Path
 
 
 def publish_release(ready: Ready) -> int:
-    """Step 5. From here on only GitHub's own answer says what was done; whatever goes wrong before that
+    """Step 6. From here on only GitHub's own answer says what was done; whatever goes wrong before that
     answer is read and compared ends as "unknown", never as "nothing published"."""
     print(f"publishing {ready.tag} ...", flush=True)
     try:

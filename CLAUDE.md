@@ -20,13 +20,14 @@ release goes out. This file is how work on it is done; read it before changing a
 ## Build, test, emulators (docs/architecture.md 5.2, 5.3)
 
 - Build only with `BL_SLOT_WAIT=3600 sh tools/round/gradle.sh <key> <:project:task ...>` (keys
-  `p n s d m a i g 0b`; each key has its own build folder `data/gradle/<key>/build`; three build slots; exit
+  `p n s d m a i g r 0b`; each key has its own build folder `data/gradle/<key>/build`; three build slots; exit
   75 = the slot wait ran out, run it again). Never `./gradlew` by hand in a round, never `--stop`, never
   edit `~/.gradle`. Per-task `--rerun` (`:m:test --rerun`) forces fresh test results.
 - Emulators only through `sh tools/round/emulator.sh <key> start|stop|status` (AVD `beamline_<key>`, port
   fixed per key; created on first start) and `sh tools/round/adb.sh <key> ...`. `start` keeps running while
   the emulator is up: start it in the background and poll `getprop sys.boot_completed`. At most three
-  emulators at once. Stop every emulator you start.
+  emulators at once. Stop every emulator you start. `beamline_r` (key `r`, port 5576) only ever holds builds
+  signed for release: `tools/release.py` starts the finished app there. Never install a test build on it.
 - Never run bare `adb` (a real phone may be plugged in). Never `uninstall` the app or clear its data, on an
   emulator or a phone: `install -r` only (saved places live only on the device). Never use emulator `m`
   for tests (the owner views the app in it).
@@ -93,7 +94,8 @@ phases; stop at 90 % of either window and resume after the reset; tell the owner
   ("0.1.NN: <summary>") after the work commit.
 - Publish only after the owner says yes: push `main`, then
   `python tools/release.py --publish --notes "<plain words for the app's update note>"` (builds two APKs
-  signed with the owner's key, checks them, creates the GitHub release; phones update from it). Before the
+  signed with the owner's key, checks them, starts the finished app on `beamline_r`, creates the GitHub
+  release; phones update from it). Before the
   build it runs the local scans and waits for GitHub's checks of exactly that commit (about 30 minutes at
   most); it refuses while a job is red, missing or unfinished. Without `--publish` it is a dry run.
 - `--despite-checks "<reason>"` goes on although scans or checks are not green, without waiting. The results
@@ -103,7 +105,17 @@ phases; stop at 90 % of either window and resume after the reset; tell the owner
   `--skip-build` (which takes the APKs of an earlier run).
 - Exit code 0: all is well. 1: this run published nothing. 3: something is, or may be, on GitHub: do what the
   last lines say before running it again.
-- The tool does not start the finished app yet, and says so: nothing in it proves that the app opens.
+- Before anything is published the tool installs the universal APK over the build on `beamline_r`, starts it
+  and watches it for 20 seconds: a crash, a "not responding", a dead process or an emulator that does not
+  start stops the release, also with `--despite-checks`. It proves that the app opens, not that a route
+  works. The phone-only APK cannot be started on this PC.
+- `starts.json` beside the APKs keeps every start. A version that failed is never started again, and
+  `--publish` refuses a file that never went over a lower version code itself. In both cases raise
+  `versionCode` and build again.
+- The surest way: push the version commit, make a dry run of it, then run `--publish --skip-build` with the
+  same files, and commit nothing in between. A dry run before the last change costs a version code, and the
+  raised version then goes over that earlier build, not over the last release. Always release from the same
+  working copy: `starts.json` lies in its `data/` folder.
 - Commits: identity `SpysyWeeb <SpysyWeeb@users.noreply.github.com>`, line endings LF, message in plain
   words, ending with `Co-Authored-By: Claude <model> <noreply@anthropic.com>`. No session links in commits.
   `starpilot/` at the repo root is a separate side project: never commit it.

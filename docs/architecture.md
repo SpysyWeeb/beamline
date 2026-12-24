@@ -5318,7 +5318,9 @@ and signals. Set your route before you drive, and do not handle the phone while 
   outputs under `data/` are otherwise read-only (P's new packs go to `data/r3-packs/`). Every track
   may create and remove its own lock folders under `data/locks/` (5.3).
 - **Emulators:** AVD `beamline_<key>`, fixed port (P 5560, N 5562, S 5564, D 5566, M 5568, A 5570,
-  G 5574, I 5572), `ANDROID_SERIAL` always set to the track's own emulator (`emulator-<port>`) in
+  G 5574, I 5572; `beamline_r` on 5576 belongs to no track: `tools/release.py` starts a finished
+  release on it, so it only ever holds builds signed for release, never a test build),
+  `ANDROID_SERIAL` always set to the track's own emulator (`emulator-<port>`) in
   every shell that runs adb, Gradle or a script that calls adb; at most three running at once, each
   holding one of the three emulator slots of 5.3 (taken atomically before the start, given back
   after the stop); stopped when done; system night mode and location switches set back. The scripts
