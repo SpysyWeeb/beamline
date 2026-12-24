@@ -1348,7 +1348,8 @@ the road, by a car that first goes the other way or turns round early, or by one
 turn to it; the car is led back to the stop. The price: a stop left out on purpose, one visited
 only from more than 50 m away (parked deep in a large lot), or one passed without a fix by a car
 that also turned round there, stays open and is led back to until the driver removes it. The
-first fix searches the whole route.
+first fix of a route is looked for on its first leg only, for the same reason: a trip started
+when the car is already on a later leg leads to the first stop.
 
 Until 2026-11-17 the phone used `FerrostarFollowerFactory` of `:nav:ferrostar` (Ferrostar 0.59's
 `NavigationController` behind the same port, track A, report 17); the owner dropped Ferrostar

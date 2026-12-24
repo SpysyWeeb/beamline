@@ -168,17 +168,54 @@ class SameRoadTwiceTest {
 
     @Test
     fun `a car that first goes the other way at the trip's start does not tick off the stop`() {
-        val road = line(90.0 to 600.0)
-        val home = line(270.0 to 600.0, 270.0 to 900.0, start = road.last())  // the way back goes on past the trip's start
         for (speed in listOf(4.0, 9.0)) for (besideM in listOf(0.0, 20.0)) sessionTest { h ->   // on the road, and in a lot beside it
-            h.guide(listOf(road, home)) { request ->
-                if ("shape" in request || "format" in request) return@guide "{}"
-                val lon = request["locations"]!!.jsonArray.first().jsonObject.latLon().lon   // a new route starts beside the car
-                answer(listOf(listOf(LatLon(road[0].lat, lon), road[1]), home))
-            }
-            val start = h.driveFreely(RouteGeometry.move(road[0], 180.0, besideM), speed = speed, standS = 3)
+            val start = h.driveFreely(RouteGeometry.move(h.guideEastAndHome(), 180.0, besideM), speed = speed, standS = 3)
             h.driveFreely(start, 270.0 to 150.0, speed = speed)
             assertTrue(h.eventsOf(TripEvent.StopReached::class.java).isEmpty(), "$speed m/s, $besideM m beside the road, the stop 600 m the other way")
+        }
+    }
+
+    /** East to a stop and home past the trip's start; a new route goes from beside the car to the same two places. */
+    private fun Harness.guideEastAndHome(): LatLon {
+        val road = line(90.0 to 600.0)
+        val home = line(270.0 to 600.0, 270.0 to 900.0, start = road.last())
+        guide(listOf(road, home)) { request ->
+            if ("shape" in request || "format" in request) return@guide "{}"
+            val lon = request["locations"]!!.jsonArray.first().jsonObject.latLon().lon
+            answer(listOf(listOf(LatLon(road[0].lat, lon), road[1]), home))
+        }
+        return road[0]
+    }
+
+    @Test
+    fun `a car already the other way at its first fix does not tick off the stop`() {
+        for (off in listOf(20.0, 100.0)) for (speed in listOf(0.5, 10.0)) sessionTest { h ->
+            val start = h.guideEastAndHome()
+            h.driveFreely(RouteGeometry.move(start, 270.0, off), 270.0 to 20 * speed, speed = speed)
+            assertTrue(h.eventsOf(TripEvent.StopReached::class.java).isEmpty(), "$off m the other way at $speed m/s, the stop 600 m on")
+        }
+    }
+
+    @Test
+    fun `a new route that comes when the car is farther the other way does not tick off the stop`() = sessionTest { h ->
+        val start = h.guideEastAndHome()
+        h.routingGate.gated = true
+        val asked = h.driveFreely(start, 270.0 to 100.0, speed = 9.0)
+        assertEquals(Phase.REROUTING, h.phase())
+        h.routingGate.release()
+        h.driveFreely(asked, 270.0 to 9.0, speed = 9.0, standS = 3)
+        assertEquals(1, h.eventsOf(TripEvent.RouteReplaced::class.java).size)
+        assertTrue(h.eventsOf(TripEvent.StopReached::class.java).isEmpty(), "the stop is 700 m the other way")
+    }
+
+    @Test
+    fun `a trip started when the car is already on a later leg leads to its first stop`() {
+        for (off in listOf(150.0, 500.0)) sessionTest { h ->                    // on the way home; from 200 m a new route is asked for at once
+            val start = h.guideEastAndHome()
+            h.driveFreely(RouteGeometry.move(start, 270.0, off), 270.0 to 100.0, speed = 10.0)
+            assertTrue(h.eventsOf(TripEvent.StopReached::class.java).isEmpty(), "$off m along the way home")
+            assertTrue(h.eventsOf(TripEvent.RouteReplaced::class.java).isNotEmpty(), "$off m along the way home")
+            assertEquals(2, h.state.guidance!!.route.legEnds.size, "over the first stop")
         }
     }
 
@@ -503,7 +540,7 @@ class SameRoadTwiceTest {
     }
 
     @Test
-    fun `the first fix is looked for on the whole route, on the first pass where there are two`() {
+    fun `the first fix is looked for on the whole first leg, on the first pass where there are two`() {
         val geo = RouteGeometry(ValhallaResponses.parseRoute(answer(listOf(out, out.reversed()))).main)
         for (side in listOf(3.0, -3.0)) for (m in listOf(0.0, 700.0, 1500.0)) {
             val f = Follow(geo)
