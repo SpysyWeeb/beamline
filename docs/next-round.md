@@ -1717,6 +1717,11 @@ not break across two lines in the banner; the results view shows at most the 20 
       about equally near the expected one is taken (`docs/architecture.md` 2.4). The price: a stop
       left out on purpose, or one visited only from more than 50 m away (parked deep in a large
       lot), stays open, and the app leads back to it until the driver removes it.
+      The first position after Start, and after every new route, is looked for up to the first
+      stop only as well (the owner's decision of 2026-12-24). Before that step, when the first
+      position carried no course or Start was pressed after the car had set off the other way, a
+      stop was ticked off without a visit in 5 of 10 emulator drives; with it in none of the same
+      drives. Its price: a trip started after the first stop was passed leads back to that stop.
     - *A damaged file of one state costs only what it holds.* When the check of a state's search
       file or house-number file failed, the whole state left the phone's roads. Now only that
       state's search, or its house numbers, is switched off and routes still plan; a state the app
@@ -1740,12 +1745,6 @@ not break across two lines in the banner; the results view shows at most the 20 
     no message about space, and 0.6 GB was still free at its tightest moment; with too little
     space it refused before any download, and every state went on working.
     *Open:*
-    - The first position after Start, and after every new route, is still looked for on the whole
-      route. When it carries no course, or Start is pressed after the car has set off the other
-      way, a stop was ticked off without a visit in 5 of 10 emulator drives, and two of those
-      trips ended as arrived. A step that looks for it on the first leg only is built on a branch
-      of its own: 0 of the same drives went wrong with it. Its price waits for the owner's
-      decision: a trip started after the first stop was passed leads back to that stop.
     - Texts a driver cannot act on: for a damaged search file the search screen says "Update it on
       the States screen." where nothing can be updated; the notices on the map name files; the
       States screen shows nothing for a state whose search file is damaged; with too little free
@@ -1756,6 +1755,48 @@ not break across two lines in the banner; the results view shows at most the 20 
       states around the place searched from.
     *Not checked yet:* a real phone (a trip with a stop on a road driven twice, with a real course
     in every direction; a real car park; Update all for more than three states).
+
+65. **A state typed after a town, a chain or a place is understood in every state** (found by
+    asking drawn questions of all seven published states; the step without a town is the owner's
+    decision of 2026-12-24). Until 0.1.45 the state's letters or name at the end of a text were
+    read for Pennsylvania only. Of 100 drawn questions like "pizza akron oh" the right place came
+    first for 0 to 3 in the six other states, and "akron ohio" found its town for 0 to 7 in five
+    of them.
+    *Built, not released:*
+    - *A state named after a town or before a ZIP* ("pizza akron oh", "akron ohio", a whole copied
+      address ending in "USA"): a kind or a chain with a town and the state comes first for 96 to
+      100 of 100 in the six states, a town with its state for 98 to 99. Near a state line the
+      named state's rows are used alone when one lies in the town; otherwise the other installed
+      states are asked for the same thing around it (`docs/architecture.md` 3.8, rule S4).
+    - *A state named with no town* ("walmart ohio", "cedar point oh"): a well-known place with the
+      state's letters comes first for 91 to 99 of 100 (without this step 20 to 47), with the
+      state's name for 91 to 99 in five states (9 to 28). With several states installed, a chain
+      and a state other than Pennsylvania or New York gives a first row in that state for 1,335
+      of 1,343 questions (25). What it costs: a name half typed up to letters that are also a state's
+      ("hotel de") comes first for 376 of 569 until the next letter is typed (415 without the
+      step); a name that begins with the state's name, typed the other way round with the letters
+      ("state police de"), is found less often in Ohio and Delaware. "pizza ohio" and "library
+      ohio" still list the places with both words in their name.
+    - *A name with a connecting word inside is found by its own name* ("Cornwall-on-Hudson",
+      "University at Buffalo", "Mentor-on-the-Lake"): of 357 such towns and places 352 come first
+      by their name (81 before; 201 were not found at all), of 1,723 sampled businesses 1,705
+      (1,099). "pizza on main" is read both ways: the shop of that name and pizza on Main Street
+      nearby.
+    - *A misspelled chain keeps its nearest branch* when a town and its state are typed near a
+      state line.
+    - *In the pack builder:* "route 9" finds a state's own numbered roads in every state (New York:
+      46 of 100 before, 100 with a newly built file), and a street outside a town gets its ZIP and
+      postal town. A tool asks drawn questions of any state's search file and counts the right
+      answers (`packbuilder/search/quality.py`).
+    The 524 hand-written Pennsylvania searches stand as before (506 right first, 517 within the
+    first five), the phone's engine gives the reference's answer on all 1,206 comparison
+    questions in Pennsylvania, Ohio and New York, and a search that ends in a town and a state
+    takes as long as the same search without the state.
+    *Open:* the weekly build still uses the pack builder as it was, so "route 9" and the ZIPs
+    outside a town reach a phone only with packs built by the new one; New Jersey, Maryland,
+    Delaware and West Virginia have not been built with it yet. A name with a connecting word
+    only half typed is still split. "rt 9d" and "sr 9d" find nothing where "route 9d" does.
+    *Not checked yet:* a phone or an emulator.
 
 ## Later (not the next round)
 
