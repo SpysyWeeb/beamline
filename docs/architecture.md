@@ -4905,7 +4905,7 @@ includes it. Downloads have their own foreground service (type `dataSync`, G's).
     simulated drive and from the arrival on), Nearby devices is allowed and Bluetooth is on; the app
     never turns it on. `CommaConnector` tries again 5, 10, 20 and then every 30 s after a failure
     (from 5 s again once the comma had the route) and opens the connection anew when the installed
-    maps change. A comma that reads nothing for 30 s counts as a failure. An error in the link stays
+    maps change. A write that blocks for 30 s counts as a failure. An error in the link stays
     in the link.
   - **Asking.** Nothing of Bluetooth is touched and nothing asked before the switch is turned on. Then,
     in this order: Nearby devices (Android 12 and later), Android's own list of the devices around

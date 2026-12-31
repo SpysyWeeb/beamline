@@ -62,8 +62,8 @@ internal object CommaFrames {
         for (from in bytes.indices step PART) {
             onPart()
             out.write(bytes, from, minOf(PART, bytes.size - from))
+            out.flush() // on a Bluetooth socket this waits until the part is on its way
         }
-        out.flush()
     }
 
     fun read(input: DataInputStream): CommaFrame {

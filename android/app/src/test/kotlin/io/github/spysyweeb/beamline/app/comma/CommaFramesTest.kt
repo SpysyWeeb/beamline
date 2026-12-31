@@ -111,4 +111,17 @@ class CommaFramesTest {
         }
         assertEquals(1000, CommaFrames.tilesWanted("""{"more":1,"tiles":[${(1..1000).joinToString { "[$it,1]" }}]}""".toByteArray()).size)
     }
+
+    @Test
+    fun aLongFrameGoesOutPartByPart() {
+        val calls = mutableListOf<String>()
+        val out = object : ByteArrayOutputStream() {
+            override fun write(b: ByteArray, off: Int, len: Int) = super.write(b, off, len).also { calls += "write" }
+            override fun flush() { calls += "flush" }
+        }
+        val payload = ByteArray(40_000) { it.toByte() }
+        CommaFrames.write(out, CommaFrames.TILE, payload) { calls += "part" }
+        assertEquals(List(3) { listOf("part", "write", "flush") }.flatten(), calls)
+        assertArrayEquals(payload, read(out.toByteArray()).payload)
+    }
 }
