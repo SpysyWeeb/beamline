@@ -42,12 +42,15 @@ internal object CommaFrames {
     const val ROUTE_OK = 6
 
     private const val MAX_LENGTH = 4_194_304
+    /** Bytes in one write. */
+    private const val PART = 16_384
     private const val MAX_POINTS = 200_000
     private const val MAX_TILES = 1000
     /** The last maneuver type the format knows; the ones after it are not for cars. */
     private const val MAX_TURN = 43
 
-    fun write(out: OutputStream, type: Int, payload: ByteArray) {
+    /** [onPart]: called before each part of the frame is written; a long route takes a weak connection many seconds. */
+    fun write(out: OutputStream, type: Int, payload: ByteArray, onPart: () -> Unit = {}) {
         if (payload.size >= MAX_LENGTH) throw IOException("too large for a frame")
         val frame = ByteArrayOutputStream(5 + payload.size)
         DataOutputStream(frame).apply {
@@ -55,7 +58,11 @@ internal object CommaFrames {
             writeByte(type)
             write(payload)
         }
-        frame.writeTo(out)
+        val bytes = frame.toByteArray()
+        for (from in bytes.indices step PART) {
+            onPart()
+            out.write(bytes, from, minOf(PART, bytes.size - from))
+        }
         out.flush()
     }
 

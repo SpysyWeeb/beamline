@@ -123,8 +123,7 @@ internal class CommaLink(
     }
 
     private fun send(type: Int, payload: ByteArray) {
-        sendingSinceMs = clock.elapsedMs()
-        CommaFrames.write(socket.output, type, payload)
+        CommaFrames.write(socket.output, type, payload) { sendingSinceMs = clock.elapsedMs() }
         sendingSinceMs = null
     }
 
@@ -155,7 +154,7 @@ internal class CommaLink(
         const val STATE_MS = 1_000L
         /** How long the comma may take to answer the first HELLO. */
         const val ANSWER_MS = 10_000L
-        /** One write may take this long. A comma that works has given up by then: it closes after 10 s without a whole frame. */
+        /** One write may take this long. A comma that works has given up by then: it closes after 10 s without a byte. */
         const val BLOCKED_MS = 30_000L
         /** The last state ("no route") gets this long to reach the comma before the connection closes. */
         const val LAST_WORD_MS = 500L

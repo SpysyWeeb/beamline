@@ -55,6 +55,15 @@ class CommaLinkTest {
         fun next(): CommaFrame = CommaFrames.read(input)
         fun next(type: Int): JsonObject = next().also { assertEquals(type, it.type) }.json()
         fun say(type: Int, json: String) = CommaFrames.write(socket.getOutputStream(), type, json.toByteArray())
+        /** A frame read in parts, with a pause after each. */
+        fun nextSlowly(pause: () -> Unit): JsonObject {
+            val bytes = ByteArray(input.readInt())
+            for (from in bytes.indices step 40_000) {
+                input.readFully(bytes, from, minOf(40_000, bytes.size - from))
+                pause()
+            }
+            return CommaFrame(bytes[0].toInt(), bytes.copyOfRange(1, bytes.size)).json()
+        }
         fun raw(bytes: ByteArray) = socket.getOutputStream().write(bytes)
         fun closed(): Boolean = try {
             input.read() < 0
@@ -205,5 +214,17 @@ class CommaLinkTest {
         assertTrue(running.isActive, "a slow write has its time")
         laterMs = 30_000
         withTimeout(5_000) { assertTrue(running.failure() is IOException) }
+    }
+
+    @Test
+    fun aLongRouteOverAWeakConnectionHasItsTime() = link(emptyList()) { comma, running ->
+        route.value = madeUpRoute(7, points = 50_000)
+        comma.next(CommaFrames.HELLO)
+        comma.say(CommaFrames.HELLO, """{"v":1,"app":"comma"}""")
+        // 25 s for each part, more than half a minute for the whole route
+        val slowly = comma.nextSlowly { laterMs += 25_000; Thread.sleep(1_200) }
+        assertEquals("7", slowly.text("id"))
+        assertTrue(laterMs >= 75_000 && running.isActive)
+        running.cancelAndJoin()
     }
 }
