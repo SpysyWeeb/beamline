@@ -17,8 +17,10 @@ import java.time.ZoneId
 object PlaceQuestions {
     /** AP3: stopped this long at the destination is parked. */
     const val PARKED_MS = 15_000L
-    /** AP3: once parked, moving this long in a row hides the question (a GPS jump does not). */
+    /** AP3: once parked, driving this long in a row hides the question (a GPS jump does not). */
     const val MOVING_MS = 3_000L
+    /** AP3: from this speed on the car drives; below it the user walks from the parked car to the door, where the hours are. */
+    const val DRIVING_MPS = 3.0
     /** AP2: "standing near it" for the window: a fix within 80 m in the last 2 minutes (53e's [RecentPositions]). */
     const val AT_PLACE_NOW_MS = 2 * 60_000L
     /** How often AppRoot looks at the memory while a window is open, and the arrival tick. */
@@ -309,6 +311,8 @@ object PlaceQuestions {
 data class ArrivalInput(
     val phase: Phase,
     val motion: Motion?,
+    /** The speed of the last fix, null when not known. */
+    val speedMps: Double?,
     val simulated: Boolean,
     /** AP1: online features and Contribute on, and signed in. */
     val allowed: Boolean,
@@ -367,7 +371,9 @@ class ArrivalAsker(private val parkedMs: Long = PlaceQuestions.PARKED_MS, privat
                 val s = stoppedSince ?: elapsedMs.also { stoppedSince = it }
                 if (elapsedMs - s >= parkedMs) parked = true
             }
-            Motion.MOVING -> {
+            Motion.MOVING -> if (parked && i.speedMps != null && i.speedMps < PlaceQuestions.DRIVING_MPS) {
+                movingSince = null
+            } else {
                 val m = movingSince ?: elapsedMs.also { movingSince = it }
                 if (!parked || elapsedMs - m >= movingMs) {
                     parked = false

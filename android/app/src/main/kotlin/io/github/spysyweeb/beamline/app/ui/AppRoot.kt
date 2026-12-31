@@ -946,6 +946,9 @@ fun AppRoot(g: AppGraph, flows: AppFlows, frameRate: FrameRateRequest, screenMax
         val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
         val visible = lifecycleState.isAtLeast(Lifecycle.State.STARTED)
 
+        // the comma has the trip's route: said when the app is there to be seen
+        LaunchedEffect(flows.commaTookRoute, visible) { if (visible) flows.sayCommaTookRoute() }
+
         // 0.1.41 (docs/online-design.md 4.8, AP3-AP6): while ARRIVED, once a second: the destination's details, parked, at
         // the place, the one question. The pack's details of the destination are read as its window does (a pin or an
         // address has none: no question).

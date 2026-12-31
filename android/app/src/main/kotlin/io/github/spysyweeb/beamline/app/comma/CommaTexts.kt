@@ -1,6 +1,6 @@
 package io.github.spysyweeb.beamline.app.comma
 
-/** Every word of the link to a comma device that the user sees (Settings). */
+/** Every word of the link to a comma device that the user sees (Settings, and [ROUTE_TAKEN] on the map). */
 internal object CommaTexts {
     const val SECTION = "comma device"
     const val SWITCH = "Send route to comma"
@@ -15,6 +15,9 @@ internal object CommaTexts {
         CommaStatus.CONNECTED -> "Connected"
         CommaStatus.HAS_ROUTE -> "Connected. The comma has your route."
     }
+
+    /** Once a trip, for the few seconds of a line at the bottom of the map. */
+    const val ROUTE_TAKEN = "The comma has your route"
 
     const val ALLOW = "Allow Nearby devices"
     const val ALLOW_TEXT = "Opens the app's settings: Permissions, Nearby devices"

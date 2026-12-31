@@ -1,6 +1,8 @@
 package io.github.spysyweeb.beamline.app.ui
 
 import io.github.spysyweeb.beamline.app.online.AddSession
+import io.github.spysyweeb.beamline.app.comma.CommaTexts
+import io.github.spysyweeb.beamline.app.comma.routeTaken
 import io.github.spysyweeb.beamline.app.online.ArrivalAsker
 import io.github.spysyweeb.beamline.app.online.ArrivalInput
 import io.github.spysyweeb.beamline.app.online.EditFocus
@@ -409,7 +411,18 @@ class AppFlows(private val g: AppGraph) {
         if (stack.none { it is Layer.Search && it.mode == SearchMode.ADD_STOP }) addStopView.value = null
     }
 
+    /** The comma has this trip's route and the user was not told yet ([routeTaken]: once a trip). */
+    var commaTookRoute by mutableStateOf(false)
+        private set
+
+    fun sayCommaTookRoute() {
+        if (!commaTookRoute) return
+        commaTookRoute = false
+        snackbar = CommaTexts.ROUTE_TAKEN
+    }
+
     init {
+        g.scope.launch { routeTaken(g.session.guidedRoute, g.commaConnector.status).collect { commaTookRoute = it } }
         // S11: the answers that come after Enter (the results, or the one match picked)
         g.scope.launch { g.search.later.collect { onSearchOutput(it) } }
         // S11: the results are a browsing view: a trip planned or guided ends them (item 51: not the stop
@@ -1594,7 +1607,7 @@ class AppFlows(private val g: AppGraph) {
         val today = Instant.ofEpochMilli(nowMs).atZone(ZoneId.systemDefault()).toLocalDate()
         arrivalSheet = sheet
         val input = ArrivalInput(
-            phase = t.phase, motion = t.guidance?.vehicle?.motion, simulated = t.guidance?.simulated == true,
+            phase = t.phase, motion = t.guidance?.vehicle?.motion, speedMps = t.guidance?.vehicle?.speedMps, simulated = t.guidance?.simulated == true,
             allowed = g.online.state.value.osmAllowed && g.accounts.account.value != null,
             atPlace = g.onSite.arrivedAt(sheet, elapsedMs),
             facts = sheet?.let { PlaceQuestions.facts(it, ownClosed = g.ownChanges.value.any { c -> c.ui.closed && c.ui.osm == osm }) },

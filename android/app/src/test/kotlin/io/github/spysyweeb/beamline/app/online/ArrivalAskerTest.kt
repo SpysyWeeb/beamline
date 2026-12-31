@@ -18,7 +18,8 @@ class ArrivalAskerTest {
     private fun input(
         phase: Phase = Phase.ARRIVED, motion: Motion? = Motion.STOPPED, simulated: Boolean = false, allowed: Boolean = true, atPlace: Boolean = true,
         facts: PlaceQuestions.PlaceFacts? = noHours, askedRecently: Boolean = false, displayed: Boolean = true, atStop: Boolean = true,
-    ) = ArrivalInput(phase, motion, simulated, allowed, atPlace, facts, emptyList(), now, askedRecently, displayed, atStop)
+        speedMps: Double? = if (motion == Motion.MOVING) 8.0 else 0.0,
+    ) = ArrivalInput(phase, motion, speedMps, simulated, allowed, atPlace, facts, emptyList(), now, askedRecently, displayed, atStop)
 
     /**
      * Item 56's review (phone safety): A4 arrives up to 50 m before the route's end, so a car can be ARRIVED while it
@@ -84,6 +85,21 @@ class ArrivalAskerTest {
         assertNull(a.update(input(), 38_000), "answered: nothing more this arrival")
         assertNull(a.answer(), "answered once")
         assertNull(a.update(input(), 60_000))
+    }
+
+    /** The user parks, reads the question and walks to the door to look at the hours there. */
+    @Test
+    fun itStaysOnTheWayFromTheParkedCarToTheDoor() {
+        val a = ArrivalAsker()
+        a.update(input(), 0)
+        val s = a.update(input(), 15_000)!!
+        for (t in 16_000..180_000L step 1_000) assertSame(s, a.update(input(motion = Motion.MOVING, speedMps = 1.5, atStop = false), t), "walking, $t ms")
+        assertSame(s, a.update(input(), 181_000), "at the door")
+        for (t in 182_000..184_000L step 1_000) assertSame(s, a.update(input(motion = Motion.MOVING), t))
+        assertNull(a.update(input(motion = Motion.MOVING), 185_000), "driving away: gone")
+
+        val b = ArrivalAsker()
+        for (t in 0..60_000L step 1_000) assertNull(b.update(input(motion = Motion.MOVING, speedMps = 1.5), t), "a car that creeps has not parked")
     }
 
     @Test

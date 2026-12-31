@@ -11,12 +11,22 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.take
 
 /** What Settings says under "Send route to comma". */
 enum class CommaStatus { OFF, NOT_ALLOWED, BLUETOOTH_OFF, NOT_CHOSEN, NOT_CONNECTED, CONNECTED, HAS_ROUTE }
+
+/** True once a trip, when the comma has its route: not again after a re-route or a new connection. False between two trips. */
+@OptIn(ExperimentalCoroutinesApi::class)
+internal fun routeTaken(route: Flow<GuidedRoute?>, status: Flow<CommaStatus>): Flow<Boolean> =
+    route.map { it != null }.distinctUntilChanged().flatMapLatest { guided ->
+        if (guided) status.filter { it == CommaStatus.HAS_ROUTE }.take(1).map { true } else flowOf(false)
+    }
 
 /**
  * When the phone is connected to the comma (docs/architecture.md section 4): only while a real trip is guided, the switch

@@ -119,6 +119,34 @@ class CommaConnectorTest {
     }
 
     @Test
+    fun theUserIsToldOnceATripThatTheCommaHasTheRoute() = runTest {
+        val status = MutableStateFlow(CommaStatus.NOT_CONNECTED)
+        val told = mutableListOf<Boolean>()
+        backgroundScope.launch { routeTaken(route, status).collect { told += it } }
+        runCurrent()
+        fun next(r: GuidedRoute?, s: CommaStatus) {
+            route.value = r
+            runCurrent()
+            status.value = s
+            runCurrent()
+        }
+        next(madeUpRoute(1), CommaStatus.CONNECTED)
+        assertEquals(listOf(false), told)
+        next(madeUpRoute(1), CommaStatus.HAS_ROUTE)
+        assertEquals(listOf(false, true), told)
+        // a re-route, and a connection lost and found again
+        next(madeUpRoute(2), CommaStatus.CONNECTED)
+        next(madeUpRoute(2), CommaStatus.HAS_ROUTE)
+        next(madeUpRoute(2), CommaStatus.NOT_CONNECTED)
+        next(madeUpRoute(2), CommaStatus.HAS_ROUTE)
+        assertEquals(listOf(false, true), told)
+        // the next trip
+        next(null, CommaStatus.NOT_CONNECTED)
+        next(madeUpRoute(3), CommaStatus.HAS_ROUTE)
+        assertEquals(listOf(false, true, false, true), told)
+    }
+
+    @Test
     fun otherInstalledMapsOpenTheConnectionAnew() = runTest {
         route.value = madeUpRoute(1)
         connector()

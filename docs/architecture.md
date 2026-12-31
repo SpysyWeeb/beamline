@@ -4907,6 +4907,8 @@ includes it. Downloads have their own foreground service (type `dataSync`, G's).
     (from 5 s again once the comma had the route) and opens the connection anew when the installed
     maps change. A write that blocks for 30 s counts as a failure. An error in the link stays
     in the link.
+  - **What the user sees.** The link's state under the setting; on the map, once a trip, "The comma has
+    your route" for a few seconds (`routeTaken`: not again after a re-route or a new connection).
   - **Asking.** Nothing of Bluetooth is touched and nothing asked before the switch is turned on. Then,
     in this order: Nearby devices (Android 12 and later), Android's own list of the devices around
     whose name starts with "comma" (`CompanionDeviceManager`: no scan permission, no location), the

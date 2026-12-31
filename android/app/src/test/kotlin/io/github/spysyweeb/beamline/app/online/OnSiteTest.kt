@@ -314,7 +314,7 @@ class OnSiteTest {
             val bakery = window("n43", "Test Bakery", bakeryLat, bakeryLon, "Mo-Sa 07:00-15:00", phone = "+1-814-555-0123", shown = week)
             val asker = ArrivalAsker()
             fun tick(elapsedMs: Long): ArrivalAsker.Shown? = asker.update(
-                ArrivalInput(Phase.ARRIVED, Motion.STOPPED, simulated = false, allowed = true, atPlace = onSite.arrivedAt(bakery, elapsedMs),
+                ArrivalInput(Phase.ARRIVED, Motion.STOPPED, speedMps = 0.0, simulated = false, allowed = true, atPlace = onSite.arrivedAt(bakery, elapsedMs),
                     facts = PlaceQuestions.facts(bakery, ownClosed = false), items = store.items.value, nowMs = 1_795_878_000_000L,
                     askedRecently = asked.recent("n43", LocalDate.of(2026, 11, 28)), atStop = true),
                 elapsedMs,
