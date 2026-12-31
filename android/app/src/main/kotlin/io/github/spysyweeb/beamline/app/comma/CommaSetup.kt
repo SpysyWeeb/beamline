@@ -5,6 +5,7 @@ import android.bluetooth.BluetoothDevice
 import android.companion.AssociationRequest
 import android.companion.BluetoothDeviceFilter
 import android.companion.CompanionDeviceManager
+import android.content.Intent
 import android.content.IntentSender
 import android.content.pm.PackageManager
 import androidx.activity.ComponentActivity
@@ -27,7 +28,7 @@ internal class CommaSetup(private val activity: ComponentActivity, private val g
         if (granted) chooseFirst()
     }
     private val showChooser = activity.registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
-        result.data?.let { IntentCompat.getParcelableExtra(it, CompanionDeviceManager.EXTRA_DEVICE, BluetoothDevice::class.java) }?.let(::pair)
+        result.data?.let(::pair)
     }
 
     fun turnOn() {
@@ -60,11 +61,23 @@ internal class CommaSetup(private val activity: ComponentActivity, private val g
         )
     }
 
-    /** A comma counts as chosen once it is paired. */
-    private fun pair(device: BluetoothDevice) {
+    /**
+     * A comma counts as chosen once it is paired. The one [chosen] in the list is in its pairing window: one that is paired
+     * already is paired anew, because it may have forgotten this phone, which the phone cannot see.
+     */
+    private fun pair(chosen: Intent) {
+        val device = IntentCompat.getParcelableExtra(chosen, CompanionDeviceManager.EXTRA_DEVICE, BluetoothDevice::class.java) ?: return
         val g = graph()
+        val bluetooth = g.commaBluetooth
         g.scope.launch {
-            if (g.commaBluetooth.pair(device)) g.updateComma { it.copy(address = device.address) } else g.flows.snackbar = CommaTexts.NOT_PAIRED
+            if (bluetooth.paired(device) && !bluetooth.unpair(device, chosen)) {
+                g.flows.snackbar = CommaTexts.PAIRED_BEFORE
+            } else if (!bluetooth.pair(device)) {
+                g.flows.snackbar = CommaTexts.NOT_PAIRED
+                g.updateComma { if (it.address == device.address) it.copy(address = null) else it }
+                return@launch
+            }
+            g.updateComma { it.copy(address = device.address) }
         }
     }
 }

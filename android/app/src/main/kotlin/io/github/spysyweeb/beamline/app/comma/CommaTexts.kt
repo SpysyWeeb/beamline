@@ -20,11 +20,12 @@ internal object CommaTexts {
     const val ALLOW_TEXT = "Opens the app's settings: Permissions, Nearby devices"
 
     const val CHOOSE = "Choose a comma"
-    const val CHOOSE_ANOTHER = "Choose another comma"
+    const val CHOOSE_ANOTHER = "Pair again or choose another comma"
     const val CHOOSE_TEXT = "Start pairing on the comma's screen first"
 
     const val TURN_ON_BLUETOOTH = "Turn on Bluetooth first"
     const val NO_CHOOSER = "This phone cannot look for Bluetooth devices"
     const val NONE_CHOSEN = "Nothing chosen. Start pairing on the comma's screen and try again."
+    const val PAIRED_BEFORE = "Paired before. If it does not connect, forget it in Android's Bluetooth settings and choose it again."
     const val NOT_PAIRED = "Not paired with the comma. Start pairing on its screen and try again."
 }

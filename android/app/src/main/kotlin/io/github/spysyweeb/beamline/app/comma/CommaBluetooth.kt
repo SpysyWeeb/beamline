@@ -5,6 +5,8 @@ import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
+import android.companion.AssociationInfo
+import android.companion.CompanionDeviceManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -48,20 +50,29 @@ internal class CommaBluetooth(private val context: Context) {
         }
     }
 
-    /** Pairs with [device] unless it is paired; Android shows the number on both screens and asks. False when it did not come to it. */
-    suspend fun pair(device: BluetoothDevice): Boolean {
-        if (device.bondState == BluetoothDevice.BOND_BONDED) return true
-        return broadcasts(BluetoothDevice.ACTION_BOND_STATE_CHANGED).transform { change ->
+    fun paired(device: BluetoothDevice): Boolean = device.bondState == BluetoothDevice.BOND_BONDED
+
+    /** Pairs with [device]; Android shows the number on both screens and asks. False when it did not come to it. */
+    suspend fun pair(device: BluetoothDevice): Boolean = changeBond(device) { device.createBond() } == BluetoothDevice.BOND_BONDED
+
+    /** Ends the pairing with [device], the one [chosen] in Android's list (its answer). False where only the user can do that: before Android 16. */
+    suspend fun unpair(device: BluetoothDevice, chosen: Intent): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.BAKLAVA) return false
+        val association = IntentCompat.getParcelableExtra(chosen, CompanionDeviceManager.EXTRA_ASSOCIATION, AssociationInfo::class.java) ?: return false
+        val companions = context.getSystemService(CompanionDeviceManager::class.java)
+        return changeBond(device) { companions.removeBond(association.id) } == BluetoothDevice.BOND_NONE
+    }
+
+    /** Asks for a change of the pairing with [device] and waits for its end: the bond state then, or as it is when [ask] is refused. */
+    private suspend fun changeBond(device: BluetoothDevice, ask: () -> Boolean): Int =
+        broadcasts(BluetoothDevice.ACTION_BOND_STATE_CHANGED).transform { change ->
             if (change == null) {
-                if (!device.createBond()) emit(false)
+                if (!ask()) emit(device.bondState)
             } else if (IntentCompat.getParcelableExtra(change, BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java) == device) {
-                when (change.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.BOND_BONDING)) {
-                    BluetoothDevice.BOND_BONDED -> emit(true)
-                    BluetoothDevice.BOND_NONE -> emit(false)
-                }
+                val state = change.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.BOND_BONDING)
+                if (state != BluetoothDevice.BOND_BONDING) emit(state)
             }
         }.first()
-    }
 
     /** Null once the receiver is there, then each broadcast of [action] while collected. Only the system can send these. */
     private fun broadcasts(action: String): Flow<Intent?> = callbackFlow {

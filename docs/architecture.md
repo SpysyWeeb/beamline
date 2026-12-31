@@ -4910,7 +4910,9 @@ includes it. Downloads have their own foreground service (type `dataSync`, G's).
   - **Asking.** Nothing of Bluetooth is touched and nothing asked before the switch is turned on. Then,
     in this order: Nearby devices (Android 12 and later), Android's own list of the devices around
     whose name starts with "comma" (`CompanionDeviceManager`: no scan permission, no location), the
-    pairing. A comma counts as chosen once it is paired. The list never opens while guiding.
+    pairing. A comma counts as chosen once it is paired. One that is paired already and chosen again is
+    paired anew, because it may have forgotten the phone; before Android 16 an app cannot end a
+    pairing, and a message says how the user does. The list never opens while guiding.
   - **Kept.** `files/comma.json`: the switch and the comma's Bluetooth address, never logged. The one
     log line names the link's state (`CommaStatus`).
   - *Checked by:* `CommaFramesTest` (against the sample frames both sides share), `RoadTilesTest`,

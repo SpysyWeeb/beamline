@@ -66,6 +66,7 @@ class SettingsScreenTest {
     private var online by mutableStateOf(OnlineSettings(choiceMade = true))
     private var driving by mutableStateOf(false)
     private var comma by mutableStateOf(CommaStatus.OFF)
+    private var commaChosen by mutableStateOf(false)
     private val changes = mutableListOf<String>()
 
     private fun show(appUpdateReady: Boolean = false, appUpdateLine: String = "Up to date", safe: WindowInsets? = null) = compose.setContent {
@@ -81,7 +82,7 @@ class SettingsScreenTest {
                     onInstallApp = { changes += "install" }, reportsText = "None yet", accountName = null, signingIn = false,
                     onSignIn = { changes += "sign in" }, onSignOut = { changes += "sign out" }, onReports = { changes += "reports" },
                     onAbout = { changes += "about" }, onBack = { changes += "back" }, safe = safe ?: WindowInsets.safeDrawing,
-                    commaOn = comma != CommaStatus.OFF, commaStatus = comma, onComma = { changes += "comma $it" },
+                    commaOn = comma != CommaStatus.OFF, commaChosen = commaChosen, commaStatus = comma, onComma = { changes += "comma $it" },
                     onChooseComma = { changes += "choose" }, onAllowComma = { changes += "allow" },
                 )
             }
@@ -132,8 +133,13 @@ class SettingsScreenTest {
         driving = true
         choose.assert(hasText(SettingsRules.NOT_WHILE_GUIDING)).tap()
         bar().assert(hasText(SettingsRules.NOT_WHILE_GUIDING))
+        driving = false
+        comma = CommaStatus.NOT_CONNECTED
+        commaChosen = true
+        rows(choose = 0, allow = 0)
+        compose.onNode(hasText(CommaTexts.CHOOSE_ANOTHER) and hasClickAction()).tap()
         compose.waitForIdle()
-        assertEquals(listOf("comma true", "allow", "choose"), changes)
+        assertEquals(listOf("comma true", "allow", "choose", "choose"), changes)
     }
 
     @Test
