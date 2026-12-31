@@ -28,13 +28,14 @@ class CommaConnectorTest {
     private val opened = mutableListOf<Pair<Long, String>>()
     private var open = 0
     private var fails = false
+    /** What the comma says before a connection fails; null: it is not there. */
+    private var says: CommaStatus? = CommaStatus.CONNECTED
 
     private fun TestScope.connector(): CommaConnector = CommaConnector(settings, allowed, bluetooth, maps, route) { _, m, onStatus ->
         opened += currentTime to m.id
-        if (fails) throw IOException("not there")
         open++
         try {
-            onStatus(CommaStatus.CONNECTED)
+            says?.let(onStatus)
             route.first { it == null || fails }
             if (fails) throw IOException("gone")
         } finally {
@@ -95,6 +96,7 @@ class CommaConnectorTest {
 
     @Test
     fun aFailureIsTriedAgainWithGrowingPauses() = runTest {
+        // it says hello and goes before it has taken the route, each time
         fails = true
         route.value = madeUpRoute(1)
         val c = connector()
@@ -102,13 +104,15 @@ class CommaConnectorTest {
         assertEquals(listOf(0L, 5_000, 15_000, 35_000, 65_000, 95_000), opened.map { it.first })
         assertEquals(CommaStatus.NOT_CONNECTED, c.status.value)
 
-        // once it was connected the pauses begin at 5 s again
+        // once it had the route the pauses begin at 5 s again
         fails = false
+        says = CommaStatus.HAS_ROUTE
         advanceTimeBy(30_000)
-        assertEquals(CommaStatus.CONNECTED, c.status.value)
+        assertEquals(CommaStatus.HAS_ROUTE, c.status.value)
         opened.clear()
         val lost = currentTime
         fails = true
+        says = null
         route.value = madeUpRoute(2)
         advanceTimeBy(16_000)
         assertEquals(listOf(5_000L, 15_000), opened.map { it.first - lost })

@@ -103,7 +103,7 @@ internal class SessionCore(
     val state = MutableStateFlow(TripState(offeredTypes = presets.offered().map { RouteTypeInfo(it.id, it.label) }))
     val events = MutableSharedFlow<TripEvent>(extraBufferCapacity = 256)
 
-    /** The guided route as a device beside the phone needs it: written with [guided]; null too in a simulated drive. */
+    /** The guided route as a device beside the phone needs it: written with [guided]; null too in a simulated drive and in ARRIVED. */
     val guidedRoute = MutableStateFlow<GuidedRoute?>(null)
 
     /** Class names of unexpected exceptions the session caught and survived (never a message: PV2). */
@@ -2005,6 +2005,7 @@ internal class SessionCore(
             dropStopWork() // item 51: no stop is added in ARRIVED
             shownU = u
             shownM = 0.0
+            guidedRoute.value = null
             arrivedAtMs = clock.elapsedMs()
             st = st.copy(phase = Phase.ARRIVED, stops = stops, revision = st.revision + 1, replanning = false, problem = null)
             publish()

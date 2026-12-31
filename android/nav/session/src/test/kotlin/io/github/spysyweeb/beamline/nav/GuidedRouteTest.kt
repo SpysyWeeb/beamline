@@ -34,6 +34,16 @@ class GuidedRouteTest {
     }
 
     @Test
+    fun `none from the arrival on, while the arrival still shows`() = sessionTest { h ->
+        h.guideExit24()
+        h.drive(500.0, EXIT24.lengthM - 100.0)
+        assertNotNull(h.route)
+        h.drive(EXIT24.lengthM - 75.0, EXIT24.lengthM)
+        assertEquals(Phase.ARRIVED, h.phase())
+        assertNull(h.route)
+    }
+
+    @Test
     fun `a re-route is a new route with its own id`() = sessionTest { h ->
         h.guideExit24()
         h.drive(500.0, 600.0)

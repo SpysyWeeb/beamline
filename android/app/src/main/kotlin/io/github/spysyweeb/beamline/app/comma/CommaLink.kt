@@ -58,7 +58,11 @@ internal class CommaLink(
     private val news = Channel<Unit>(Channel.CONFLATED)
     private val answered = CompletableDeferred<Unit>()
 
-    /** Runs until the trip has ended; an IOException when the connection fails or the comma closes it. Closes the socket in every case. */
+    /** When the write under way began; null between two. */
+    @Volatile
+    private var sendingSinceMs: Long? = null
+
+    /** Runs until the trip has ended; an IOException when the connection fails, the comma closes it or reads no more. Closes the socket in every case. */
     suspend fun run(): Unit = coroutineScope {
         // a blocked call ends only when the socket closes: at the end, on a failure of the other side, on a cancellation
         launch(Dispatchers.IO, CoroutineStart.UNDISPATCHED) {
@@ -81,6 +85,12 @@ internal class CommaLink(
             }
         }
         launch { route.collect { news.trySend(Unit) } }
+        launch {
+            while (true) {
+                delay(STATE_MS)
+                if (sendingSinceMs?.let { clock.elapsedMs() - it >= BLOCKED_MS } == true) throw IOException("the comma reads no more")
+            }
+        }
         withContext(Dispatchers.IO) { RoadTiles(maps.files).use { write(it) } }
         coroutineContext.cancelChildren()
     }
@@ -112,7 +122,11 @@ internal class CommaLink(
         }
     }
 
-    private fun send(type: Int, payload: ByteArray) = CommaFrames.write(socket.output, type, payload)
+    private fun send(type: Int, payload: ByteArray) {
+        sendingSinceMs = clock.elapsedMs()
+        CommaFrames.write(socket.output, type, payload)
+        sendingSinceMs = null
+    }
 
     private fun read() {
         val input = DataInputStream(BufferedInputStream(socket.input))
@@ -141,6 +155,8 @@ internal class CommaLink(
         const val STATE_MS = 1_000L
         /** How long the comma may take to answer the first HELLO. */
         const val ANSWER_MS = 10_000L
+        /** One write may take this long. A comma that works has given up by then: it closes after 10 s without a whole frame. */
+        const val BLOCKED_MS = 30_000L
         /** The last state ("no route") gets this long to reach the comma before the connection closes. */
         const val LAST_WORD_MS = 500L
     }

@@ -21,7 +21,8 @@ enum class CommaStatus { OFF, NOT_ALLOWED, BLUETOOTH_OFF, NOT_CHOSEN, NOT_CONNEC
 /**
  * When the phone is connected to the comma (docs/architecture.md section 4): only while a real trip is guided, the switch
  * is on, a comma is chosen, Android allows it and Bluetooth is on. After a failure it tries again, 5 s later, then 10, 20
- * and every 30 s; another set of installed maps opens the connection anew. Nothing that goes wrong here leaves here.
+ * and every 30 s, from 5 s again once the comma had the route; another set of installed maps opens the connection anew.
+ * Nothing that goes wrong here leaves here.
  * [bluetoothOn] is collected only while the switch is on; [connect] returns when the trip has ended and throws when the
  * connection fails.
  */
@@ -63,7 +64,7 @@ internal class CommaConnector(
             route.first { it != null && CommaFrames.fits(it) }
             val failed = try {
                 connect(address, maps) {
-                    pauseMs = FIRST_PAUSE_MS
+                    if (it == CommaStatus.HAS_ROUTE) pauseMs = FIRST_PAUSE_MS
                     _status.value = it
                 }
                 false

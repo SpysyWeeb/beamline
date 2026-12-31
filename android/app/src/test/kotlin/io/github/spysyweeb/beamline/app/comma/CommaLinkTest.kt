@@ -43,7 +43,9 @@ class CommaLinkTest {
 
     private val route = MutableStateFlow<GuidedRoute?>(null)
     private val statuses = CopyOnWriteArrayList<CommaStatus>()
-    private val clock = Clock { System.nanoTime() / 1_000_000 }
+    @Volatile
+    private var laterMs = 0L
+    private val clock = Clock { System.nanoTime() / 1_000_000 + laterMs }
 
     /** The comma's end: reads the phone's frames one after another. */
     private inner class Comma(server: ServerSocket) {
@@ -188,5 +190,20 @@ class CommaLinkTest {
             withTimeout(2_000) { running.cancelAndJoin() }
             assertTrue(try { generateSequence { comma.next() }.count() < 0 } catch (_: EOFException) { true })
         }
+    }
+
+    /** It hangs while the radio stays connected: the end of the trip cannot reach the phone's blocked write. */
+    @Test
+    fun aCommaThatReadsNoMoreIsAFailureAfterHalfAMinute() = link(emptyList()) { comma, running ->
+        route.value = madeUpRoute(7)
+        comma.begin()
+        comma.say(CommaFrames.TILES_WANTED, """{"tiles":[${List(1000) { "[1,1]" }.joinToString()}]}""")
+        Thread.sleep(200)
+        route.value = null
+        laterMs = 25_000
+        Thread.sleep(1_500)
+        assertTrue(running.isActive, "a slow write has its time")
+        laterMs = 30_000
+        withTimeout(5_000) { assertTrue(running.failure() is IOException) }
     }
 }
