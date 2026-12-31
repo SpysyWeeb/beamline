@@ -1303,6 +1303,8 @@ class BeamlineNavigationSession(
 ) : NavigationSession {
     override val state: StateFlow<TripState> get() = TODO("track N")
     override val events: SharedFlow<TripEvent> get() = TODO("track N")
+    /** The route being guided, for a device beside the phone (docs/comma-link.md): a new one with every new route; null without a guided trip and in a simulated drive. */
+    val guidedRoute: StateFlow<GuidedRoute?> get() = TODO("track N")
     override fun send(intent: NavIntent): Unit = TODO("track N")
     override fun close(): Unit = TODO("track N")
 }

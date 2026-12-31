@@ -103,6 +103,9 @@ internal class SessionCore(
     val state = MutableStateFlow(TripState(offeredTypes = presets.offered().map { RouteTypeInfo(it.id, it.label) }))
     val events = MutableSharedFlow<TripEvent>(extraBufferCapacity = 256)
 
+    /** The guided route as a device beside the phone needs it: written with [guided]; null too in a simulated drive. */
+    val guidedRoute = MutableStateFlow<GuidedRoute?>(null)
+
     /** Class names of unexpected exceptions the session caught and survived (never a message: PV2). */
     val failures: MutableList<String> = java.util.concurrent.CopyOnWriteArrayList()
 
@@ -1553,6 +1556,7 @@ internal class SessionCore(
     private fun installRoute(g: Guided) {
         guided?.follower?.close()
         guided = g
+        guidedRoute.value = if (simulation == null) GuidedRoute.of(g.choice.id, g.geo, g.limits) else null
         destination = g.route.shape.last()
         hadProgress = false
         shownU = 1
@@ -1631,6 +1635,7 @@ internal class SessionCore(
         hold = null
         guided?.follower?.close()
         guided = null
+        guidedRoute.value = null
         simulation = null
         destination = null
         arrivedAtMs = null

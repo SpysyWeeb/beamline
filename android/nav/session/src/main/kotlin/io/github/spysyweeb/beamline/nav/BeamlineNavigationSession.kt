@@ -57,6 +57,8 @@ class BeamlineNavigationSession(
     internal val core = SessionCore(positions, clock, wallClockMs, installed, holdPackChanges, engines, followers, settings,
         store, rules, presets, bannerRules, navDispatcher, routingDispatcher, doorOf, signalsIn)
     override val events: SharedFlow<TripEvent> get() = core.events
+    /** The route being guided, for a device beside the phone (docs/comma-link.md): a new one with every new route; null without a guided trip and in a simulated drive. */
+    val guidedRoute: StateFlow<GuidedRoute?> get() = core.guidedRoute
     override fun send(intent: NavIntent): Unit = core.send(intent)
     override fun close(): Unit = core.close()
 }
