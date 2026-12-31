@@ -78,28 +78,54 @@ class SunTest {
     }
 
     @Test
-    fun `the rule - night from civil dusk to civil dawn, with a margin once a theme is shown`() {
+    fun `the map is dark before sunset and stays dark until after sunrise, in every season`() {
+        // sunrise and sunset as published (the tests above)
+        val days = listOf(
+            Triple("2026-06-21T05:45-04:00", "2026-06-21T21:00-04:00", ERIE_LAT to ERIE_LON),
+            Triple("2026-12-21T07:45-05:00", "2026-12-21T16:52-05:00", ERIE_LAT to ERIE_LON),
+            Triple("2026-03-20T07:23-04:00", "2026-03-20T19:32-04:00", 40.4406 to -79.9959),
+        )
         val rule = SunRule()
-        val dusk = ms("2026-06-21T21:35-04:00") // civil dusk at Erie
-        assertFalse(rule.dark(dusk - 15 * 60_000L, ERIE_LAT, ERIE_LON, null))
-        assertTrue(rule.dark(dusk + 15 * 60_000L, ERIE_LAT, ERIE_LON, null))
+        val minute = 60_000L
+        for ((sunrise, sunset, place) in days) {
+            val (lat, lon) = place
+            val rise = ms(sunrise)
+            val set = ms(sunset)
+            // the app open since the afternoon: day well before sunset, night from 15 minutes before it
+            assertFalse(rule.dark(set - 45 * minute, lat, lon, wasDark = false), "45 min before $sunset")
+            assertTrue(rule.dark(set - 15 * minute, lat, lon, wasDark = false), "15 min before $sunset")
+            // the app open since the night: night still 15 minutes after sunrise, day 35 minutes after it
+            assertTrue(rule.dark(rise + 15 * minute, lat, lon, wasDark = true), "15 min after $sunrise")
+            assertFalse(rule.dark(rise + 35 * minute, lat, lon, wasDark = true), "35 min after $sunrise")
+            // opened just then, with no theme shown before: the same answers at sunset and at sunrise
+            assertTrue(rule.dark(set, lat, lon, null), "opened at $sunset")
+            assertTrue(rule.dark(rise, lat, lon, null), "opened at $sunrise")
+        }
+    }
+
+    @Test
+    fun `the rule - a margin around the switch once a theme is shown, and the timer waits for the switch`() {
+        val rule = SunRule()
+        val evening = day("2026-06-21T00:00-04:00", ERIE_LAT, ERIE_LON, rule.thresholdDeg).last().epochMs
+        assertFalse(rule.dark(evening - 15 * 60_000L, ERIE_LAT, ERIE_LON, null))
+        assertTrue(rule.dark(evening + 15 * 60_000L, ERIE_LAT, ERIE_LON, null))
         // just past the boundary: the day map stays until the margin is passed too, and back
-        val justAfter = dusk + 60_000L
+        val justAfter = evening + 60_000L
         assertTrue(rule.dark(justAfter, ERIE_LAT, ERIE_LON, null))
         assertFalse(rule.dark(justAfter, ERIE_LAT, ERIE_LON, wasDark = false))
-        assertTrue(rule.dark(dusk - 60_000L, ERIE_LAT, ERIE_LON, wasDark = true))
-        // the next switch: dusk plus the margin (a few minutes), and the timer waits for it when sooner than a minute
-        val next = rule.nextSwitchMs(dusk - 10 * 60_000L, ERIE_LAT, ERIE_LON, dark = false)!!
-        assertTrue(next > dusk && next < dusk + 6 * 60_000L, "switch ${(next - dusk) / 1000} s after dusk")
+        assertTrue(rule.dark(evening - 60_000L, ERIE_LAT, ERIE_LON, wasDark = true))
+        // the next switch: the boundary plus the margin (a few minutes), and the timer waits for it when sooner than a minute
+        val next = rule.nextSwitchMs(evening - 10 * 60_000L, ERIE_LAT, ERIE_LON, dark = false)!!
+        assertTrue(next > evening && next < evening + 6 * 60_000L, "switch ${(next - evening) / 1000} s after the boundary")
         assertFalse(rule.dark(next - 2_000L, ERIE_LAT, ERIE_LON, wasDark = false))
         assertTrue(rule.dark(next + 2_000L, ERIE_LAT, ERIE_LON, wasDark = false))
-        assertEquals(SunRule.CHECK_MS, rule.delayMs(dusk - 10 * 60_000L, ERIE_LAT, ERIE_LON, dark = false))
+        assertEquals(SunRule.CHECK_MS, rule.delayMs(evening - 10 * 60_000L, ERIE_LAT, ERIE_LON, dark = false))
         val d = rule.delayMs(next - 20_000L, ERIE_LAT, ERIE_LON, dark = false)
         assertTrue(d in 20_000L..22_000L, "delay $d")
-        // the morning: day again after civil dawn plus the margin
-        val dawn = ms("2026-06-22T05:11-04:00")
-        assertTrue(rule.dark(dawn - 60_000L, ERIE_LAT, ERIE_LON, wasDark = true))
-        assertFalse(rule.dark(dawn + 6 * 60_000L, ERIE_LAT, ERIE_LON, wasDark = true))
+        // the morning: day again after the boundary plus the margin
+        val morning = day("2026-06-22T00:00-04:00", ERIE_LAT, ERIE_LON, rule.thresholdDeg).first().epochMs
+        assertTrue(rule.dark(morning + 60_000L, ERIE_LAT, ERIE_LON, wasDark = true))
+        assertFalse(rule.dark(morning + 6 * 60_000L, ERIE_LAT, ERIE_LON, wasDark = true))
     }
 
     @Test

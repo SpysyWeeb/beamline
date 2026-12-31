@@ -83,14 +83,15 @@ object Sun {
 }
 
 /**
- * Settings' map style Automatic (the owner, 2026-11-16, docs/next-round.md item 4): the night map
- * from civil dusk to civil dawn (the sun [thresholdDeg] = 6 degrees below the horizon), with a
- * margin of [marginDeg] on each side once a theme is shown, so a position that moves a little at
- * the boundary does not switch back and forth: the night map comes when the sun goes below
- * threshold - margin, the day map when it comes above threshold + margin (about 2 to 3 minutes
- * either way at Erie's latitude).
+ * Settings' map style Automatic (the owner, 2026-11-16 and 2026-12-31, docs/next-round.md items 4
+ * and 66): the night map from a little before sunset until a little after sunrise (the sun lower
+ * than [thresholdDeg] = 3 degrees above the horizon), because a bright map in the dark distracts a
+ * driver more than a dark map in daylight. With a margin of [marginDeg] on each side once a theme is
+ * shown, so a position that moves a little at the boundary does not switch back and forth: the night
+ * map comes when the sun goes below threshold - margin (18 to 22 minutes before sunset at Erie's
+ * latitude), the day map when it comes above threshold + margin (23 to 28 minutes after sunrise).
  */
-class SunRule(val thresholdDeg: Double = -6.0, val marginDeg: Double = 0.5) {
+class SunRule(val thresholdDeg: Double = 3.0, val marginDeg: Double = 0.5) {
 
     /** Whether the night map is shown at [epochMs] at [lat], [lon]; [wasDark]: the theme the rule chose before (null: none yet). */
     fun dark(epochMs: Long, lat: Double, lon: Double, wasDark: Boolean?): Boolean {

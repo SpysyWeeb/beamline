@@ -541,7 +541,7 @@ class AppGraph(context: Context, val dataDir: File, val locationLog: Boolean) {
     val systemDark = MutableStateFlow(
         (app.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES,
     )
-    /** The map style Automatic's rule: night from civil dusk to civil dawn, with a margin (SunRule, settings section 2.10). */
+    /** The map style Automatic's rule: night from a little before sunset until a little after sunrise (SunRule, settings section 2.10). */
     private val sunRule = SunRule()
 
     /** Test extras only (`--es sun_at`): how far the clock the sun rule sees is moved, ms. 0 in every build for users. */

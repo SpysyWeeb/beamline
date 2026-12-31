@@ -118,7 +118,8 @@ same application id; `install -r` over 0.1.1 succeeds, so the signing is the sam
 ## Questions for the owner
 
 1. Is civil dusk (about 30 minutes after sunset at Erie) the right moment for the night map, or
-   should it come at sunset?
+   should it come at sunset? *Answered by the owner on 2026-12-31:* earlier than that, a little
+   before sunset (`docs/next-round.md`, item 66).
 2. The sign and badge now sit at the bottom left above the trip bar (your answer): is the size right
    on the phone?
 

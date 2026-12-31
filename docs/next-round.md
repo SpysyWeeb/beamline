@@ -1814,6 +1814,23 @@ not break across two lines in the banner; the results view shows at most the 20 
     only half typed is still split. "rt 9d" and "sr 9d" find nothing where "route 9d" does.
     *Not checked yet:* a phone or an emulator.
 
+66. **The night map comes before sunset and stays until after sunrise** (the owner, 2026-12-31: it
+    was getting dark outside and the app was still light; a light map in the dark distracts a
+    driver, a dark map in daylight can still be read). Until 0.1.46 Automatic (item 4) waited for
+    civil dusk, the end of the first part of twilight: at Erie 30 to 38 minutes after sunset with
+    the app open, later than street lights usually come on, and in the morning it turned light 25
+    to 31 minutes before sunrise.
+    *Built, not released:* the night map shows while the sun is lower than 3 degrees above the
+    horizon: at Erie from 18 to 22 minutes before sunset until 23 to 28 minutes after sunrise, the
+    whole year. The margin that keeps it from switching back and forth is as before. "Same as
+    phone", Day and Night are unchanged. The driving arrow's headlight beam shows with the night
+    map, so it comes earlier too.
+    *On an emulator* in downtown Erie, with the app's clock moved to 2026-12-31: day at 4:25 PM,
+    night by the app's own timer at 4:37 PM (sunset 4:58 PM), still night at 8:10 AM, day at
+    8:20 AM (sunrise 7:49 AM). *Not checked yet:* a phone.
+    *Open:* a dark storm at midday or a tunnel still shows the day map; only the phone's light
+    sensor could tell (item 4, left for another day).
+
 ## Later (not the next round)
 
 - **Linking Beamline to the real vehicle through the comma 3X** (owner, 2026-11-16). The driving
