@@ -31,7 +31,7 @@ class CommaLinkCrossTest {
         val statuses = CopyOnWriteArrayList<CommaStatus>()
         val link = CommaLink(
             TcpSocket(env("COMMA_LINK_PORT").toInt()), 50, CommaMaps("c0ffee", 14, listOf(env("COMMA_LINK_PACK"))), MutableStateFlow(route),
-            { Fix(start.lat, start.lon, 4f, clock.elapsedMs() - 100, 0f, null, "gps") }, clock,
+            MutableStateFlow(Fix(start.lat, start.lon, 4f, clock.elapsedMs() - 100, 0f, null, "gps")), clock,
         ) { statuses += it }
         val end = try {
             runBlocking { link.run() }

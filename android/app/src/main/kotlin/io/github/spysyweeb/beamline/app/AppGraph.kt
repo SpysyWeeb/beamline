@@ -548,7 +548,7 @@ class AppGraph(context: Context, val dataDir: File, val locationLog: Boolean) {
         maps = installed.installed.map { CommaMaps.of(it.packs) },
         route = session.guidedRoute,
     ) { address, maps, onStatus ->
-        CommaLink(commaBluetooth.socket(address), BuildConfig.VERSION_CODE, maps, session.guidedRoute, { sharedPositions.latest.value }, clock, onStatus).run()
+        CommaLink(commaBluetooth.socket(address), BuildConfig.VERSION_CODE, maps, session.guidedRoute, sharedPositions.latest, clock, onStatus).run()
     }
 
     init {

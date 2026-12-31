@@ -32,7 +32,7 @@ internal interface CommaSocket : Closeable {
 
 /**
  * One connection to a comma device (docs/comma-link.md), the phone's side: the guided [route] and a new one with every
- * change, the state each second with the phone's own position ([fix]), and the road tiles the comma asks for.
+ * change, the state with each new position of the phone ([fix]) and at least each second, and the road tiles the comma asks for.
  * [onStatus]: the comma answered (CONNECTED), it uses the route (HAS_ROUTE); called on an IO thread.
  */
 internal class CommaLink(
@@ -40,7 +40,7 @@ internal class CommaLink(
     private val build: Int,
     private val maps: CommaMaps,
     private val route: StateFlow<GuidedRoute?>,
-    private val fix: () -> Fix?,
+    private val fix: StateFlow<Fix?>,
     private val clock: Clock,
     private val onStatus: (CommaStatus) -> Unit,
 ) {
@@ -85,6 +85,7 @@ internal class CommaLink(
             }
         }
         launch { route.collect { news.trySend(Unit) } }
+        launch { fix.collect { news.trySend(Unit) } }
         launch {
             while (true) {
                 delay(STATE_MS)
@@ -99,6 +100,7 @@ internal class CommaLink(
         send(CommaFrames.HELLO, CommaFrames.hello(build, maps.id, maps.zoom))
         withTimeoutOrNull(ANSWER_MS) { answered.await() } ?: throw IOException("no answer")
         var nextStateMs = clock.elapsedMs()
+        var sentFix: Fix? = null
         while (true) {
             val r = route.value?.takeIf(CommaFrames::fits)
             if (r !== sent) {
@@ -107,9 +109,11 @@ internal class CommaLink(
                 if (r != null) send(CommaFrames.ROUTE, CommaFrames.route(r))
                 nextStateMs = clock.elapsedMs()
             }
+            val f = fix.value
             val now = clock.elapsedMs()
-            if (now >= nextStateMs) {
-                send(CommaFrames.STATE, CommaFrames.state(r?.id, fix(), now))
+            if (now >= nextStateMs || f !== sentFix) {
+                sentFix = f
+                send(CommaFrames.STATE, CommaFrames.state(r?.id, f, now))
                 nextStateMs = now + STATE_MS
             }
             if (r == null) {

@@ -46,6 +46,7 @@ class CommaLinkTest {
     @Volatile
     private var laterMs = 0L
     private val clock = Clock { System.nanoTime() / 1_000_000 + laterMs }
+    private val fix = MutableStateFlow<Fix?>(Fix(40.44, -80.0, 4f, clock.elapsedMs() - 100, 10f, 0f, "gps"))
 
     /** The comma's end: reads the phone's frames one after another. */
     private inner class Comma(server: ServerSocket) {
@@ -91,7 +92,7 @@ class CommaLinkTest {
             server.bind(InetSocketAddress(InetAddress.getLoopbackAddress(), 0))
             supervisorScope {
                 val link = CommaLink(TcpSocket(server.localPort, sendBuffer = 4_096), 50, CommaMaps("3f9a00", 14, maps), route,
-                    { Fix(40.44, -80.0, 4f, clock.elapsedMs() - 100, 10f, 0f, "gps") }, clock) { statuses += it }
+                    fix, clock) { statuses += it }
                 val running = async(Dispatchers.Default) { link.run() }
                 withContext(Dispatchers.IO) { withTimeout(20_000) { body(Comma(server), running) } }
             }
@@ -124,6 +125,14 @@ class CommaLinkTest {
         assertEquals("-80000000", state.getValue("fix").jsonObject.text("lon"))
         assertTrue(clock.elapsedMs() - changed < 800, "at once")
         assertEquals(CommaStatus.CONNECTED, statuses.last(), "the comma has not taken the new one yet")
+
+        // positions that come faster than one a second: none waits for the second to be over
+        for (k in 1..5) {
+            val moved = clock.elapsedMs()
+            fix.value = Fix(40.44, -80.0 + k / 1e4, 4f, moved - 100, 10f, 0f, "gps")
+            assertEquals("${-80_000_000 + k * 100}", comma.next(CommaFrames.STATE).getValue("fix").jsonObject.text("lon"))
+            assertTrue(clock.elapsedMs() - moved < 400, "at once")
+        }
 
         route.value = null
         assertEquals(JsonNull, comma.next(CommaFrames.STATE)["route"])
@@ -185,7 +194,7 @@ class CommaLinkTest {
         ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { server ->
             runBlocking {
                 supervisorScope {
-                    val running = async(Dispatchers.Default) { CommaLink(TcpSocket(server.localPort), 50, CommaMaps("", 14, emptyList()), route, { null }, clock) {}.run() }
+                    val running = async(Dispatchers.Default) { CommaLink(TcpSocket(server.localPort), 50, CommaMaps("", 14, emptyList()), route, MutableStateFlow(null), clock) {}.run() }
                     withContext(Dispatchers.IO) { server.accept().close() }
                     withTimeout(5_000) { assertTrue(running.failure() is IOException) }
                 }

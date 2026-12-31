@@ -4898,7 +4898,7 @@ includes it. Downloads have their own foreground service (type `dataSync`, G's).
   "Offline only": nothing outside tag `0x0B1A`) and a packet capture (E2E, section 8).
 - **The link to a comma device** (`:app`, `app/comma/`; what goes over it: `docs/comma-link.md`).
   "Send route to comma" in Settings, off by default. While it is on, the app connects over Bluetooth
-  to the one paired comma the user chose and sends the guided route, the phone's position each second
+  to the one paired comma the user chose and sends the guided route, each new position of the phone
   and the road tiles the comma asks for, cut from the installed maps; no name, address or list of
   stops. It is no network: nothing goes over the internet, and nothing goes to any other device.
   - **When.** Only while a real trip is guided (`BeamlineNavigationSession.guidedRoute`: null in a

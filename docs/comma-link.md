@@ -1,13 +1,14 @@
 # The link to a comma device: format, version 1
 
-Beamline can send the route it is guiding to a comma device over Bluetooth. The comma has its own position and its
-own cameras; it uses the route and the roads around it as an input for its driving model. The phone stays the screen.
+Beamline can send the route it is guiding to a comma device over Bluetooth. The comma has its own cameras; it uses the
+route, the phone's position and the roads around it as an input for its driving model. The phone stays the screen.
 The setting is off until the user turns it on. Nothing is sent to any server.
 
 ## Who does what
 
 - The phone opens the connection, and only while a real trip is guided (never for a simulated drive). It sends the
-  route, sends a new one after every change (re-route, a stop added or removed), and a small state message each second.
+  route, sends a new one after every change (re-route, a stop added or removed), and a small state message with
+  each new position.
 - The comma accepts one phone at a time. It asks for the map tiles it needs; the phone answers from its installed maps.
 - The comma forgets the route when the phone says that there is none, and when it has heard nothing for 10 seconds.
 
@@ -71,7 +72,7 @@ and keeps using the route before until then.
 
 ### 3 STATE
 
-Once a second, and at once after a change:
+At once with every new position of the phone and after a change, and at least once a second:
 
     {"route":7,"fix":{"lon":-79998112,"lat":40441703,"speed":1340,"course":9050,"accuracy":480,"age":120}}
 
@@ -79,7 +80,8 @@ Once a second, and at once after a change:
   While a re-route is being worked out the id stays the old one. An id that the comma does not have yet counts as none
   until its ROUTE arrives.
 - `fix`: the phone's own position or `null`: millionths of a degree, cm/s, hundredths of a degree clockwise from north
-  (`null` when not known), cm, and its age in milliseconds. The comma only records it, to compare the two receivers.
+  (`null` when not known), cm, and its age in milliseconds. The comma places the car with it, and with its own GPS when it
+  is `null`, old or weak.
 
 ### 4 TILES_WANTED
 
