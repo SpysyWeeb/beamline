@@ -1,5 +1,6 @@
 package io.github.spysyweeb.beamline.app.settings
 
+import io.github.spysyweeb.beamline.app.comma.CommaStatus
 import io.github.spysyweeb.beamline.app.online.OnlineSettings
 import io.github.spysyweeb.beamline.app.online.OnlineTexts
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -37,6 +38,14 @@ class SettingsRulesTest {
         assertEquals("Not while guiding", SettingsRules.drivingBlocked(true))
         assertNull(SettingsRules.drivingBlocked(false))
         assertEquals(SettingsRules.NEEDS_ONLINE, SettingsRules.signInBlocked(offline, true))   // the main switch first
+    }
+
+    @Test
+    fun `a comma is chosen while Bluetooth is on and no trip is guided`() {
+        assertEquals("Turn on Bluetooth first", SettingsRules.chooseCommaBlocked(CommaStatus.BLUETOOTH_OFF, false))
+        assertEquals(SettingsRules.NOT_WHILE_GUIDING, SettingsRules.chooseCommaBlocked(CommaStatus.BLUETOOTH_OFF, true))
+        assertEquals(SettingsRules.NOT_WHILE_GUIDING, SettingsRules.chooseCommaBlocked(CommaStatus.CONNECTED, true))
+        assertNull(SettingsRules.chooseCommaBlocked(CommaStatus.NOT_CHOSEN, false))
     }
 
     @Test

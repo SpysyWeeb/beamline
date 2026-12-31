@@ -156,7 +156,7 @@ orchestrator): `:routing:core` (N) is compiled by P through `:routing:packs` and
 | `beamline-routing` | `AppGraph` | every Valhalla call (planner, OSRM request, stop-order matrix); the engine is never used from two threads |
 | `beamline-search` | `AppGraph` | every SQLite search call; stale answers are dropped, never cancelled (the bundled SQLite cannot interrupt a query). Only the closing of packs not used for `SearchHub.IDLE_CLOSE_MS` runs on `Dispatchers.IO`, under the hub's lock, so never during a call |
 | `Dispatchers.Default` | coroutines | the street at a point (`AppGraph.streetAt`, on `doorHub`): a dropped pin (item 31), a map pick, a save dialog's point (0.1.40 P17/P18); one lookup at a time. Saved places are never renamed by it (old points keep their coordinates), except a point saved or moved in this run of the app before its street was known, which takes the street line once it is found (0.1.44, audit F97; SP16) |
-| `Dispatchers.IO` | coroutines | pack install, copy, merge, scans, JSON stores (`saved-places.json` on its store's writer, `docs/architecture-saved-places.md` SP51); downloads (inside `DownloadService`). The one read of a small start-up file before the first frame (`settings.json`, `app-state.json`, the one-line `last-camera.txt`) stays on the main thread by design; their writes are on IO |
+| `Dispatchers.IO` | coroutines | pack install, copy, merge, scans, JSON stores (`saved-places.json` on its store's writer, `docs/architecture-saved-places.md` SP51); downloads (inside `DownloadService`). The one read of a small start-up file before the first frame (`settings.json`, `app-state.json`, the one-line `last-camera.txt`) stays on the main thread by design; their writes are on IO. The link to a comma device (section 4): its writes and road tiles in one job, its reads in another |
 
 ## 2. Contracts
 
@@ -4821,7 +4821,9 @@ includes it. Downloads have their own foreground service (type `dataSync`, G's).
 - Manifest (the merged manifest of `:app`, checked with `check_network_rule.py manifest`, 5.4 item
   14): the permissions are exactly `ACCESS_COARSE_LOCATION`, `ACCESS_FINE_LOCATION`,
   `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_LOCATION`, `FOREGROUND_SERVICE_DATA_SYNC`,
-  `POST_NOTIFICATIONS`, `INTERNET`, `ACCESS_NETWORK_STATE`, `WAKE_LOCK`, plus permissions defined
+  `POST_NOTIFICATIONS`, `INTERNET`, `ACCESS_NETWORK_STATE`, `WAKE_LOCK`, for the link to a comma
+  device below `BLUETOOTH_CONNECT` and, up to Android 11 only (`maxSdkVersion` 30), `BLUETOOTH` and
+  `BLUETOOTH_ADMIN`, plus permissions defined
   under the app's own id (androidx core's `<app id>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`).
   `INTERNET`, `ACCESS_NETWORK_STATE`, `FOREGROUND_SERVICE_DATA_SYNC` and `WAKE_LOCK` are for the
   downloader only and come from `:feature:states` (its manifest, and OkHttp's Android AAR for
@@ -4894,6 +4896,24 @@ includes it. Downloads have their own foreground service (type `dataSync`, G's).
   (the rule itself, the composed styles, `OfflineMapHttp`, the engine configuration, `OsmHttpTest`,
   `OsmEditTest` and `OnlineSettingsTest` for the switches) and, on the device, per-app traffic accounting (with
   "Offline only": nothing outside tag `0x0B1A`) and a packet capture (E2E, section 8).
+- **The link to a comma device** (`:app`, `app/comma/`; what goes over it: `docs/comma-link.md`).
+  "Send route to comma" in Settings, off by default. While it is on, the app connects over Bluetooth
+  to the one paired comma the user chose and sends the guided route, the phone's position each second
+  and the road tiles the comma asks for, cut from the installed maps; no name, address or list of
+  stops. It is no network: nothing goes over the internet, and nothing goes to any other device.
+  - **When.** Only while a real trip is guided (`BeamlineNavigationSession.guidedRoute`: null in a
+    simulated drive), Nearby devices is allowed and Bluetooth is on; the app never turns it on.
+    `CommaConnector` tries again 5, 10, 20 and then every 30 s after a failure and opens the
+    connection anew when the installed maps change. An error in the link stays in the link.
+  - **Asking.** Nothing of Bluetooth is touched and nothing asked before the switch is turned on. Then,
+    in this order: Nearby devices (Android 12 and later), Android's own list of the devices around
+    whose name starts with "comma" (`CompanionDeviceManager`: no scan permission, no location), the
+    pairing. A comma counts as chosen once it is paired. The list never opens while guiding.
+  - **Kept.** `files/comma.json`: the switch and the comma's Bluetooth address, never logged. The one
+    log line names the link's state (`CommaStatus`).
+  - *Checked by:* `CommaFramesTest` (against the sample frames both sides share), `RoadTilesTest`,
+    `CommaLinkTest`, `CommaConnectorTest`, `CommaSettingsTest`, `GuidedRouteTest` (`:nav:session`) and,
+    against the comma's own code, `CommaLinkCrossTest` (runs only with `COMMA_LINK_PORT` set).
 - **Privacy of the user's places** (rules PV1-PV8, in full with how each is proved in
   `docs/architecture-saved-places.md` section 4; driving safety is its rule SP4):
   - **PV1 only on the phone.** Saved places are written only to `no_backup/saved-places.json` (and

@@ -6,7 +6,8 @@
 
 manifest  The merged manifest's permissions are exactly the app's list (ACCESS_COARSE_LOCATION,
           ACCESS_FINE_LOCATION, FOREGROUND_SERVICE, FOREGROUND_SERVICE_LOCATION,
-          FOREGROUND_SERVICE_DATA_SYNC, POST_NOTIFICATIONS, INTERNET, ACCESS_NETWORK_STATE, WAKE_LOCK)
+          FOREGROUND_SERVICE_DATA_SYNC, POST_NOTIFICATIONS, INTERNET, ACCESS_NETWORK_STATE, WAKE_LOCK,
+          BLUETOOTH_CONNECT, and BLUETOOTH and BLUETOOTH_ADMIN with android:maxSdkVersion 30)
           plus permissions defined under the app's own id (androidx core's
           <id>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION); never ACCESS_WIFI_STATE,
           RECEIVE_BOOT_COMPLETED, ACCESS_BACKGROUND_LOCATION or REQUEST_IGNORE_BATTERY_OPTIMIZATIONS; no
@@ -46,7 +47,10 @@ APP_PERMISSIONS = {
     "android.permission.FOREGROUND_SERVICE", "android.permission.FOREGROUND_SERVICE_LOCATION",
     "android.permission.FOREGROUND_SERVICE_DATA_SYNC", "android.permission.POST_NOTIFICATIONS",
     "android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE", "android.permission.WAKE_LOCK",
+    "android.permission.BLUETOOTH_CONNECT", "android.permission.BLUETOOTH", "android.permission.BLUETOOTH_ADMIN",
 }
+# "Send route to comma": the two old Bluetooth permissions only where Android has no BLUETOOTH_CONNECT (before 12).
+UP_TO_SDK_30 = {"android.permission.BLUETOOTH", "android.permission.BLUETOOTH_ADMIN"}
 DEMO_PERMISSIONS = {
     "android.permission.FOREGROUND_SERVICE", "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
     "android.permission.POST_NOTIFICATIONS", "android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE",
@@ -124,6 +128,9 @@ def check_manifest(path: Path, variant: str, host: str) -> list[str]:
     if host == "app":
         for p in sorted(APP_PERMISSIONS - used):
             problems.append(f"permission missing: {p}")
+    for e in root.findall("uses-permission"):
+        if e.get(ANDROID_NS + "name") in UP_TO_SDK_30 and e.get(ANDROID_NS + "maxSdkVersion") != "30":
+            problems.append(f"permission without android:maxSdkVersion 30: {e.get(ANDROID_NS + 'name')}")
     for p in sorted(used & NEVER):
         problems.append(f"permission never allowed: {p}")
     app = root.find("application")

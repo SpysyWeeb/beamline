@@ -141,6 +141,9 @@ class RootActions(
     val openLocationSettings: () -> Unit = {},
     /** Audit F84d (0.1.43): the app's notification settings. */
     val openNotificationSettings: () -> Unit = {},
+    /** "Send route to comma" turned on: the permission, the list of devices, the pairing. */
+    val turnOnComma: () -> Unit = {},
+    val chooseComma: () -> Unit = {},
 )
 
 /**
@@ -186,6 +189,8 @@ fun AppRoot(g: AppGraph, flows: AppFlows, frameRate: FrameRateRequest, screenMax
         val appAskPermission by g.appUpdates.askPermission.collectAsState()
         // audit F84d: Settings' Notifications row; audit F85: the compass's accuracy while the map turns with it
         val notificationsOn by g.notificationsOn.collectAsState()
+        val comma by g.comma.state.collectAsState()
+        val commaStatus by g.commaConnector.status.collectAsState()
         val compassLow by g.compassLowAccuracy.collectAsState()
         val compassFollow by g.director.compassFollow.collectAsState()
         val activity = androidx.compose.ui.platform.LocalContext.current as? android.app.Activity
@@ -644,6 +649,12 @@ fun AppRoot(g: AppGraph, flows: AppFlows, frameRate: FrameRateRequest, screenMax
                             // audit F84d: the Notifications row (read again when the app resumes)
                             notificationsOn = notificationsOn,
                             onNotifications = actions.openNotificationSettings,
+                            commaOn = comma.on,
+                            commaChosen = comma.address != null,
+                            commaStatus = commaStatus,
+                            onComma = { on -> if (on) actions.turnOnComma() else g.updateComma { it.copy(on = false) } },
+                            onChooseComma = actions.chooseComma,
+                            onAllowComma = actions.openAppSettings,
                             reportsText = OnlineTexts.reportsCount(outboxItems),
                             accountName = account?.name,
                             signingIn = signingIn,

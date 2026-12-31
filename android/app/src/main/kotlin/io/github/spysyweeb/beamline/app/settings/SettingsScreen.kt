@@ -45,6 +45,8 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.spysyweeb.beamline.app.comma.CommaStatus
+import io.github.spysyweeb.beamline.app.comma.CommaTexts
 import io.github.spysyweeb.beamline.app.guidance.NotificationAsk
 import io.github.spysyweeb.beamline.app.online.OnlineSettings
 import io.github.spysyweeb.beamline.app.online.OnlineTexts
@@ -60,7 +62,7 @@ import kotlinx.coroutines.delay
  * rate (Screen rate or 60: the owner removed 30 on 2026-11-16), guidance sound, units; the group
  * "Places" with "Saved places" (docs/architecture-saved-places.md 5.6: "Not while guiding" in
  * GUIDING, REROUTING and ARRIVED) and States; "Internet" (docs/online-design.md section 2, batch O1:
- * the main switch "Online features", "Contribute to OpenStreetMap", "My reports"); About.
+ * the main switch "Online features", "Contribute to OpenStreetMap", "My reports"); "comma device"; About.
  * P55 / F88 (0.1.40): a row that cannot be used now says why in place of its description, stays
  * tappable, and a tap shows the reason in a bar at the bottom (SettingsRules); nothing is switched on by it.
  */
@@ -102,6 +104,13 @@ fun SettingsScreen(
     /** Audit F84d (0.1.43): whether the app may post notifications; null: no row. */
     notificationsOn: Boolean? = null,
     onNotifications: () -> Unit = {},
+    /** "Send route to comma" (docs/architecture.md section 4): the switch, whether a comma is chosen, and how the link is. */
+    commaOn: Boolean = false,
+    commaChosen: Boolean = false,
+    commaStatus: CommaStatus = CommaStatus.OFF,
+    onComma: (Boolean) -> Unit = {},
+    onChooseComma: () -> Unit = {},
+    onAllowComma: () -> Unit = {},
     /** Audit F98 (0.1.44, rule W4): the screen keeps inside these insets on every side (a camera hole, a navigation bar at the side). */
     safe: WindowInsets = WindowInsets.safeDrawing,
 ) {
@@ -198,6 +207,15 @@ fun SettingsScreen(
                                 androidx.compose.material3.Button(onClick = onInstallApp, modifier = Modifier.padding(start = 8.dp)) { Text("Install") }
                             }
                         }
+                    }
+                    HorizontalDivider(Modifier.padding(top = 10.dp))
+                    Heading(CommaTexts.SECTION)
+                    SwitchRow(CommaTexts.SWITCH, CommaTexts.line(commaStatus), commaOn, blocked = null, tag = "switch-comma", onChange = onComma)
+                    if (commaStatus == CommaStatus.NOT_ALLOWED) {
+                        LinkRow(CommaTexts.ALLOW, CommaTexts.ALLOW_TEXT, onClick = onAllowComma)
+                    } else if (commaOn) {
+                        LinkRow(if (commaChosen) CommaTexts.CHOOSE_ANOTHER else CommaTexts.CHOOSE, CommaTexts.CHOOSE_TEXT,
+                            blocked = SettingsRules.chooseCommaBlocked(commaStatus, driving), onBlocked = showReason, onClick = onChooseComma)
                     }
                     HorizontalDivider(Modifier.padding(top = 10.dp))
                     Heading("About")

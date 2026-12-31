@@ -34,10 +34,13 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.spysyweeb.beamline.app.comma.CommaStatus
+import io.github.spysyweeb.beamline.app.comma.CommaTexts
 import io.github.spysyweeb.beamline.app.online.OnlineSettings
 import io.github.spysyweeb.beamline.app.online.OnlineTexts
 import io.github.spysyweeb.beamline.settings.SettingsStore
 import io.github.spysyweeb.beamline.ui.theme.BeamlineTheme
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -62,6 +65,7 @@ class SettingsScreenTest {
     private val store = SettingsStore(File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir, "settings-test.json"))
     private var online by mutableStateOf(OnlineSettings(choiceMade = true))
     private var driving by mutableStateOf(false)
+    private var comma by mutableStateOf(CommaStatus.OFF)
     private val changes = mutableListOf<String>()
 
     private fun show(appUpdateReady: Boolean = false, appUpdateLine: String = "Up to date", safe: WindowInsets? = null) = compose.setContent {
@@ -77,6 +81,8 @@ class SettingsScreenTest {
                     onInstallApp = { changes += "install" }, reportsText = "None yet", accountName = null, signingIn = false,
                     onSignIn = { changes += "sign in" }, onSignOut = { changes += "sign out" }, onReports = { changes += "reports" },
                     onAbout = { changes += "about" }, onBack = { changes += "back" }, safe = safe ?: WindowInsets.safeDrawing,
+                    commaOn = comma != CommaStatus.OFF, commaStatus = comma, onComma = { changes += "comma $it" },
+                    onChooseComma = { changes += "choose" }, onAllowComma = { changes += "allow" },
                 )
             }
         }
@@ -103,6 +109,31 @@ class SettingsScreenTest {
         assertTrue("the row starts at ${row.left - screen.left}", row.left >= screen.left + 32.dp - px)
         assertTrue("the row ends ${screen.right - row.right} before the right edge", row.right <= screen.right - 48.dp + px)
         assertTrue("the row is ${row.right - row.left} wide", row.right - row.left <= 600.dp + px)
+    }
+
+    /** "Send route to comma": off shows only the switch; without the permission the way to allow it stands in place of the choice. */
+    @Test
+    fun theCommaRowsFollowTheLink() {
+        show()
+        fun rows(choose: Int, allow: Int) {
+            compose.onAllNodesWithText(CommaTexts.CHOOSE).assertCountEquals(choose)
+            compose.onAllNodesWithText(CommaTexts.ALLOW).assertCountEquals(allow)
+            compose.onNodeWithTag("switch-comma").performScrollTo().assert(hasText(CommaTexts.line(comma)))
+        }
+        rows(choose = 0, allow = 0)
+        compose.onNodeWithTag("switch-comma").tap()
+        comma = CommaStatus.NOT_ALLOWED
+        rows(choose = 0, allow = 1)
+        compose.onNode(hasText(CommaTexts.ALLOW) and hasClickAction()).tap()
+        comma = CommaStatus.NOT_CHOSEN
+        rows(choose = 1, allow = 0)
+        val choose = compose.onNode(hasText(CommaTexts.CHOOSE) and hasClickAction())
+        choose.tap()
+        driving = true
+        choose.assert(hasText(SettingsRules.NOT_WHILE_GUIDING)).tap()
+        bar().assert(hasText(SettingsRules.NOT_WHILE_GUIDING))
+        compose.waitForIdle()
+        assertEquals(listOf("comma true", "allow", "choose"), changes)
     }
 
     @Test

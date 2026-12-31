@@ -44,6 +44,7 @@ import io.github.spysyweeb.beamline.api.model.GeoPoint
 import io.github.spysyweeb.beamline.api.model.Place
 import io.github.spysyweeb.beamline.api.model.PlaceSource
 import io.github.spysyweeb.beamline.api.nav.Origin
+import io.github.spysyweeb.beamline.app.comma.CommaSetup
 import io.github.spysyweeb.beamline.app.guidance.GuidanceService
 import io.github.spysyweeb.beamline.app.handover.HandoverRules
 import io.github.spysyweeb.beamline.app.map.FrameRateRequest
@@ -125,6 +126,8 @@ class MainActivity : ComponentActivity(), Host {
         refreshNotifications()
         if (granted) GuidanceService.refresh(this) else flows.locationMessage = LocationMessage.notificationsOff()   // audit F84d
     }
+
+    private val commaSetup = CommaSetup(this) { graph }
 
     /** Audit F86 (0.1.43): the phone's 12/24-hour setting followed while the app is in front (not only at a start). */
     private val clockFormat = object : ContentObserver(Handler(Looper.getMainLooper())) {
@@ -230,6 +233,8 @@ class MainActivity : ComponentActivity(), Host {
                 },
                 openLocationSettings = ::openLocationSettings,
                 openNotificationSettings = ::openNotificationSettings,
+                turnOnComma = commaSetup::turnOn,
+                chooseComma = commaSetup::choose,
             )
         }
         AppRoot(graph, flows, FrameRateRequest(plan.mapMaxFps, plan.surfaceFrameRate), modes.first.maxOfOrNull { it.refreshRate } ?: 60f, actions)
@@ -326,9 +331,10 @@ class MainActivity : ComponentActivity(), Host {
         super.onDestroy()
     }
 
-    /** Precise location for D4's Start, and the browsing puck once location is allowed (also after a grant made elsewhere). */
+    /** Precise location for D4's Start, Nearby devices for the comma, and the browsing puck once location is allowed (also after a grant made elsewhere). */
     private fun refreshPermissions() {
         graph.preciseLocation.value = graph.positions.hasFinePermission()
+        graph.commaAllowed.value = graph.commaBluetooth.allowed()
         if (graph.positions.hasPermission() && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) graph.puck.start(graph.scope)
     }
 

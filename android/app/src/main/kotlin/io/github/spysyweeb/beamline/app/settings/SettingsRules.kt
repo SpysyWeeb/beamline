@@ -1,5 +1,7 @@
 package io.github.spysyweeb.beamline.app.settings
 
+import io.github.spysyweeb.beamline.app.comma.CommaStatus
+import io.github.spysyweeb.beamline.app.comma.CommaTexts
 import io.github.spysyweeb.beamline.app.online.OnlineSettings
 
 /**
@@ -33,6 +35,10 @@ internal object SettingsRules {
         driving -> NOT_WHILE_GUIDING
         else -> null
     }
+
+    /** "Choose a comma": never while guiding, and there is nothing to find while Bluetooth is off. */
+    fun chooseCommaBlocked(status: CommaStatus, driving: Boolean): String? =
+        drivingBlocked(driving) ?: if (status == CommaStatus.BLUETOOTH_OFF) CommaTexts.TURN_ON_BLUETOOTH else null
 
     /** "Saved places" and "My reports" (SP4: "Not while guiding", opens nothing). */
     fun drivingBlocked(driving: Boolean): String? = if (driving) NOT_WHILE_GUIDING else null

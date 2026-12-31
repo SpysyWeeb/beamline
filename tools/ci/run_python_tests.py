@@ -26,6 +26,7 @@ TESTS = {
     "android/feature/about/scripts/test_notices.py": "",
     "android/feature/about/scripts/test_rust_crates.py": "",
     "android/scripts/phone/test_phone.py": "",
+    "android/scripts/test_check_network_rule.py": "",
     "packbuilder/addresses/tests/test_addrlib.py": "numpy shapely",
     "packbuilder/addresses/tests/test_centroid.py": "numpy osmium shapely shapefile",
     "packbuilder/addresses/tests/test_point_fetch.py": "",

@@ -13,6 +13,12 @@ import io.github.spysyweeb.beamline.api.model.GeoPoint
 import io.github.spysyweeb.beamline.api.model.Place
 import io.github.spysyweeb.beamline.api.nav.Phase
 import io.github.spysyweeb.beamline.api.nav.TripEvent
+import io.github.spysyweeb.beamline.app.comma.CommaBluetooth
+import io.github.spysyweeb.beamline.app.comma.CommaConnector
+import io.github.spysyweeb.beamline.app.comma.CommaLink
+import io.github.spysyweeb.beamline.app.comma.CommaMaps
+import io.github.spysyweeb.beamline.app.comma.CommaSettings
+import io.github.spysyweeb.beamline.app.comma.CommaSettingsStore
 import io.github.spysyweeb.beamline.app.location.AccelerometerMotionSource
 import io.github.spysyweeb.beamline.app.location.AndroidPositionSource
 import io.github.spysyweeb.beamline.app.location.RotationVectorHeadingSource
@@ -522,6 +528,36 @@ class AppGraph(context: Context, val dataDir: File, val locationLog: Boolean) {
         // item 36: the packs' traffic lights for the route being guided
         signalsIn = { set, cells -> doorHub.signalsIn(set, cells) },
     )
+
+    // ------------------------------------------------------------------ the link to a comma device (section 4, docs/comma-link.md)
+    /** "Send route to comma": off until the user turns it on. */
+    val comma = CommaSettingsStore(File(app.filesDir, CommaSettingsStore.FILE_NAME))
+
+    fun updateComma(change: (CommaSettings) -> CommaSettings) {
+        scope.launch(storeDispatcher) { guardedWrite { comma.update(change) } }
+    }
+
+    internal val commaBluetooth = CommaBluetooth(app)
+
+    /** Android allows Nearby devices; read again by the activity each time it comes to the front. */
+    val commaAllowed = MutableStateFlow(commaBluetooth.allowed())
+    internal val commaConnector = CommaConnector(
+        settings = comma.state,
+        allowed = commaAllowed,
+        bluetoothOn = commaBluetooth.on,
+        maps = installed.installed.map { CommaMaps.of(it.packs) },
+        route = session.guidedRoute,
+    ) { address, maps, onStatus ->
+        CommaLink(commaBluetooth.socket(address), BuildConfig.VERSION_CODE, maps, session.guidedRoute, { sharedPositions.latest.value }, clock, onStatus).run()
+    }
+
+    init {
+        scope.launch(Dispatchers.Default) { commaConnector.run() }
+        scope.launch {
+            commaConnector.status.collect { Log.i(TAG, "comma link $it") } // log-ok: an enum name
+        }
+    }
+
     /** The street at a point, for a dropped pin's sheet (docs/next-round.md item 31); reads a pack: not for the main thread. */
     fun streetAt(point: GeoPoint): NearStreet? = doorHub.streetAt(installed.installed.value, point)
 

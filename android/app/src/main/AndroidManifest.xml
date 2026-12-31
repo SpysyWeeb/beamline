@@ -26,6 +26,22 @@
     <!-- item 41 (the owner, 2026-11-26: "Silent updates: Approved"): an update Beamline installs over
          a version it installed itself goes in without the "Update this app?" question (Android 12+) -->
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
+    <!-- "Send route to comma" (docs/architecture.md 4): connects to one paired device the user chose. Android 12+ asks for
+         BLUETOOTH_CONNECT when the switch is turned on; before that the two old permissions came with the install. No scan
+         permission and no location: Android's own chooser (CompanionDeviceManager) looks for the device. -->
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission
+        android:name="android.permission.BLUETOOTH"
+        android:maxSdkVersion="30" />
+    <uses-permission
+        android:name="android.permission.BLUETOOTH_ADMIN"
+        android:maxSdkVersion="30" />
+    <uses-feature
+        android:name="android.hardware.bluetooth"
+        android:required="false" />
+    <uses-feature
+        android:name="android.software.companion_device_setup"
+        android:required="false" />
     <!-- The map works without any location hardware, so do not let stores filter on it. -->
     <uses-feature
         android:name="android.hardware.location"
