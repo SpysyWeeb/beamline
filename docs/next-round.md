@@ -1831,6 +1831,17 @@ not break across two lines in the banner; the results view shows at most the 20 
     *Open:* a dark storm at midday or a tunnel still shows the day map; only the phone's light
     sensor could tell (item 4, left for another day).
 
+67. **The route goes to a comma device** (the owner, 2026-12-31: the phone stays its own screen, and
+    the comma's driving model uses the route that Beamline has worked out, with its stops, without
+    any extra step).
+    *Built in 0.1.48:* "Send route to comma" in Settings, off by default. While a real trip is
+    guided, the phone sends the route, its turns and speed limits, its position and the roads that
+    the comma asks for over Bluetooth to the one paired comma. Format:
+    [comma-link.md](comma-link.md); rules: architecture.md, section 4. The other side is the branch
+    `beamline-bridge` of SpysyWeeb/Spysypilot, which only records and never engages.
+    *On this PC:* both sides against each other over a local connection, with made-up routes; route,
+    turns, limits and roads arrive unchanged. *Not checked yet:* real Bluetooth, pairing, a drive.
+
 ## Later (not the next round)
 
 - **Linking Beamline to the real vehicle through the comma 3X** (owner, 2026-11-16). The driving
