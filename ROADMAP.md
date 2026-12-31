@@ -4,7 +4,7 @@ Beamline is an open-source, offline-first, driving-first navigation app for Andr
 
 ## Where it stands
 
-Current release: **0.1.46** (2026-12-24). Beamline is early and in daily use by its author.
+Current release: **0.1.47** (2026-12-31). Beamline is early and in daily use by its author.
 
 What works today: you search for a place, pick a route and follow turn-by-turn guidance, all from downloaded map data with no signal. Search finds places and house numbers. The turn banner shows lanes and traffic lights. You can save places, add a stop to a trip sorted by how much time it adds, and open directions from other apps. You can also fix hours, phone numbers, websites and speed limits on OpenStreetMap. The app updates itself quietly when Android allows it.
 
@@ -21,6 +21,7 @@ Map data comes in state packs. Seven states are built every week and published i
 - **0.1.44:** the app audit's last four groups: a pinch or double tap keeps following at your zoom, Back over results brings the pins back, Done stays in reach on arrival, a route problem names the place, and the States screen follows every tap.
 - **0.1.45:** one tap updates all of a phone's states together; the download card comes into view right after the tap, the map chip keeps its percent, and the map draws an updated state without a restart.
 - **0.1.46:** a typed house number leads the list when it is nearby or in the town or ZIP typed; the Fastest and Simpler cards come from one plan and appear together; a stop on a road driven twice is ticked off only when the car can have driven there; a state typed after a town, a chain or a place is understood in every state; a damaged file costs a state only its search or its house numbers, and the app says what to do.
+- **0.1.47:** with the Automatic map style the map turns dark a little before sunset and stays dark until a little after sunrise.
 
 ## Next up
 

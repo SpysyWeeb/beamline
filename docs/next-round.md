@@ -1820,7 +1820,7 @@ not break across two lines in the banner; the results view shows at most the 20 
     civil dusk, the end of the first part of twilight: at Erie 30 to 38 minutes after sunset with
     the app open, later than street lights usually come on, and in the morning it turned light 25
     to 31 minutes before sunrise.
-    *Built, not released:* the night map shows while the sun is lower than 3 degrees above the
+    *Built in 0.1.47:* the night map shows while the sun is lower than 3 degrees above the
     horizon: at Erie from 18 to 22 minutes before sunset until 23 to 28 minutes after sunrise, the
     whole year. The margin that keeps it from switching back and forth is as before. "Same as
     phone", Day and Night are unchanged. The driving arrow's headlight beam shows with the night
